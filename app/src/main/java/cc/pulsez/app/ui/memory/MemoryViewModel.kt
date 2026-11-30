@@ -35,38 +35,38 @@ import kotlinx.coroutines.withContext
 internal const val MEMORY_KIND_RELATION: String = "RELATION"
 
 /**
- * 记忆面板文案。
+ * 记忆面板文案（WP6b）。
  *
  * 全部集中在这里，UI 不写死字符串：文案纪律要求「说人话、不出现
  * 内部技术词、角色代词用 TA」，集中一处才好逐字核对（见 `MemoryPanelLogicTest`）。
- * 标语/分组/空状态与 `–§4.7、` 附录 A 的收敛稿逐字一致。
- * v0.4.1 按用户 2026-11-20 反馈修订了两处（` 三·#7/#8）：
+ * 标语、分组和空状态文案保持一致。
+ * v0.4.1 按用户 2026-11-20 反馈修订了两处：
  * 分组标题改成以用户为主语（[GROUP_PREF]），费用确认去掉内部单位「片」（[consentText]）。
  */
 internal object MemoryCopy {
 
-    /** 标题。*/
+    /** 标题。 */
     const val TITLE: String = "TA 记得的事"
 
-    /** 顶部说明（首次进入即可见；` 收敛稿）。*/
+    /** 顶部说明（首次进入即可见）。 */
     const val CAPTION: String = "这里是被整理过的重点，不是每一句话。记错或不想留的，可以忘掉或让 TA 别再提。"
 
-    /** 空状态。*/
+    /** 空状态。 */
     const val EMPTY: String = "这里还是空的。聊到的事会整理在这里，不想留的可以随时忘掉，或让 TA 以后别再提。"
 
-    /** 分组标题（`「别碰的地方」→「不想被提起的」）。*/
+    /** 分组标题（「别碰的地方」改为「不想被提起的」）。 */
     const val GROUP_FACT: String = "TA 记得的你"
     const val GROUP_RELATION: String = "你们之间"
     const val GROUP_LOOP: String = "还没说完的事"
     const val GROUP_PREF: String = "你喜欢和不喜欢的事"
     const val GROUP_BOUNDARY: String = "不想被提起的"
 
-    /** 每行菜单（`每行右侧「…」）。*/
+    /** 每行菜单（每行右侧「…」）。 */
     const val MENU = "这一条的更多操作"
     const val FORGET: String = "忘掉"
     const val BOUNDARY: String = "以后别再提这件事"
 
-    /** 有导入旧事时的提示块与「整理往事」入口。*/
+    /** 有导入旧事时的提示块与「整理往事」入口。 */
     const val IMPORT_TIP: String = "这些是导入的旧事，不整理也会留着；想让 TA 记成长期重点可以点整理，按你的服务商计费（预估超过 ¥1 会先问你）。"
     const val CONSOLIDATE: String = "整理往事"
     const val CONSOLIDATE_AGAIN: String = "再整理一些"
@@ -76,7 +76,7 @@ internal object MemoryCopy {
     const val PROGRESS_PARTIAL_PREFIX: String = "上次整理到 "
 
     /**
-     * 老数据「补建」（v0.4.1 `）：让 TA 以后能**按意思**找到导入的旧事。
+     * 老数据「补建」：让 TA 以后能**按意思**找到导入的旧事。
      *
      * 与「整理往事」是两件事，必须分开说：
      * - 整理往事 = 把旧事缩成 TA 记得的要点（用聊天 AI，按片计费）；
@@ -98,19 +98,19 @@ internal object MemoryCopy {
     const val NOTICE_BACKFILL_NOTHING: String = "没有需要处理的旧事。"
     const val NOTICE_BACKFILL_NEED_SERVICE: String = "先在设置里加一个「找旧事」，再回来处理。"
 
-    /** 删除反馈（` 附录 A 4.7：改成**可兑现**的「以后不会再用这条」）。*/
+    /** 删除反馈：改成**可兑现**的「以后不会再用这条」。 */
     const val NOTICE_DELETED: String = "删掉了。以后不会再用这条。"
     const val NOTICE_DELETE_FAILED: String = "没删掉，再试一次？"
 
-    /** 「别再提」（`边界是用户对记忆的直接控制）。*/
+    /** 「别再提」（边界是用户对记忆的直接控制）。 */
     const val NOTICE_BOUNDARY_ADDED: String = "不会主动提这件事了。"
     const val NOTICE_BOUNDARY_FAILED: String = "没记下来，再试一次？"
 
-    /** 未连 AI（` 无 AI 时面板给入口 + 一行说明）。*/
+    /** 未连 AI（无 AI 时面板给入口和一行说明）。 */
     const val NOTICE_NEED_AI: String = "先在设置里连上 AI，再回来整理。"
     const val OPEN_SETTINGS: String = "去连接"
 
-    /** 整理结果（` 失败也保留已整理的，不重复花钱）。*/
+    /** 整理结果：失败也保留已整理的，不重复花钱。 */
     const val NOTICE_CONSOLIDATED: String = "整理好了。有不对或不想留的，可以忘掉或让 TA 别再提。"
     const val NOTICE_CONSOLIDATE_FAILED: String = "整理到一半停住了。已经整理的保留着，回头再试。"
     const val NOTICE_CONSOLIDATE_CANCELLED: String = "停下了。已经整理的那些保留着。"
@@ -118,20 +118,20 @@ internal object MemoryCopy {
     /**
      * 「最近 90 天」为空时面板会自动回退整理「全部」；全部也为空才提示这句。
      *
-     * 不写「最近 90 天」：回退之后再说 90 天会误导（建议）。
+     * 不写「最近 90 天」：回退之后再说 90 天会误导（review-v0.4-final B3 / 建议 A1）。
      */
     const val NOTICE_NOTHING_AT_ALL: String = "没有可整理的旧事。"
     const val NOTICE_NO_IMPORT: String = "这个 TA 还没有导入的旧事。"
 
-    /** 费用二次确认（` >¥1 才问；正文在一行内说清金额）。*/
+    /** 费用二次确认（预估超过 ¥1 才问；正文在一行内说清金额）。 */
     const val CONSENT_CONTINUE: String = "继续"
     const val CONSENT_CANCEL: String = "先不整理"
 
     /**
-     * 确认框正文（v0.4.1 文案修复，` 三·#8）。
+     * 确认框正文（v0.4.1 文案修复）。
      *
      * 去掉内部计量单位「片」：用户在付费确认这一屏只需要看懂「花多少钱、买什么」；
-     * 「片」是分片跑模型的内部概念，` 的数字口径只允许 字/条/时间/钱。
+     * 「片」是分片处理的内部概念；对用户只说字数、条数、时间或金额。
      *
      * @param shards 分片数：**不再上屏**，保留参数只为不改调用方签名（估价与续跑逻辑不变）
      */
@@ -139,7 +139,7 @@ internal object MemoryCopy {
         "整理成记忆大概 ${formatConsentYuan(yuan)}，继续吗？"
 }
 
-/** 整理费用超过这个金额（元）要二次确认（` >¥1）。*/
+/** 整理费用超过这个金额（元）要二次确认（>¥1）。 */
 internal const val CONSOLIDATE_CONSENT_YUAN_THRESHOLD: Double = 1.0
 
 /**
@@ -148,7 +148,7 @@ internal const val CONSOLIDATE_CONSENT_YUAN_THRESHOLD: Double = 1.0
  * 公开（非 `internal`）原因：公开的 [MemoryUiState] 构造器/`copy` 带这个字段，
  * 枚举若为 internal 会触发 "public function exposes its internal parameter type"。
  *
- * 为什么不用提示语字符串判断：文案随时可能改，
+ * 为什么不用提示语字符串判断（依据：）：文案随时可能改，
  * 靠"提示语 == 某常量"决定进哪个设置页时，新增/改提示语会静默走进错误的页面，
  * 编译器和现有测试都发现不了。改成枚举后，去向和提示一起由
  * [noticeOpenTargetFor] 给出，UI 只认枚举。
@@ -162,7 +162,7 @@ enum class NoticeOpenTarget {
 }
 
 /**
- * 记忆面板（`标题统一为「TA 记得的事」，角色代词只用 TA）。
+ * 记忆面板（标题统一为「TA 记得的事」，角色代词只用 TA）。
  *
  * 只展示仍然有效的条目；删除立即生效，下一轮 prompt 里就没了。
  *
@@ -170,17 +170,17 @@ enum class NoticeOpenTarget {
  * @property total 有效条目数（首页「有 N 个 TA 记得你」口径不变）
  * @property importPending 该 thread 有导入旧事且还没被整段整理过（顶部提示块 + 整理入口）
  * @property consolidateProgress 整理进度（"3 / 8"）：运行中实时更新；没在跑时是上次没整理完的
- *   （分子是**已成功片数**，不是「已尝试」）
+ *   （分子是**已成功片数**，不是「已尝试」，review-v0.4-final B3）
  * @property consentPlan 预估花费 >¥1 时等用户确认的计划（UI 弹确认框）；null = 不用确认/已确认
  * @property consentRange 与 [consentPlan] 配套的实际整理范围（90 天空时已回退到「全部」）
  * @property notice 面板内一行反馈（删除/别再提/整理结果/未连 AI）
  * @property noticeOpenTarget notice 右侧引导按钮的去向；null = 这条提示不显示按钮。
  *   由 ViewModel 在设置提示语时用 [withNotice] 按 [noticeOpenTargetFor] 一起给出
- *   。
+ *   （依据：）。
  * @property consolidating 整理进行中（按钮禁用，防双击重复花钱）
  * @property semanticBackfillNeeded 有「导入的旧事」还没按意思处理过（`dim=0/model="none"` 的
- *   IMPORT chunk），且「找旧事」已配置 → 面板显示「让 TA 能按意思找旧事」（v0.4.1
- *   ` ）。**不自动执行、不静默花钱**：要用户自己点。
+ *   IMPORT chunk），且「找旧事」已配置 → 面板显示「让 TA 能按意思找旧事」（v0.4.1 WP10，
+ *   **不自动执行、不静默花钱**：要用户自己点。
  * @property backfillProgress 补建进度（"3 / 10"）；没在跑时为 null
  * @property backfilling 补建进行中（按钮禁用 + 显示「停下」，防双击重复花钱）
  */
@@ -221,14 +221,14 @@ class MemoryViewModel(
     private val cancelRequested = AtomicBoolean(false)
 
     /**
-     * 「补建」的协作式取消标志（` 「可取消」）。
+     * 「补建」的协作式取消标志（WP10，可取消）。
      *
      * 与整理的取消分开：两个动作可以独立发起，共用一个标志会互相串取消。
      */
     private val backfillCancelRequested = AtomicBoolean(false)
 
     /**
-     * 创建本 ViewModel 时的清空代际。
+     * 本 ViewModel 创建时的清空代际（v0.5.4 F02，Lead 授权收口残余 4）。
      *
      * `AppContainer.wipeEpoch` 变大 = 用户清空了所有数据：本 VM 的「整理往事 / 补建索引」都是
      * 进程级 `appScope` 任务（离开面板不中断），必须由这里**主动取消**并丢弃迟到写入，
@@ -239,7 +239,7 @@ class MemoryViewModel(
      */
     private val wipeEpochAtCreation: Long = container.wipeEpoch.value
 
-    /** 正在跑的整理 job（v0.5.4：清空时代际一变就取消）。*/
+    /** 正在跑的整理 job（v0.5.4：清空时代际一变就取消）。 */
     private var consolidateJob: Job? = null
 
     /** 正在跑的补建 job（同上）。 */
@@ -247,7 +247,7 @@ class MemoryViewModel(
 
     init {
         refresh()
-        // v0.5.4 清空代际一变 → 立刻取消在途整理/补建（否则会把旧内容写回已清空的库）。
+        // v0.5.4 F02：清空代际一变 → 立刻取消在途整理/补建（否则会把旧内容写回已清空的库）。
         viewModelScope.launch {
             container.wipeEpoch.collect { epoch ->
                 if (epoch != wipeEpochAtCreation) cancelJobsForWipe()
@@ -267,7 +267,7 @@ class MemoryViewModel(
         _state.update { it.copy(consolidating = false, backfilling = false) }
     }
 
-    /** 清空代际是否已不同于 [startEpoch]（v0.5.4 迟到写入判定）。*/
+    /** 清空代际是否已不同于 [startEpoch]（v0.5.4 F02 迟到写入判定）。 */
     private fun wipeChangedSince(startEpoch: Long): Boolean =
         container.wipeEpoch.value != startEpoch
 
@@ -276,12 +276,12 @@ class MemoryViewModel(
      *
      * 只读 `segment` 表判断「有没有导入旧事」（不读导入消息正文：面板打开频率高，
      * 大包导入后逐段读消息没必要；真正需要消息 id 的是 [startConsolidate]）。
-     * 「已整理」标记来自 `ImportPrefs.consolidatedThreads`（` 不重复收费）：
+     * 「已整理」标记来自 `ImportPrefs.consolidatedThreads`（不重复收费）：
      * 整段整理过的 thread 不再显示「整理往事」入口；有未完成断点仍显示「再整理一些」。
      */
     fun refresh() {
         viewModelScope.launch {
-            // v0.5.4 本 VM 属于「清空前那一代」时不再写库（refresh 会 ensureThread，
+            // v0.5.4 F02：本 VM 属于「清空前那一代」时不再写库（refresh 会 ensureThread，
             // 给已删角色重建会话行）。清空后 AppRoot 用 wipeToken 换全新 VM，旧实例不再上屏。
             if (wipeChangedSince(wipeEpochAtCreation)) return@launch
             val thread = container.chat.ensureThread(characterId)
@@ -296,10 +296,10 @@ class MemoryViewModel(
                 container.importPrefs.consolidatedThreads.first()
             }.getOrDefault(emptySet())
             // 上次没整理完的进度（续跑）：flow 本身只给「还有未完成片」的状态
-            // （全部完成/无进度=null），这里只需按 threadId 匹配。
+            // （全部完成/无进度=null，review-v0.4-final B3），这里只需按 threadId 匹配。
             val storedProgress = runCatching { container.importPrefs.consolidation.first() }.getOrNull()
                 ?.takeIf { it.threadId == thread.id }
-            // 老数据「补建」入口：只有当「有导入旧事 + 找旧事已配置 + 确实还有
+            // 老数据「补建」入口（WP10，§15 V4）：只有当「有导入旧事 + 找旧事已配置 + 确实还有
             // dim=0 的导入块」时才显示。**不自动执行**：读一遍块是本地查询，不联网、不花钱。
             val backfillPending = runCatching { loadPendingBackfillChunks(thread.id, importSegments) }
                 .getOrDefault(emptyList())
@@ -362,7 +362,7 @@ class MemoryViewModel(
         viewModelScope.launch {
             val client = runCatching { container.llmClient() }.getOrNull()
             if (client == null) {
-                // 「未连 AI」→ 聊天设置页；去向由 withNotice 一起写进 noticeOpenTarget。
+                // 「未连 AI」→ 聊天设置页；去向由 withNotice 一起写进 noticeOpenTarget（S5）。
                 _state.update { it.withNotice(MemoryCopy.NOTICE_NEED_AI) }
                 return@launch
             }
@@ -372,7 +372,7 @@ class MemoryViewModel(
                 return@launch
             }
             // plan 里会读 DataStore 取模型名算价（AppContainer.costOf 是 runBlocking），不能在主线程做。
-            // 「最近 90 天」0 片时自动回退「全部」（建议），
+            // 「最近 90 天」0 片时自动回退「全部」（review-v0.4-final B3 / 建议 A1），
             // 否则「全部早于 90 天」的档案会永远没有入口整理。
             val planned = runCatching {
                 withContext(Dispatchers.IO) { planConsolidation(segments) }
@@ -410,13 +410,13 @@ class MemoryViewModel(
     }
 
     /**
-     * 点「让 TA 能按意思找旧事」：给导入的旧事补建向量。
+     * 点「让 TA 能按意思找旧事」：给导入的旧事补建向量（WP10）。
      *
      * 与「整理往事」的区别：这里**不调用聊天 AI、不写记忆**，只用用户填的「找旧事」服务给
      * 已有检索块建向量，让 TA 以后能按意思找到导入的旧事；费用由用户的服务商收取（通常很少）。
      *
      * 纪律：
-     * - **不自动执行**：必须用户点；没配「找旧事」只给一行提示，不发网络请求；
+     * - **不自动执行**：必须用户点；没配「找旧事」只给一行提示，不发网络请求（§15 V1/V4）；
      * - 只处理 `dim=0 / model="none"` 的 IMPORT chunk（聊天里已经带向量的块不动，避免重复花钱）；
      * - 批 ≤16；失败批跳过、保留已成功的，按钮留在原地可重试；可「停下」。
      */
@@ -428,7 +428,7 @@ class MemoryViewModel(
             val configured = runCatching { container.embeddingConfigured() }.getOrDefault(false)
             if (!configured) {
                 // 没有「找旧事」服务：一句话引导去**找旧事设置页**（noticeOpenTarget 在 withNotice
-                // 里一起给出），**不**产生任何网络请求。
+                // 里一起给出，S5），**不**产生任何网络请求。
                 _state.update {
                     it.copy(semanticBackfillNeeded = false)
                         .withNotice(MemoryCopy.NOTICE_BACKFILL_NEED_SERVICE)
@@ -469,7 +469,7 @@ class MemoryViewModel(
     /**
      * 跑整理（任务挂 `appScope`，离开面板不中断）。
      *
-     * 失败策略沿用 失败片跳过、不写记忆、不记账，**断点保留**
+     * 失败策略沿用 WP4（review-v0.4-final B3）：失败片跳过、不写记忆、不记账，**断点保留**
      * （已成功片下次绝不重跑）；整体异常才给人话失败提示。结束后一定 [refresh]，把新记忆与进度
      * 读回面板。
      *
@@ -478,7 +478,7 @@ class MemoryViewModel(
      */
     private fun runConsolidate(plan: ConsolidatePlan, range: ConsolidateRange) {
         if (_state.value.consolidating) return
-        // v0.5.4 清空开始执行那一刻起，本 VM 的整理一律作废（见 [wipeEpochAtCreation]）。
+        // v0.5.4 F02：清空开始执行那一刻起，本 VM 的整理一律作废（见 [wipeEpochAtCreation]）。
         if (wipeChangedSince(wipeEpochAtCreation)) return
         val runWipeEpoch = container.wipeEpoch.value
         cancelRequested.set(false)
@@ -512,10 +512,10 @@ class MemoryViewModel(
                     )
                 }
             }
-            // v0.5.4 清空已发生 → 「已整理」标记/提示/刷新全部丢弃（写库前先收口）。
+            // v0.5.4 F02：清空已发生 → 「已整理」标记/提示/刷新全部丢弃（写库前先收口）。
             if (wipeChangedSince(runWipeEpoch)) return@launch
             val result = outcome.getOrNull()
-            // 整段成功才写「已整理」标记（与 DeepSeekImporter 同一判定，`）：
+            // 整段成功才写「已整理」标记（与 DeepSeekImporter 同一判定）：
             // `!cancelled && failed == 0 && done == total` 且总分片数 > 0（0 片不标记，
             // 否则「全部早于 90 天」的档案会被永久标成已整理、再也找不到入口）。
             // 失败或取消不标记——断点在 ImportPrefs.consolidation，下次「再整理一些」只跑未完成片（§6）。
@@ -537,7 +537,7 @@ class MemoryViewModel(
     }
 
     /**
-     * 跑补建（任务挂 `appScope`，离开面板不中断；`）。
+     * 跑补建（任务挂 `appScope`，离开面板不中断）。
      *
      * 只更新检索块自己的 `dim/vec/scale/model`；不碰记忆表、不调聊天 AI、不写 `ImportPrefs`。
      * 失败批跳过、已成功的保留；取消保留已成功的。结束后一定 [refresh]（重新统计还有没有
@@ -545,7 +545,7 @@ class MemoryViewModel(
      */
     private fun runBackfill(chunks: List<ChunkEntity>, model: String) {
         if (_state.value.backfilling) return
-        // v0.5.4 清空开始执行那一刻起，本 VM 的补建一律作废。
+        // v0.5.4 F02：清空开始执行那一刻起，本 VM 的补建一律作废。
         if (wipeChangedSince(wipeEpochAtCreation)) return
         val runWipeEpoch = container.wipeEpoch.value
         backfillCancelRequested.set(false)
@@ -564,7 +564,7 @@ class MemoryViewModel(
                         model = model,
                         // 整行 REPLACE（`ChunkDao.insertAll` 是 OnConflictStrategy.REPLACE）：
                         // 只改这一批 chunk 的向量字段，不新增行、不动 chunk_term。
-                        // v0.5.4 清空已发生就不写（chunk 行已被 clearAllTables 删掉）。
+                        // v0.5.4 F02：清空已发生就不写（chunk 行已被 clearAllTables 删掉）。
                         saveChunks = { rows ->
                             if (!wipeChangedSince(runWipeEpoch)) {
                                 container.memory.saveChunks(rows, emptyList())
@@ -582,7 +582,7 @@ class MemoryViewModel(
                     )
                 }
             }
-            // v0.5.4 清空已发生 → 提示/刷新丢弃（不复活 dim=0 统计、不再写库）。
+            // v0.5.4 F02：清空已发生 → 提示/刷新丢弃（不复活 dim=0 统计、不再写库）。
             if (wipeChangedSince(runWipeEpoch)) return@launch
             val result = outcome.getOrNull()
             val notice = when {
@@ -603,7 +603,7 @@ class MemoryViewModel(
     }
 
     /**
-     * 读「还需要补建向量」的导入检索块。
+     * 读「还需要补建向量」的导入检索块（WP10）。
      *
      * **只读**：`recentChunks` 是现有只读查询，`pendingChunks` 是纯过滤，不写库、不联网。
      * 扫描范围与召回候选集同口径（`ChatEngine.recallText` 用 `recentChunks(2000)`）：
@@ -639,7 +639,7 @@ class MemoryViewModel(
      * 从 DB 重建整理输入：只取 `batonReason="IMPORT"` 的段，逐段按写入顺序读消息
      * （`messageDao.bySegment` 按 `createdAt ASC`；导入段内时间已严格递增）。
      *
-     * `sourceSessionId` DB 不存，填空串—— 的 `plan/run` 都不读它（`DeepSeekImporter`
+     * `sourceSessionId` DB 不存，填空串——WP4 的 `plan/run` 都不读它（`DeepSeekImporter`
      * 的续导重建同口径）。
      */
     private suspend fun loadImportedSegments(): List<ImportedSegment> {
@@ -653,7 +653,7 @@ class MemoryViewModel(
 
     /**
      * 算面板的整理计划：先算「最近 90 天」；0 片时回退「全部」重算一次
-     * （建议 默认范围 90 天，但导入的档案可能全部更早）。
+     * （review-v0.4-final B3 / 建议 A1：默认范围 90 天，但导入的档案可能全部更早）。
      *
      * 必须在 IO 线程调用（`AppContainer.costOf` 里会 `runBlocking` 读 DataStore）。
      *
@@ -681,7 +681,7 @@ class MemoryViewModel(
 // ------------------------------------------------------------------ 纯函数（可单测，见 MemoryPanelLogicTest）
 
 /**
- * 面板整理计划 + 实际生效范围（90 天空时回退全部）。
+ * 面板整理计划 + 实际生效范围（90 天空时回退全部，review-v0.4-final B3）。
  *
  * 计划与范围必须成对传递：`run` 用的范围与 `plan` 算的范围不一致会得到 0 片/漏整理。
  */
@@ -701,7 +701,7 @@ internal fun formatConsolidateProgress(done: Int, total: Int): String {
     return "$safeDone / $safeTotal"
 }
 
-/** 预估花费超过 ¥1 才二次确认（` 等于 ¥1 不打扰）。*/
+/** 预估花费超过 ¥1 才二次确认（等于 ¥1 不打扰）。 */
 internal fun shouldRequireConsent(plan: ConsolidatePlan): Boolean =
     plan.estimatedYuan > CONSOLIDATE_CONSENT_YUAN_THRESHOLD
 
@@ -710,7 +710,7 @@ internal fun shouldRequireConsent(plan: ConsolidatePlan): Boolean =
  *
  * 判定从「有没有 IMPORT 段」改成「有 IMPORT 段 **且** 这个 thread 还没被整段整理过」：
  * 导入段永不删除，只看前者会让整理完成后入口常驻，用户再点一次就从 0 重跑、重复花钱
- * 「已整理」标记由 `ImportPrefs.consolidatedThreads` 提供，
+ * （Lead 2026-11-20 补充要求）。「已整理」标记由 `ImportPrefs.consolidatedThreads` 提供，
  * 只在全部分片成功且未取消时写入（见 `isFullyConsolidated`）。
  *
  * 有未完成断点时 [MemoryUiState.consolidateProgress] 仍有值，UI 显示「再整理一些」（续跑）。
@@ -724,7 +724,7 @@ internal fun importPendingFor(
 /**
  * 设置一条面板内提示，并一起给出右侧引导按钮的去向（`noticeOpenTarget`）。
  *
- * 依据 ——之前 UI 用「提示语是否等于某常量」决定进哪个设置页，
+ * 依据：——之前 UI 用「提示语是否等于某常量」决定进哪个设置页，
  * 新增/改提示语会静默走错页；现在去向在设提示语时**一起**写进状态，UI 只按枚举分派。
  * 普通反馈（删除/整理结果等）自动得到 null，按钮不会残留在下一条提示上。
  */
@@ -745,10 +745,10 @@ internal fun noticeOpenTargetFor(notice: String?): NoticeOpenTarget? = when (not
 }
 
 /**
- * 「¥X」金额显示：沿用 `「数字」口径（两位小数；≥100 不带小数）。
+ * 「¥X」金额显示：两位小数；≥100 不带小数。
  *
  * 面板只在费用确认框用一次，所以自带一份实现，不跨页引用导入页的 internal 工具函数
- * （两个页面的文案口径仍一致：` 是唯一来源）。
+ * （两个页面的文案口径保持一致）。
  */
 internal fun formatConsentYuan(yuan: Double): String =
     if (yuan >= 100.0) {
@@ -758,9 +758,9 @@ internal fun formatConsentYuan(yuan: Double): String =
     }
 
 /**
- * 把「一个 IMPORT 段 + 它的消息」映射成 的 [ImportedSegment]（纯映射）。
+ * 把「一个 IMPORT 段 + 它的消息」映射成 WP4 的 [ImportedSegment]（纯映射）。
  *
- * - `sourceSessionId` 填空串（DB 不存 不读它）；
+ * - `sourceSessionId` 填空串（DB 不存；WP4 不读它）；
  * - `messageIds` 保持**写入顺序**（按传入列表顺序，即 `bySegment` 的 `createdAt ASC`）；
  * - 首末时间取段内第一条/最后一条消息的源时间；
  * - 段里没有消息（导入后被删光）返回 null，调用方跳过它。
@@ -779,22 +779,22 @@ internal fun importedSegmentFrom(
     )
 }
 
-// `MemoryTable.activeCount()` 是 `mem` 层的成员函数（有效条目总数，口径见），
+// `MemoryTable.activeCount` 是 `mem` 层的成员函数（有效条目总数，口径见 ），
 // 这里直接用成员，不再写同名扩展（否则被成员遮蔽，形同死代码）。
 
-// ------------------------------------------------------------------ 老数据补建（纯逻辑可单测）
+// ------------------------------------------------------------------ 老数据补建（WP10，纯逻辑可单测）
 
 /**
- * 「补建」扫描的检索块上限（v0.4.1）。
+ * 「补建」扫描的检索块上限（v0.4.1 WP10）。
  *
  * 与召回候选集同口径：`ChatEngine.recallText` 只取 `recentChunks(threadId, 2000)`
- * （`「候选 = 最近 2000 条 chunk ∪ 时间窗」）。更早的块当前 1:1 召回路径取不到，
+ * （候选 = 最近 2000 条 chunk ∪ 时间窗）。更早的块当前 1:1 召回路径取不到，
  * 为它们花钱没有意义；现有 data 层 API 也只有 `limit` 参数（不新增 DAO 查询，见报告「未覆盖」）。
  */
 internal const val BACKFILL_SCAN_LIMIT: Int = 2000
 
 /**
- * 老数据「补建向量」的纯逻辑。
+ * 老数据「补建向量」的纯逻辑（WP10）。
  *
  * 为什么单独抽出来：`MemoryViewModel` 依赖 `AppContainer`（Context / DataStore / HTTP），
  * 在纯 JVM 单测里造不起来；把「选块 / 分批 / 调端口 / 整行更新」抽成只依赖 lambda 的
@@ -808,7 +808,7 @@ internal const val BACKFILL_SCAN_LIMIT: Int = 2000
  */
 internal object SemanticBackfill {
 
-    /** 每批条数（与导入索引一致：` 批大小 16）。*/
+    /** 每批条数（与导入索引一致：批大小 16）。 */
     const val BATCH_SIZE: Int = ImportIndexer.EMBED_BATCH_SIZE
 
     /**

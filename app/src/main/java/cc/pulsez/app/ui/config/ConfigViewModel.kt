@@ -97,7 +97,7 @@ class ConfigViewModel(
      * 最近一次从 `settings.flow` 读到的**持久值**。
      *
      * v0.5.2 的判定（是否已有密钥、旧密钥属于哪家、要不要给「清除」出路）只读它，
-     * **不用 UI state 猜**（`禁止项「禁止用 UI state 当判定依据」）。
+     * **不用 UI state 猜**（禁止用 UI state 当判定依据）。
      */
     private var current: Settings = Settings()
 
@@ -130,7 +130,7 @@ class ConfigViewModel(
     /**
      * 「找旧事」示例 chip：只填找旧事地址 + 找旧事模型，**不碰聊天三格**。
      *
-     * 依据「点一下只填'地址 + 模型'」；`（找旧事是独立服务）。
+     * 依据：「点一下只填'地址 + 模型'」；找旧事和聊天是独立服务。
      * 纯映射逻辑抽成 [applyEmbedExampleTo]，便于纯 JVM 测试（本 ViewModel 依赖 Android 容器）。
      */
     fun applyEmbedExample(baseUrl: String, model: String) {
@@ -182,7 +182,7 @@ class ConfigViewModel(
     }
 
     /**
-     * 保存**聊天**三格（和找旧事彻底分成两页；v0.5.2 三步协议）。
+     * 保存**聊天**三格（用户指令 2026-11-21：和找旧事彻底分成两页；v0.5.2 三步协议）。
      *
      * 只写聊天地址 / 模型 / 密钥；**不碰**找旧事的三格与密钥（找旧事用 [saveEmbed]）。
      *
@@ -251,12 +251,12 @@ class ConfigViewModel(
     }
 
     /**
-     * 保存**找旧事**三格（v0.5.2 三步协议；v0.5.3 方案丙）。
+     * 保存**找旧事**三格（用户指令 2026-11-21；v0.5.2 三步协议；v0.5.3 QA-004 方案丙）。
      *
      * 只写找旧事地址 / 模型 / 密钥；**不碰**聊天三格与聊天密钥（聊天用 [saveChat]）。
      * 地址或模型留空 → 报「要填全」、**不写、不假成功**。**只缺密钥不再一律拒绝**：
      * 从未配置过密钥时按场景 D 允许先写地址 + 模型（[KeySaveDecision.NoKeyYet]），
-     * 设置状态行随后如实显示「地址已存，还没填密钥」（v0.5.3 方案丙，`）；
+     * 设置状态行随后如实显示「地址已存，还没填密钥」（v0.5.3 方案丙）；
      * 换了服务商再留空密钥仍按协议要求重填、不写（[KeySaveDecision.RequireNewKey]）。
      */
     suspend fun saveEmbed(): Boolean {
@@ -459,7 +459,7 @@ internal fun applyEmbedExampleTo(state: ConfigUiState, baseUrl: String, model: S
     state.copy(embedBaseUrl = baseUrl, embedModel = model)
 
 /**
- * 「测一下找旧事」的结果文案（风格：先说事实，再给出路）。
+ * 「测一下找旧事」的结果文案（ 风格：先说事实，再给出路）。
  *
  * 收口成常量是为了纯 JVM 逐字断言，防止后续手滑改成机制词。
  */

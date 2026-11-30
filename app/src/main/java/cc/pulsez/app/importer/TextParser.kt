@@ -55,7 +55,7 @@ object TextParser {
     private val STAMP_TIME = Regex("""^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$""")
 
     /**
-     * 设备时区（v0.4）：与 `mem/MemTime.kt` 同一口径，聊天记录里的
+     * 设备时区（v0.4 D7③，技术评审 N11）：与 `mem/MemTime.kt` 同一口径，聊天记录里的
      * `YYYY-MM-DD HH:mm` 一律按**设备时区**换算成 epochMillis。
      *
      * 刻意写成函数而不是缓存的 `val`：本对象是单例，`val` 只在首次访问时取一次时区；

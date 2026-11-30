@@ -4,6 +4,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,16 +17,26 @@ import org.junit.Test
 
 class DeepSeekRoleClustererTest {
 
-    private fun preview(id: String, damageCode: String? = null) = DeepSeekSessionPreview(
+    private fun preview(
+        id: String,
+        damageCode: String? = null,
+        title: String? = "标题-$id",
+        totalChars: Int = 1_200,
+        avgAssistantChars: Int = 300,
+        looksLikeToolNoise: Boolean = false,
+    ) = DeepSeekSessionPreview(
         entryName = "chat_sessions/$id.json",
         sourceSessionId = id,
-        title = "标题-$id",
+        title = title,
         sourceStartedAt = 1_700_000_000_000L,
         messageCount = if (damageCode == null) 6 else 0,
         damageCode = damageCode,
         firstUserSnippet = "你好，$id",
         firstAssistantSnippet = "我在，$id",
         lastAssistantSnippet = "晚安，$id",
+        looksLikeToolNoise = looksLikeToolNoise,
+        totalChars = totalChars,
+        avgAssistantChars = avgAssistantChars,
     )
 
     @Test
@@ -172,5 +187,88 @@ class DeepSeekRoleClustererTest {
         }
         assertTrue(threwCancel)
         assertEquals(1, calls)
+    }
+
+    @Test
+    fun `prompt includes totalChars avgAssistantChars and story vs tool noise rules`() = runBlocking {
+        var capturedSystem = ""
+        var capturedUser = ""
+        val clusterer = DeepSeekRoleClusterer { system, user ->
+            capturedSystem = system
+            capturedUser = user
+            """
+            {
+              "roles": [
+                {
+                  "name": "北境行记",
+                  "userName": null,
+                  "persona": "以雪原古堡与星盘谜题为主线的长篇群像故事，整体语气克制沉郁。",
+                  "styleSamples": ["风雪把城门封住了，先点起火把。", "星盘还在转动，今夜不能睡。"],
+                  "sessionIds": ["story-a1", "story-a2"]
+                },
+                {
+                  "name": "霓虹夜航",
+                  "userName": "船长",
+                  "persona": "近未来轨道站悬疑故事，对话紧凑利落。",
+                  "styleSamples": ["三号舱门还没锁死。", "按备用航线切过去。"],
+                  "sessionIds": ["story-b1"]
+                }
+              ],
+              "noiseSessionIds": ["tool-1"]
+            }
+            """.trimIndent()
+        }
+
+        val result = clusterer.cluster(
+            listOf(
+                preview(
+                    id = "story-a1",
+                    title = "第一章 雪原古堡",
+                    totalChars = 240_000,
+                    avgAssistantChars = 1_450,
+                ),
+                preview(
+                    id = "story-a2",
+                    title = "续篇 星盘密室",
+                    totalChars = 310_000,
+                    avgAssistantChars = 1_620,
+                ),
+                preview(
+                    id = "story-b1",
+                    title = "轨道站夜航",
+                    totalChars = 95_000,
+                    avgAssistantChars = 880,
+                ),
+                preview(
+                    id = "tool-1",
+                    title = "Kotlin 协程报错排查",
+                    totalChars = 1_800,
+                    avgAssistantChars = 220,
+                    looksLikeToolNoise = true,
+                ),
+            ),
+        )
+
+        assertTrue(capturedSystem.contains("totalChars"))
+        assertTrue(capturedSystem.contains("avgAssistantChars"))
+        assertTrue(capturedSystem.contains("noiseSessionIds"))
+        assertTrue(capturedSystem.contains("长篇剧本故事"))
+
+        val root = Json.parseToJsonElement(capturedUser).jsonObject
+        val sessions = root["sessions"]!!.jsonArray
+        assertEquals(4, sessions.size)
+        val firstCard = sessions[0].jsonObject
+        assertEquals("story-a1", firstCard["sessionId"]!!.jsonPrimitive.content)
+        assertEquals(240_000, firstCard["totalChars"]!!.jsonPrimitive.int)
+        assertEquals(1_450, firstCard["avgAssistantChars"]!!.jsonPrimitive.int)
+        val toolCard = sessions[3].jsonObject
+        assertEquals("tool-1", toolCard["sessionId"]!!.jsonPrimitive.content)
+        assertEquals(1_800, toolCard["totalChars"]!!.jsonPrimitive.int)
+        assertEquals(220, toolCard["avgAssistantChars"]!!.jsonPrimitive.int)
+
+        assertEquals(listOf("北境行记", "霓虹夜航"), result.roles.map { it.name })
+        assertEquals(listOf("story-a1", "story-a2"), result.roles[0].sessionIds)
+        assertEquals(listOf("story-b1"), result.roles[1].sessionIds)
+        assertEquals(listOf("tool-1"), result.noiseSessionIds)
     }
 }

@@ -5,13 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 自动朗读的「页面 + 前台」可见性门（ 修 ）。纯 JVM。
+ * 自动朗读的「页面 + 前台」可见性门（C12b 修 ）。纯 JVM。
  *
  * 覆盖三件事：
  * 1. 默认保守（没标记前台就不读）；
  * 2. 「本角色聊天页 + 前台」才允许，其余组合（后台 / 别的页面 / 别的角色）一律拒绝；
  * 3. 快照是不可变值：取出后再改状态，旧快照不会“自己变”（对应 `ChatViewModel` 在挂起点后
- * 重新取最新快照的用法）。
+ *    重新取最新快照的用法）。
  */
 class ReadVisibilityTest {
 
@@ -51,7 +51,7 @@ class ReadVisibilityTest {
         visibility.setAppForeground(false)
         assertFalse("后台完成的回复不读", visibility.canAutoRead(characterId))
 
-        // 回到前台且仍在同一聊天页：恢复可读（正常路径不能被 修复挡住）。
+        // 回到前台且仍在同一聊天页：恢复可读（正常路径不能被 B1 修复挡住）。
         visibility.setAppForeground(true)
         assertTrue(visibility.canAutoRead(characterId))
     }

@@ -221,6 +221,8 @@ class DeepSeekRoleClusterer(
                                 put("sessionId", preview.sourceSessionId)
                                 put("title", preview.title.orEmpty())
                                 put("messageCount", preview.messageCount)
+                                put("totalChars", preview.totalChars)
+                                put("avgAssistantChars", preview.avgAssistantChars)
                                 put("looksLikeToolNoise", preview.looksLikeToolNoise)
                                 put("firstUserSnippet", preview.firstUserSnippet)
                                 put("firstAssistantSnippet", preview.firstAssistantSnippet)
@@ -258,17 +260,19 @@ class DeepSeekRoleClusterer(
         }
 
         private val SYSTEM_PROMPT = """
-            你是聊天归档整理助手。请阅读用户提供的多段对话轻量名片，完成四件事：
-            1. 将属于同一个陪伴角色或同一套人设的对话归为一簇；
-            2. 将日常查资料、写代码、翻译、纯工具问答等杂项对话的 sessionId 放入 noiseSessionIds；
-            3. 为每个角色簇起一个有辨识度的中文名字 name（严禁使用“新对话”“未命名”“未命名对话”“TA”“AI助手”等空泛名称），识别 TA 对用户的称呼 userName（没有明确称呼时填 null），并用自然流畅的中文写出人设 persona；
+            你是聊天归档整理助手。请阅读用户提供的多段对话轻量名片（含 title、messageCount、总字数 totalChars、对方平均回复字数 avgAssistantChars、工具杂项标记 looksLikeToolNoise 与首尾片段），完成四件事：
+            1. 准确区分角色陪伴、长篇故事与工具咨询，按归属归并：
+               - 一对一日常伴聊 / 角色扮演：将属于同一个陪伴角色或同一套人设的对话归为一簇；
+               - 多人物 / 世界观长篇剧本故事：这类对话往往 totalChars 总字数长、avgAssistantChars 回复均长高，同一故事常因续聊跨越多段且标题可能不同（如第1章/第2章、场景切换或剧情转折）。请根据世界观、核心主角与剧情承接关系，把同一故事的多段续聊合并为同一个角色簇；不同故事或互不相关的世界观拆成不同角色簇。
+            2. 坚决剔除纯工具咨询：日常查资料、写代码、报错排查、翻译、改作业、办公写作等纯工具问答，一律将 sessionId 放入 noiseSessionIds，不要勉强建角色；
+            3. 为每个角色簇起一个有辨识度的中文名字 name（长篇故事可用代表故事名或核心角色名；严禁使用“新对话”“未命名”“未命名对话”“TA”“AI助手”等空泛名称），识别 TA 对用户的称呼 userName（没有明确称呼时填 null），并用自然流畅的中文写出人设 persona（长篇故事可简述世界观、核心人物关系与叙事基调）；
             4. 为每个角色摘出 2 到 4 条最能体现说话语气的代表台词 styleSamples。
 
             硬性约束：
             - persona 中代词只用“TA”或角色名，严禁使用“她”或“他”；
-            - 提取 persona 聚焦性格、说话方式与相处氛围，不要写入“AI 助手”“数字伙伴”“没有实体”等身份免责标签；
+            - 提取 persona 聚焦性格、说话方式与相处/剧情氛围，不要写入“AI 助手”“数字伙伴”“没有实体”等身份免责标签；
             - 严禁编造对话名片里不存在的经历或台词；
-            - 若 existingRoles 中已有同一位角色，请保持完全一致的 name 以便合并；
+            - 若 existingRoles 中已有同一位角色或同一个长篇故事，请保持完全一致的 name 以便合并；
             - 只输出合法 JSON 对象，格式为：
               {"roles":[{"name":"...","userName":null,"persona":"...","styleSamples":["...","..."],"sessionIds":["..."]}],"noiseSessionIds":["..."]}
         """.trimIndent()

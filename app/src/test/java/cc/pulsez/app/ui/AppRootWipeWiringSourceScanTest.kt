@@ -7,20 +7,41 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 清空流程的一致性接线源码扫描。
+ * 清空一致性接线源码扫描（v0.5.4 F01/F02/F06，`` §2；含 Lead 2026-11-22
+ * 「执行中窗口」修订）。
  *
- * ## 测试范围
- * 这是纯 JVM 源码扫描。清空流程在 `AppRoot.runClear` 中，流式生成守卫在
- * `ChatViewModel` 回调中，现有测试环境无法运行 Compose UI 或 ViewModel 集成测试。
- * 本测试检查关键接线确实存在且位置正确；相关行为由 `UpdateRepositoryTest`、
- * `ImportTaskStoreTest`、`AppContainerWipeEpochTest` 和 `GroupReplyCallTest` 覆盖。
+ * ## 这个测试是什么、不是什么
+ * 这是**接线扫描**（与仓库既有 `W5SourceScanTest` / `ImportWiringSourceScanTest` 同类做法）：
+ * 本仓库没有 Compose UI 测试 / 也没有 ViewModel 级集成测试基建，清空执行在 `AppRoot` 的
+ * Composable `runClear` 里、在途生成守卫在 `ChatViewModel` 的流式回调里，纯 JVM 跑不到。
+ * 它机器可判定地锁住「这些接线**真的写进去了、且没放错位置**」，**不**等于行为验证
+ * （行为部分见 `UpdateRepositoryTest` 的在途检查用例、`ImportTaskStoreTest` 的 reset 用例、
+ * `AppContainerWipeEpochTest`、`data/GroupReplyCallTest` 的清空守卫用例；
+ * ChatViewModel 迟到写入的未覆盖原因见交付说明）。
  *
- * 扫描验证：代际更新与状态复位先于 `ExportService.clearAll`；成功后才切换首页，失败时不导航；
- * `homeRebuildToken` 使用 `rememberSaveable`；分享文本按文本去重并先记录后注入；
- * 导入任务在清空时取消并复位缓存；各路由使用共享的 `container.wipeEpoch`；
- * Activity 分享事件可打开导入页并继续按文本去重。
+ * v0.5.4 修订后这里额外锁两件事：
+ * 1. 代际贴标 + 状态复位必须发生在 **`ExportService.clearAll` 之前**（收口执行中窗口）；
+ * 2. 成功分支只保留「首页换代 + 回首页」，失败分支不得做首页换代/导航。
  *
- * 测试先确认源码文件非空，避免读取失败后在空字符串上误判通过。工作目录为 `app/`。
+ * v0.5.5 追加（Q54-02 + 独立复核 §5.1，`` §1）：
+ * 3. `homeRebuildToken` 必须是 `rememberSaveable`（Activity 因 fontScale/locale/density
+ *    重建时 `remember` 归零会命中清空前的旧首页 VM）；
+ * 4. 分享文本在 `AppRoot` 层按文本去重（经过纯函数 `ShareConsumption.shouldInject`，记号
+ *    `lastConsumedShareText` 用 `rememberSaveable`，先记录再注入）；
+ * 5. `ImportViewModel.cancelJobsForWipe()` 同时清掉待恢复文档缓存并把整页状态复位到初始
+ *    （行为测试见 `ui/importer/ImportWipeResetTest`；纯函数见 `ShareConsumptionTest`）。
+ *
+ * v0.5.6 追加（Q55-01，`` §1）：
+ * 6. 各路由 VM 的 key 改用**全局**清空代际 `container.wipeEpoch`（不再用 AppRoot 本地
+ *    `wipeToken`）：多 Activity 实例并存时，本地 token 只给发起清空的实例换代（Q55-01 的
+ *    多 Activity 路径）；
+ * 7. `ImportViewModel` 通过 `inspectJobs` 集合跟踪识别 job 并在 wipe 时取消、识别路径有发起时
+ *    代际复核（`stopIfWiped`）；行为见 `ImportWipeResetTest` 的跨清空用例；
+ * 8. 分享文本改由 Activity 级事件流（`shareEvents`）下发，`AppRoot` 压入导入页并按文本去重注入
+ *    （温启动不同文本，Q55-02；接线细节见 `ShareEventWiringSourceScanTest`）。
+ *
+ * 先断言源码非空，防「路径/读取失败 → 空串上断言恒真」静默变绿（B-2 同类前车之鉴）。
+ * cwd = `app/`（单测工作目录，依据 `DeepSeekRealApiTest.kt:477` 与 `W5SourceScanTest`）。
  */
 class AppRootWipeWiringSourceScanTest {
 
@@ -104,22 +125,22 @@ class AppRootWipeWiringSourceScanTest {
         assertTrue("ImportViewModel.kt 读取失败/为空", importVmText.isNotBlank())
     }
 
-    // ---------------------------------------------------------------- ：清空成功分支
+    // ---------------------------------------------------------------- F01：清空成功分支
 
     /**
- * 代际更新和相关状态复位必须在
- * **`ExportService.clearAll` 之前**（进入执行的那一刻），这样 clearAll 执行期间的
- * 迟到写入/在途检查也会被代际挡住（收口「执行中窗口」）。
- *
- * 本测试锁三件事：①调用都在 `runClear` 里；②都在 clearAll **之前**；③顺序是
- * notify → importTasks.reset → updateRepository.resetAfterWipe。③的顺序不承担
- * 语义（三者互不依赖），但断言「都在」+「都在 clearAll 前」是本条验收的核心。
- *
- * VM key 使用共享的
- * **全局** `container.wipeEpoch`，`wipeToken` 连同其自增一起删除——代际自增本来就发生在
- * 这里的 `container.notifyUserDataWiped`（同一条 ① 调用），所以断言改为「自增在 clearAll
- * 前 + 不再有本地 token」，覆盖的语义不变（清空执行起点就换代）。
- */
+     * v0.5.4 修订（Lead 2026-11-22 决定）：代际贴标 + 相关状态复位必须在
+     * **`ExportService.clearAll` 之前**（进入执行的那一刻），这样 clearAll 执行期间的
+     * 迟到写入/在途检查也会被代际挡住（收口「执行中窗口」）。
+     *
+     * 本测试锁三件事：①调用都在 `runClear` 里；②都在 clearAll **之前**；③顺序是
+     * notify → importTasks.reset → updateRepository.resetAfterWipe。③的顺序不承担
+     * 语义（三者互不依赖），但断言「都在」+「都在 clearAll 前」是本条验收的核心。
+     *
+     * v0.5.6（Q55-01）改动说明：旧断言锁「AppRoot 本地 `wipeToken += 1`」；现在 VM key 改读
+     * **全局** `container.wipeEpoch`，`wipeToken` 连同其自增一起删除——代际自增本来就发生在
+     * 这里的 `container.notifyUserDataWiped()`（同一条 ① 调用），所以断言改为「自增在 clearAll
+     * 前 + 不再有本地 token」，覆盖的语义不变（清空执行起点就换代）。
+     */
     @Test
     fun `清空进入执行时就贴代际并复位导入与更新状态（早于 clearAll）`() {
         val runClearStart = appRootText.indexOf("val runClear: () -> Unit")
@@ -140,7 +161,7 @@ class AppRootWipeWiringSourceScanTest {
             "清空执行前必须复位更新检查内存状态（在途检查结果作废）：$preClearBlock",
             preClearBlock.contains("updateRepository.resetAfterWipe()"),
         )
-        // ：不再有 AppRoot 本地 wipeToken——它只给发起清空的实例换代，
+        // v0.5.6 Q55-01：不再有 AppRoot 本地 wipeToken——它只给发起清空的实例换代，
         // 多 Activity 并存时另一个实例仍用旧 key（旧导入 VM 的旧备份预览仍可恢复）。
         assertFalse(
             "AppRoot 不得再持有本地 wipeToken（改用全局 container.wipeEpoch）：$preClearBlock",
@@ -157,7 +178,7 @@ class AppRootWipeWiringSourceScanTest {
     @Test
     fun `清空成功后只做首页换代与回首页 失败分支不动首页`() {
         val branch = clearSuccessBranch()
-        assertTrue("成功分支仍须 homeRebuildToken += 1", branch.contains("homeRebuildToken += 1"))
+        assertTrue("成功分支仍须 homeRebuildToken += 1（W5 首帧）", branch.contains("homeRebuildToken += 1"))
         assertTrue("成功分支仍须回首页", branch.contains("nav.reset(Route.Threads)"))
         assertFalse(
             "代际自增（notifyUserDataWiped）已提前到执行前，不得留在成功分支",
@@ -171,16 +192,16 @@ class AppRootWipeWiringSourceScanTest {
         assertFalse("失败分支不得导航回首页：$failureTail", failureTail.contains("nav.reset("))
     }
 
-    // ---------------------------------------------------------------- ：VM key 换代
+    // ---------------------------------------------------------------- F01：VM key 换代
 
     /**
- * ：key 后缀从 AppRoot 本地 `wipeToken` 改为**全局** `container.wipeEpoch`。
- *
- * 为什么必须全局：`MainActivity` 无 launchMode（standard）+ MAIN/SEND/PROCESS_TEXT 三个入口，
- * 平台允许并存多个 Activity 实例；本地 token 只有发起清空的实例自增，另一个存活实例继续
- * 命中清空前的旧 VM（旧导入预览可恢复）。全局代际是进程级 StateFlow，所有实例的 AppRoot
- * 都观察它 → 清空一开始全部换代。
- */
+     * v0.5.6（Q55-01）：key 后缀从 AppRoot 本地 `wipeToken` 改为**全局** `container.wipeEpoch`。
+     *
+     * 为什么必须全局：`MainActivity` 无 launchMode（standard）+ MAIN/SEND/PROCESS_TEXT 三个入口，
+     * 平台允许并存多个 Activity 实例；本地 token 只有发起清空的实例自增，另一个存活实例继续
+     * 命中清空前的旧 VM（旧导入预览可恢复）。全局代际是进程级 StateFlow，所有实例的 AppRoot
+     * 都观察它 → 清空一开始全部换代。
+     */
     @Test
     fun `各路由 ViewModel 的 key 都用全局清空代际`() {
         assertTrue(
@@ -208,7 +229,7 @@ class AppRootWipeWiringSourceScanTest {
             "GroupChat 的 key 必须同时含 threadId 与全局代际",
             appRootText.contains("key = \"group-\${route.threadId}-\$wipeEpoch\""),
         )
-        // Memory 也必须随清空代际更新，否则旧 MemoryViewModel
+        // v0.5.4 追加（Lead 授权收口残余 4）：Memory 也必须换代，否则清空后旧 MemoryViewModel
         // 可能被复用、带着清空前的整理/补建任务（该 VM 现在自己订阅 wipeEpoch，换代是第二道保险）。
         assertTrue(
             "Memory 的 key 必须同时含 characterId 与全局代际",
@@ -220,14 +241,14 @@ class AppRootWipeWiringSourceScanTest {
         assertFalse("Chat 不得再用不含代际的 key", appRootText.contains("key = \"chat-\${route.characterId}\","))
         assertFalse("GroupChat 不得再用不含代际的 key", appRootText.contains("key = \"group-\${route.threadId}\","))
         assertFalse("Memory 不得再用不含代际的 key", appRootText.contains("key = \"memory-\${route.characterId}\","))
-        // 本地 wipeToken 全套形态不得残留（删除）。
+        // 本地 wipeToken 全套形态不得残留（v0.5.6 Q55-01 删除）。
         assertFalse(
             "AppRoot 不得再出现本地 wipeToken 的 key 形态",
             appRootText.contains("-\$wipeToken\""),
         )
     }
 
-    // ---------------------------------------------------------------- ：门槛分支 insets
+    // ---------------------------------------------------------------- F06：门槛分支 insets
 
     @Test
     fun `门槛分支有 systemBars 与 displayCutout 内边距 且 Route_Legal 不重复加`() {
@@ -273,7 +294,7 @@ class AppRootWipeWiringSourceScanTest {
         assertFalse("Route.Legal 自身不得再包 insets：$legalRoute", legalRoute.contains("windowInsetsPadding"))
     }
 
-    // ---------------------------------------------------------------- ：ChatViewModel / GroupChatViewModel / ChatEngine
+    // ---------------------------------------------------------------- F02：ChatViewModel / GroupChatViewModel / ChatEngine
 
     @Test
     fun `ChatViewModel 观察清空代际并在 Finished 落库前守卫`() {
@@ -390,30 +411,30 @@ class AppRootWipeWiringSourceScanTest {
     fun `ImportTaskStore reset 真的取消在途 job`() {
         val resetStart = importTaskStoreText.indexOf("fun reset()")
         assertTrue("找不到 ImportTaskStore.reset()", resetStart >= 0)
-        // 用 reset 之后紧跟的下一个函数当右边界（不依赖注释里的破折号数量）。
+        // 用 reset() 之后紧跟的下一个函数当右边界（不依赖注释里的破折号数量）。
         val resetEnd = importTaskStoreText.indexOf("private fun beginTask()", resetStart)
         assertTrue("找不到 reset() 之后的 beginTask()", resetEnd > resetStart)
         val resetBlock = importTaskStoreText.substring(resetStart, resetEnd)
-        assertTrue("reset 必须取消在途 job", resetBlock.contains("activeJob?.cancel()"))
+        assertTrue("reset 必须真的取消在途 job（v0.5.4 F01）", resetBlock.contains("activeJob?.cancel()"))
         assertTrue("reset 必须抑制迟到结果", resetBlock.contains("suppressResults = true"))
         assertTrue("reset 必须回初始态", resetBlock.contains("_state.value = ImportTaskState.Idle"))
     }
 
-    // ---------------------------------------------------------------- + 代际/rekey
-    // `wipeToken` 改由全局 `container.wipeEpoch` 维护，
+    // ---------------------------------------------------------------- v0.5.5 Q54-02 + 代际/rekey
+    // v0.5.6 Q55-01 改动说明：本地 `wipeToken` 已删除（改用全局 `container.wipeEpoch`），
     // 所以原先「两个 token 都 rememberSaveable」的断言收窄为「homeRebuildToken 仍 rememberSaveable
     // + 全局代际来自 AppContainer 而不是本地 remember」——语义上仍锁「Activity 重建不回退到
     // 清空前的旧 VM」：homeRebuildToken 不再归零，清空代际本身来自进程级 StateFlow（重建后不变）。
 
     /**
- * 为什么必须 rememberSaveable（不是 remember）：`AndroidManifest.xml` 的 `configChanges`
- * 不含 fontScale/locale/density，这些配置变化会重建 Activity；重建时 ViewModelStore 保留，
- * 而 `remember` 归零 → `threads-home-0` 等旧 key 重新命中清空前的旧首页 VM。见
- * 的静态证据链。
- *
- * 清空代际不再需要本地 saveable：它直接从 `AppContainer.wipeEpoch`（进程级 StateFlow）读，
- * Activity 重建不会把它归零，也不存在「多个实例各自一份」的问题。
- */
+     * 为什么必须 rememberSaveable（不是 remember）：`AndroidManifest.xml` 的 `configChanges`
+     * 不含 fontScale/locale/density，这些配置变化会重建 Activity；重建时 ViewModelStore 保留，
+     * 而 `remember` 归零 → `threads-home-0` 等旧 key 重新命中清空前的旧首页 VM。见
+     * `` §5.1 的静态证据链。
+     *
+     * 清空代际不再需要本地 saveable：它直接从 `AppContainer.wipeEpoch`（进程级 StateFlow）读，
+     * Activity 重建不会把它归零，也不存在「多个实例各自一份」的问题（Q55-01）。
+     */
     @Test
     fun `首页换代 token 用 rememberSaveable 清空代际来自全局容器`() {
         val token = "homeRebuildToken"
@@ -425,14 +446,14 @@ class AppRootWipeWiringSourceScanTest {
             "$token 不得再是 remember（重建归零会命中清空前的旧 VM）",
             appRootText.contains("var $token by remember { mutableStateOf(0) }"),
         )
-        // ：本地 wipeToken 删除；代际必须读全局 StateFlow（不能是本地的 remember）。
+        // v0.5.6 Q55-01：本地 wipeToken 删除；代际必须读全局 StateFlow（不能是本地的 remember）。
         assertFalse("AppRoot 不得再声明本地 wipeToken", appRootText.contains("var wipeToken"))
         assertTrue(
             "清空代际必须读全局 container.wipeEpoch（所有 Activity 实例共享）",
             appRootText.contains("val wipeEpoch by container.wipeEpoch.collectAsState()"),
         )
         assertFalse(
-            "清空代际不得是本地 remember，多 Activity 实例各一份",
+            "清空代际不得是本地 remember（多 Activity 实例各一份 → Q55-01 多实例路径）",
             appRootText.contains("var wipeEpoch by remember"),
         )
         assertTrue(
@@ -449,15 +470,15 @@ class AppRootWipeWiringSourceScanTest {
     }
 
     /**
- * 的修法接线：分享注入必须**先**经过纯函数判定、**再**记录已消费、**最后**才交给 VM。
- * 只判非空（旧写法 `if (!initialShareText.isNullOrBlank)`）在清空换代/重建后会把同一份旧文本
- * 再次交给新 VM，同一份旧备份预览就又出现了。
- *
- * 输入来自 Activity 级事件流
- * `shareText`（`shareEvents.collectAsState`），因此扫描锚点与三个断言的操作数都换成
- * `shareText`；判定/记录/注入的**顺序语义未变**。事件流 + 压入导入页的接线细节由
- * `ShareEventWiringSourceScanTest` 锁。
- */
+     * Q54-02 的修法接线：分享注入必须**先**经过纯函数判定、**再**记录已消费、**最后**才交给 VM。
+     * 只判非空（旧写法 `if (!initialShareText.isNullOrBlank())`）在清空换代/重建后会把同一份旧文本
+     * 再次交给新 VM，同一份旧备份预览就又出现了。
+     *
+     * v0.5.6（Q55-02）改动说明：输入不再是 `initialShareText` 参数，而是 Activity 级事件流
+     * `shareText`（`shareEvents.collectAsState()`），因此扫描锚点与三个断言的操作数都换成
+     * `shareText`；判定/记录/注入的**顺序语义未变**。事件流 + 压入导入页的接线细节由
+     * `ShareEventWiringSourceScanTest` 锁。
+     */
     @Test
     fun `分享注入经过纯函数按文本去重 且先记录再注入`() {
         val block = braceBlockOf(appRootText, "LaunchedEffect(shareText, vm)")
@@ -486,11 +507,11 @@ class AppRootWipeWiringSourceScanTest {
     }
 
     /**
- * `ImportViewModel` 在清空代际变化时不仅取消在途 job/
- * 复位 busy，还要清掉 `pendingBackupDoc`/`pendingBackupText` 并把整页状态复位到初始——
- * 否则旧实例（万一因 key 命中被复用）仍能点「恢复」把清空前的备份写回。
- * 行为证据见 `ui/importer/ImportWipeResetTest`。
- */
+     * Q54-02 + 独立复核 §5.1 的纵深防线：`ImportViewModel` 在清空代际变化时不仅取消在途 job/
+     * 复位 busy，还要清掉 `pendingBackupDoc`/`pendingBackupText` 并把整页状态复位到初始——
+     * 否则旧实例（万一因 key 命中被复用）仍能点「恢复」把清空前的备份写回。
+     * 行为证据见 `ui/importer/ImportWipeResetTest`。
+     */
     @Test
     fun `ImportViewModel 清空收口同时清待恢复缓存并复位整页状态`() {
         val start = importVmText.indexOf("private fun cancelJobsForWipe()")
@@ -500,7 +521,7 @@ class AppRootWipeWiringSourceScanTest {
         val block = importVmText.substring(start, end)
         assertTrue("清空收口必须取消恢复 job", block.contains("restoreJob?.cancel()"))
         assertTrue("清空收口必须取消创建 job", block.contains("createJob?.cancel()"))
-        // ：识别 job 存在集合中；清空时快照并逐个取消，避免只取消单个旧字段。
+        // v0.5.7：识别 job 存在集合中；清空时快照并逐个取消，避免只取消单个旧字段。
         assertTrue("清空收口必须同步访问识别 job 集合", block.contains("synchronized(inspectJobs)"))
         assertTrue("清空收口必须取消所有识别 job", block.contains("inspections.forEach { it.cancel() }"))
         assertTrue("清空收口必须清掉待恢复文档缓存", block.contains("clearPendingBackup()"))
@@ -511,12 +532,12 @@ class AppRootWipeWiringSourceScanTest {
     }
 
     /**
- * 识别/解析 job 必须由 `inspectJobs` 集合跟踪，清空时才能取消；识别路径
- * 要有**发起时代际复核**（覆盖未经集合跟踪的调用，如 `AppRoot` 文件入口直接调
- * `inspectAndParse`；只靠取消拦不住「挂起返回 → 写 pending」的窗口）。
- *
- * 行为证据：`ui/importer/ImportWipeResetTest` 的两条跨清空用例。
- */
+     * v0.5.7 的接线：识别/解析 job 必须由 `inspectJobs` 集合跟踪（清空时才能取消），且识别路径
+     * 要有**发起时代际复核**（覆盖未经集合跟踪的调用，如 `AppRoot` 文件入口直接调
+     * `inspectAndParse`；只靠取消拦不住「挂起返回 → 写 pending」的窗口）。
+     *
+     * 行为证据：`ui/importer/ImportWipeResetTest` 的两条跨清空用例。
+     */
     @Test
     fun `ImportViewModel 跟踪识别 job 且识别路径按发起代际复核`() {
         assertTrue(
@@ -553,7 +574,7 @@ class AppRootWipeWiringSourceScanTest {
         assertTrue("识别路径必须仍有 pendingBackupDoc 写入", pendingWrite >= 0)
         val firstCheck = body.indexOf("if (stopIfWiped(startEpoch)) return")
         assertTrue("代际复核必须在写 pending/预览之前", firstCheck in 0 until pendingWrite)
-        // stopIfWiped 只发起代际是否变化；清缓存和整页复位由 cancelJobsForWipe 负责。
+        // stopIfWiped 只报告发起代际是否变化；清缓存和整页复位由 cancelJobsForWipe() 负责。
         val stopFn = braceBlockOf(importVmText, "private fun stopIfWiped(")
         assertTrue("复核必须基于发起时代际判断清空变化", stopFn.contains("wipeChangedSince(startEpoch)"))
         assertFalse("复核函数不得自行写回页面状态", stopFn.contains("_state.value"))

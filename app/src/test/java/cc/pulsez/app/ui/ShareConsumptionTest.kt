@@ -5,14 +5,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 分享文本一次性消费与导入页压栈判定的纯 JVM 测试。
+ * 分享文本「一次性消费」+ 分享入口压栈判定纯函数（v0.5.5 Q54-02，v0.5.6 Q55-02）。
  *
- * 同一文本在清空换代或 Activity 重建后交给新的 `ImportViewModel` 时必须被拦下；不同文本
- * 仍可注入。温启动分享到达时，是否压入导入页与是否注入文本是两个独立判定；导航栈重建后
- * 仍需回到导入页。
+ * 这是**行为测试**（纯 JVM，不依赖 Android/Compose）：锁 [ShareConsumption.shouldInject] 的
+ * 判定表，覆盖第三方报告 Q54-02 的根因——同一份分享文本在清空换代 / Activity 重建后被交给新
+ * `ImportViewModel` 时必须被拦下；同时锁「不同文本仍可注入」不被修坏。
  *
- * `MainActivity` 与 `AppRoot` 的事件接线由对应源码扫描测试检查；清空时取消恢复预览的行为
- * 由 `ImportWipeResetTest` 覆盖。
+ * v0.5.6（Q55-02）追加 [ShareConsumption.shouldOpenImportPage]：温启动分享经 Activity 级事件流
+ * 到达时，「压入导入页」与「是否注入」是两个独立判定——不在导入页才压栈（冷启动合成返回栈），
+ * 已在导入页不重复压栈；压栈与文本去重无关（Activity 重建后导航栈是新的，需要压回导入页）。
+ *
+ * 接线（`MainActivity` 事件流、`AppRoot` 是否真的经过这些纯函数、`lastConsumedShareText` 是否
+ * rememberSaveable）不在本测试里，见 `AppRootWipeWiringSourceScanTest` /
+ * `ShareEventWiringSourceScanTest`；`ImportViewModel.cancelJobsForWipe()` 清待恢复预览的行为
+ * 见 `ui/importer/ImportWipeResetTest`。
  */
 class ShareConsumptionTest {
 
@@ -52,10 +58,10 @@ class ShareConsumptionTest {
         assertTrue(ShareConsumption.shouldInject("备份", "备份 "))
     }
 
-    // ---------------------------------------------------------------- 去重主路径
+    // ---------------------------------------------------------------- 去重主路径（Q54-02）
 
     @Test
-    fun `同一份文本第二次不注入（去重主路径）`() {
+    fun `同一份文本第二次不注入（Q54-02 去重主路径）`() {
         assertFalse(ShareConsumption.shouldInject("备份文本", "备份文本"))
     }
 
@@ -79,7 +85,7 @@ class ShareConsumptionTest {
         assertFalse("新文本消费一次后同样去重", ShareConsumption.shouldInject(another, another))
     }
 
-    // ---------------------------------------------------------------- 压栈判定
+    // ---------------------------------------------------------------- 压栈判定（v0.5.6 Q55-02）
 
     @Test
     fun `非空分享且不在导入页时压入导入页（冷启动与温启动都合成返回栈）`() {
@@ -118,11 +124,11 @@ class ShareConsumptionTest {
     }
 
     /**
- * 温启动事件流的完整判定序列：模拟 `AppRoot` 对两条判定的实际调用顺序。
- *
- * 冷启动分享 A → 压栈 + 注入一次；同一 Activity 温启动再分享 B → 已在导入页**不重复压栈**
- * 但**仍注入**；再次分享 B 时不重复注入。
- */
+     * 温启动事件流的完整判定序列（v0.5.6 Q55-02）：模拟 `AppRoot` 对两条判定的实际调用顺序。
+     *
+     * 冷启动分享 A → 压栈 + 注入一次；同一 Activity 温启动再分享 B → 已在导入页**不重复压栈**
+     * 但**仍注入**（Q55-02 的修复点）；再次分享 B → 不重复注入。
+     */
     @Test
     fun `温启动分享序列：不同文本依次注入 同一文本不重复`() {
         var lastConsumed: String? = null
@@ -136,7 +142,7 @@ class ShareConsumptionTest {
 
         // 温启动再分享 B（同一 Activity，已在导入页）：只注入、不重复压栈。
         assertFalse("已在导入页时不得重复压栈", ShareConsumption.shouldOpenImportPage("分享B", onImport))
-        assertTrue("温启动的不同文本必须仍能注入", ShareConsumption.shouldInject("分享B", lastConsumed))
+        assertTrue("温启动的不同文本必须仍能注入（Q55-02）", ShareConsumption.shouldInject("分享B", lastConsumed))
         lastConsumed = "分享B"
 
         // 再次分享 B：同一份文本不重复注入。

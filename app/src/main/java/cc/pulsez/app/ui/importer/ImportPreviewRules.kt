@@ -169,3 +169,62 @@ internal fun formatImportPreviewCutoff(now: Instant, zone: ZoneId): String {
     val formatter = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm", Locale.CHINA)
     return formatter.format(now.atZone(zone).minusYears(1))
 }
+
+enum class ImportGroupRoutingTier {
+    CHAT,
+    RECOMMEND_SCRIPT,
+    DEFAULT_SCRIPT,
+}
+
+data class ImportGroupRoutingStats(
+    val groupWindowCount: Int,
+    val groupTotalChars: Long,
+    val groupAvgAssistantChars: Int,
+    val tier: ImportGroupRoutingTier,
+)
+
+internal const val SCRIPT_RECOMMEND_MIN_CHARS: Long = 150_000L
+internal const val SCRIPT_DEFAULT_MIN_CHARS: Long = 800_000L
+internal const val SCRIPT_RECOMMEND_MIN_WINDOWS: Int = 8
+internal const val SCRIPT_RECOMMEND_MIN_AVG_ASSISTANT_CHARS: Int = 450
+internal const val SCRIPT_DEFAULT_MIN_WINDOWS: Int = 20
+internal const val SCRIPT_DEFAULT_COMBINED_MIN_CHARS: Long = 400_000L
+
+/**
+ * 零 LLM 费用按 TA 分组定性：
+ * - `< 15 万字` 且未触发多窗长回复阈值 → 默认普通聊天（`CHAT`）；
+ * - `>= 80 万字` 或（`>= 20 窗 && >= 40 万字`）→ 默认剧本模式（`DEFAULT_SCRIPT`）；
+ * - `15 万 ~ 80 万字` 或（`>= 8 窗 && 均长 >= 450`）→ 温和推荐剧本模式（`RECOMMEND_SCRIPT`）。
+ */
+internal fun evaluateImportGroupRouting(
+    previews: List<DeepSeekSessionPreview>,
+): ImportGroupRoutingStats {
+    val valid = previews.filter { it.damageCode == null }
+    val groupWindowCount = valid.size
+    val groupTotalChars = valid.sumOf { it.totalChars.toLong().coerceAtLeast(0L) }
+    val totalAssistantTurns = valid.sumOf { it.assistantTurnCount.toLong().coerceAtLeast(0L) }
+    val groupAvgAssistantChars = if (totalAssistantTurns > 0L) {
+        val weightedChars = valid.sumOf {
+            it.avgAssistantChars.toLong().coerceAtLeast(0L) * it.assistantTurnCount.toLong().coerceAtLeast(0L)
+        }
+        (weightedChars / totalAssistantTurns).toInt()
+    } else {
+        val withAvg = valid.filter { it.avgAssistantChars > 0 }
+        if (withAvg.isEmpty()) 0 else (withAvg.sumOf { it.avgAssistantChars.toLong() } / withAvg.size).toInt()
+    }
+    val tier = when {
+        groupTotalChars >= SCRIPT_DEFAULT_MIN_CHARS ||
+            (groupWindowCount >= SCRIPT_DEFAULT_MIN_WINDOWS && groupTotalChars >= SCRIPT_DEFAULT_COMBINED_MIN_CHARS) ->
+            ImportGroupRoutingTier.DEFAULT_SCRIPT
+        groupTotalChars in SCRIPT_RECOMMEND_MIN_CHARS until SCRIPT_DEFAULT_MIN_CHARS ||
+            (groupWindowCount >= SCRIPT_RECOMMEND_MIN_WINDOWS && groupAvgAssistantChars >= SCRIPT_RECOMMEND_MIN_AVG_ASSISTANT_CHARS) ->
+            ImportGroupRoutingTier.RECOMMEND_SCRIPT
+        else -> ImportGroupRoutingTier.CHAT
+    }
+    return ImportGroupRoutingStats(
+        groupWindowCount = groupWindowCount,
+        groupTotalChars = groupTotalChars,
+        groupAvgAssistantChars = groupAvgAssistantChars,
+        tier = tier,
+    )
+}

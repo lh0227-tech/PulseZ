@@ -44,7 +44,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Repository behavior tests cover:
+ * WP-A 仓储行为测试：
  * - 单条消息软删传播到 chunk / chunk_term / memory_item(UNVERIFIED) / attachment；
  * - 原地更新助手回复不虚增 totalMessages；
  * - 通用文件草稿与 remoteFileId 更新；
@@ -69,6 +69,8 @@ class RepositoriesSoftDeleteTest {
         db = Room.inMemoryDatabaseBuilder(context, PulsezDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        // 依据：生产 callback 在新建/打开时安装队列（PulsezDatabase.kt:1959-1967）；
+        // 直接创建的内存 builder 未注册此 callback。
         PulsezDatabase.installRemoteFileCleanupQueue(db.openHelper.writableDatabase)
         characters = CharacterRepository(db)
         chat = ChatRepository(db)
@@ -454,12 +456,12 @@ class RepositoriesSoftDeleteTest {
         assertNull("旧回复必须保持有效", db.messageDao().byId(oldReply.id)?.deletedAt)
         val messagesAfterRollback = db.messageDao().allIncludingDeletedForThread(thread.id)
         assertEquals(
-            "Rollback must preserve the original user message and old reply only",
+            "回滚后必须精确保留原用户消息与旧回复，不得留下新回复",
             listOf(user.id, oldReply.id),
             messagesAfterRollback.map { it.id },
         )
         assertEquals(
-            "Rollback must preserve original message content",
+            "回滚后原用户消息与旧回复内容必须不变",
             listOf("再回答一次", "旧回复"),
             messagesAfterRollback.map { it.content },
         )
@@ -964,11 +966,11 @@ class RepositoriesSoftDeleteTest {
     fun `ChatEndpointSession masks apiKey in toString`() {
         val session = AppContainer.ChatEndpointSession(
             baseUrl = "https://api.deepseek.com",
-            apiKey = "sk-secret-key-999",
+            apiKey = "FAKE_TEST_CHAT_SESSION_KEY",
         )
         val rendered = session.toString()
         assertEquals("ChatEndpointSession(baseUrl=https://api.deepseek.com, apiKey=***)", rendered)
-        assertFalse(rendered.contains("sk-secret-key-999"))
+        assertFalse(rendered.contains("FAKE_TEST_CHAT_SESSION_KEY"))
         assertNotNull(session.baseUrl)
     }
 }

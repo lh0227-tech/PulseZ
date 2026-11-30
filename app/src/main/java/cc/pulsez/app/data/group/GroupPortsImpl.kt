@@ -33,13 +33,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
- * [GroupHistoryPort] 的 Room 实现（步骤 3「共享历史」）。
+ * [GroupHistoryPort] 的 Room 实现（ 步骤 3「共享历史」）。
  *
  * 只做数据搬运，**不在正文里拼名字前缀**：引擎 [cc.pulsez.app.core.GroupChatEngine] 会按
  * `speakerCharacterId -> 当前成员名` 拼「名字：正文」，这样换群/换成员顺序时前缀仍然正确；
  * 已退出群的老成员用 [GroupMessage.speakerName] 兜底（名字从 character 表补）。
  *
- * 依据 隔离原则「共享历史里的 assistant 消息必须带发言人名字」；
+ * 依据： 隔离原则「共享历史里的 assistant 消息必须带发言人名字」；
  * 一条消息只能属于一个发言人。
  */
 class RoomGroupHistoryPort(
@@ -71,14 +71,14 @@ class RoomGroupHistoryPort(
  *
  * ## 记忆隔离（硬要求）
  * - [renderMemory] 只读 `memory_item` 里 `(threadId, characterId = 当前发言人)` 的行，
- *   A 的记忆不会进 B 的 prompt（验收 5）；
+ *   A 的记忆不会进 B 的 prompt；
  * - 单聊 thread（`kind = SINGLE`）没有角色维度，沿用 v1 的 `characterId IS NULL` 维度读，
  *   升级用户的老记忆照常可渲染。
  *
  * ## 召回的降级（已核实的数据限制）
- * v2 的 `chunk` / `chunk_term` 表**没有** `characterId` 列（未改检索块 schema），
+ * v2 的 `chunk` / `chunk_term` 表**没有** `characterId` 列（ 未改检索块 schema），
  * 因此群聊里无法按角色过滤召回。这里按 **thread 归属**降级：只检索当前群聊 thread 的块，
- * 不跨群/不跨角色私聊。群聊的共享历史本来就对所有在场成员可见（隔离原则），
+ * 不跨群/不跨角色私聊。群聊的共享历史本来就对所有在场成员可见（ 隔离原则），
  * 所以这是"能看到同群共享对话"，而不是"A 的记忆串到 B"；真正的记忆隔离由 renderMemory 承担。
  */
 class RoomGroupMemoryPort(private val container: AppContainer) : GroupMemoryPort {
@@ -126,21 +126,21 @@ class RoomGroupMemoryPort(private val container: AppContainer) : GroupMemoryPort
         /** 与 `ChatEngine.indexTurn` 写倒排时一致的关键词上限。 */
         const val MAX_QUERY_TERMS: Int = 60
 
-        /** 关键词先取 6 个候选，注入 3 条。*/
+        /** 关键词先取 6 个候选，注入 3 条。 */
         const val KEYWORD_TOP_K: Int = 6
         const val RECALL_TOP_K: Int = 3
 
-        /** 召回片段注入上限（≤1200 token）。*/
+        /** 召回片段注入上限（≤1200 token）。 */
         const val RECALL_MAX_TOKENS: Int = 1_200
 
-        /** 与 1:1 聊天同一条召回抬头。*/
+        /** 与 1:1 聊天同一条召回抬头。 */
         const val RECALL_HEADER: String =
             "【你们过去聊过，以下是原文摘录。只在自然相关时提起，不要逐条复述。】\n"
     }
 }
 
 /**
- * [GroupReplyPort] 的 `LlmClient` 实现（缺陷 群聊改为**可取消**的流式生成）。
+ * [GroupReplyPort] 的 `LlmClient` 实现；群聊使用可取消的流式生成。
  *
  * ## 为什么从 `complete()` 换成 `stream()`
  * v0.2.0 群聊走 `LlmClient.complete()`：非流式 `call.execute()` 阻塞在 IO 线程上，
@@ -158,7 +158,7 @@ class RoomGroupMemoryPort(private val container: AppContainer) : GroupMemoryPort
  *   用户不该看到），失败一律返回 [GroupReply.failed] 而不是抛异常；
  * - **记账**：成功用服务端 usage，拿不到时按 [GroupUsageEstimator] 估算；
  *   取消时也按估算补记（见 [GroupReplyCall]）。记账失败不影响回复；
- * - 协程取消**不吞**：用户打断/切页必须立即停止（用户永远优先）。
+ * - 协程取消**不吞**：用户打断/切页必须立即停止（ 用户永远优先）。
  *
  * @param onReplyStart 每次真正开始生成前回调当前发言人（UI 的「XX 正在写」用：
  *   引擎不提前暴露选人计划，只能从生成端口拿到"这一条是谁在写"）
@@ -180,7 +180,7 @@ class LlmGroupReplyPort(
             errorMessage = ErrorCopy.of(ApiError.NoKey()),
         )
         val settings = container.settings.flow.first()
-        // 本轮起点的清空代际。
+         // 本轮起点的清空代际。
         // 本函数的记账在「取消轮次」里用 `NonCancellable` 写（见 GroupReplyCall.recordSafely），
         // 所以协程取消挡不住它；必须在发起处取代际，写成前比对——清空已发生就不写账。
         val roundWipeEpoch = container.wipeEpoch.value
@@ -194,7 +194,7 @@ class LlmGroupReplyPort(
                 },
                 // 清空已发生（清空代际变了）→ 这一轮属于清空前的对话，不再写用量。
                 recordAllowed = { container.wipeEpoch.value == roundWipeEpoch },
-                // 群聊回复是内部请求：DeepSeek 端点必须显式关思考，否则主回 256 / 短反应 48
+                 // DeepSeek 端点的群聊请求必须显式关思考，否则主回 256 / 短反应 48
                 // 的 max_tokens 会被默认 high 思考吃光，整轮沉默。见 net/DeepSeekEndpoint.kt。
                 internalBaseUrl = settings.chatBaseUrl,
             ).invoke(messages = messages, maxTokens = maxTokens)
@@ -217,7 +217,7 @@ class LlmGroupReplyPort(
 }
 
 /**
- * 群聊一次**可取消**生成 + 用量记账（缺陷）。
+ * 群聊的一次可取消生成与用量记账。
  *
  * 拆成独立类的原因：`LlmClient` 是 final 类，无法在 JVM 单测里做 Fake；把
  * 「请求组装 → 收集流 → 估算/读取 usage → 记账」抽成可注入 [stream] / [recordUsage] 的编排，
@@ -230,9 +230,9 @@ class LlmGroupReplyPort(
  *
  * @param stream 流式请求入口（生产传 `LlmClient::stream`，冷流每次 collect 都是新请求）
  * @param recordUsage 记账（生产传 `ChatEngine.recordUsage` → `Pricing.costOf` + `UsageStore.record`）
- * @param internalBaseUrl 聊天端点；用于 「群聊回复在 DeepSeek 端点显式关思考」判定，
+  * @param internalBaseUrl 聊天端点；用于判断 DeepSeek 端点并显式关闭思考，
  *   传空串 = 不判定（测试默认值）。见 `net/DeepSeekEndpoint.kt`。
- * @param recordAllowed 记账前的「还可以写吗」判定：
+  * @param recordAllowed 记账前的写入许可判定：
  *   生产传「清空代际是否已变」；默认 `{ true }` = 既有正常路径行为不变。
  *   为什么必须做成判定而不是只靠取消：取消轮次的记账在 [recordSafely] 里是 `NonCancellable`
  *   写（取消也要落账），协程取消挡不住它，只能由调用方在发起本轮时取代际、写前比对。
@@ -265,7 +265,7 @@ class GroupReplyCall(
             maxTokens = maxTokens,
             temperature = 1.3,
             includeUsage = true,
-        // 群聊回复是内部请求：DeepSeek 端点显式 thinking=disabled。
+         // DeepSeek 端点的群聊请求显式设置 thinking=disabled。
         ).asInternalRequest(internalBaseUrl)
         val retriesBudget = maxPreContentRetries.coerceAtLeast(0)
         var retriesUsed = 0
@@ -344,7 +344,7 @@ class GroupReplyCall(
      * 记账失败（DataStore IO 异常等）不能把已生成的回复判成失败；取消时也要能落账，
      * 因此统一在 [NonCancellable] 里写（已取消的协程上下文里 suspend IO 会立刻抛 CancellationException）。
      *
-     * 写入前调用 [recordAllowed]。如果已经清空所有数据 →
+      * 写之前检查 [recordAllowed]。清空所有数据已发生 →
      * 这一轮属于清空前的对话，用量不得写回（否则用量页会重新出现清空前的花费）；
      * 正常路径（没清空）[recordAllowed] 恒 true，行为与改动前一致。
      */

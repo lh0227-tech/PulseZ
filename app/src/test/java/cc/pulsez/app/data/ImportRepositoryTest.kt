@@ -40,10 +40,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 导入数据层的 Robolectric + 内存 Room 集成测试。
+ * 导入数据层（WP3）的 Robolectric + 内存 Room 集成测试。
  *
- * 锁死 的 6 条段不变量、 的幂等/抽取隔离/撤销，以及 缺陷修复里的
- * `tail` 同毫秒 tie-breaker 与「查看更早」游标分页（/⑤）。全程离线，不依赖真机。
+ * 锁死 6 条段不变量、幂等/抽取隔离/撤销，以及 v0.4 缺陷修复里的
+ * `tail` 同毫秒 tie-breaker 与「查看更早」游标分页（D7②/D7⑤）。全程离线，不依赖真机。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -53,7 +53,7 @@ class ImportRepositoryTest {
     private lateinit var repo: ImportRepository
     private lateinit var chat: ChatRepository
 
-    /** 2023 年的时间，明显早于 `System.currentTimeMillis`，用于验证「导入旧时间不把 thread 时间改早」。 */
+    /** 2023 年的时间，明显早于 `System.currentTimeMillis()`，用于验证「导入旧时间不把 thread 时间改早」。 */
     private val base = 1_690_000_000_000L
 
     private val roleUser = DeepSeekTurn.ROLE_USER
@@ -218,7 +218,7 @@ class ImportRepositoryTest {
     )
 
     // ------------------------------------------------------------------
-    // 1. 新建 TA：character + thread + 唯一 OPEN 段（第 1/2/4 条）
+    // 1. 新建 TA：character + thread + 唯一 OPEN 段（§4.5 第 1/2/4 条）
     // ------------------------------------------------------------------
 
     @Test
@@ -233,13 +233,13 @@ class ImportRepositoryTest {
 
         val summary = doImport(listOf(session))
 
-        // 角色字段
+        // 角色字段（§4.4 / Q7 / Q9）
         val character = requireNotNull(db.characterDao().byId(summary.characterId)) { "角色应已落库" }
         assertEquals("TA", character.name)
         assertEquals("温和", character.persona)
         assertEquals(ImportRepository.SOURCE_TYPE_DEEPSEEK, character.sourceType)
         assertEquals("deepseek-export.zip", character.sourceRef)
-        assertNull("不存原始 ZIP 原文", character.rawImported)
+        assertNull("Q7：不存原始 ZIP 原文", character.rawImported)
         assertTrue("协议默认开", character.protocolEnabled)
 
         // thread
@@ -262,14 +262,14 @@ class ImportRepositoryTest {
         assertEquals(1, open.ordinal)
         assertNull("OPEN 段不是导入段", open.batonReason)
 
-        // 第 1 条：active 指向唯一 OPEN、ordinal 最大、等于 segmentOrdinal、latest==active
+        // §4.5 第 1 条：active 指向唯一 OPEN、ordinal 最大、等于 segmentOrdinal、latest()==active
         assertEquals(open.id, thread.activeSegmentId)
         assertEquals(1, thread.segmentOrdinal)
         assertEquals(open.id, db.segmentDao().latest(thread.id)!!.id)
         assertEquals(open.ordinal, segments.maxOf { it.ordinal })
         assertEquals(1, segments.count { it.state == "OPEN" })
 
-        // 第 4 条：导入消息只写 SEALED，active 段为空（③ 不含导入历史）
+        // §4.5 第 4 条：导入消息只写 SEALED，active 段为空（③ 不含导入历史）
         assertTrue("active 段必须为空", db.messageDao().bySegment(open.id).isEmpty())
         val inSealed = db.messageDao().bySegment(sealed.id)
         assertEquals(4, inSealed.size)
@@ -290,8 +290,8 @@ class ImportRepositoryTest {
         assertEquals(base, summary.segments.single().firstMessageAt)
         assertEquals(base + 3_000, summary.segments.single().lastMessageAt)
         assertEquals(base + 3_000, summary.lastImportedAt)
-        assertTrue("新建 TA：允许撤销", summary.createdNewCharacter)
-        // 只吃 summary.segments 不查 DB：id 集合必须与 DB 一致
+        assertTrue("新建 TA：撤销语义允许（review B2）", summary.createdNewCharacter)
+        // WP4 只吃 summary.segments 不查 DB：id 集合必须与 DB 一致
         assertEquals(inSealed.map { it.id }.toSet(), summary.segments.single().messageIds.toSet())
     }
 
@@ -318,7 +318,7 @@ class ImportRepositoryTest {
         assertEquals(2, thread.segmentOrdinal)
         assertEquals(open.id, thread.activeSegmentId)
 
-        // 第 5 条：totalMessages += 新增；lastExtractAt = 最后一条导入时间（原值 0）
+        // §4.5 第 5 条：totalMessages += 新增；lastExtractAt = 最后一条导入时间（原值 0）
         assertEquals(4, thread.totalMessages)
         assertEquals(base + 11_000, thread.lastExtractAt)
         // 导入的是旧时间：lastMessageAt 是 max(创建时间, 导入最后)，绝不能因此被改早
@@ -352,7 +352,7 @@ class ImportRepositoryTest {
         assertTrue("幂等命中不得建段", second.segments.isEmpty())
         assertNull("没有新消息就没有 lastImportedAt", second.lastImportedAt)
         assertFalse(
-            "续导 + 0 新增：createdNewCharacter=false，结果页不给撤销",
+            "续导 + 0 新增：createdNewCharacter=false（结果页不给撤销，review B2）",
             second.createdNewCharacter,
         )
 
@@ -387,7 +387,7 @@ class ImportRepositoryTest {
         assertEquals(1, second.sessionsSkippedExisting)
         assertEquals(4, messagesOf(second).size)
         assertFalse(
-            "续导复用旧 TA：结果页不能提供整批撤销，否则会隐藏既往历史",
+            "续导复用旧 TA：结果页不能提供整批撤销（否则隐藏既往历史，review B2）",
             second.createdNewCharacter,
         )
 
@@ -430,7 +430,7 @@ class ImportRepositoryTest {
     }
 
     // ------------------------------------------------------------------
-    // 6. 撤销：只软删角色，消息/段/thread 都保留
+    // 6. 撤销：只软删角色，消息/段/thread 都保留（Q14）
     // ------------------------------------------------------------------
 
     @Test
@@ -458,7 +458,7 @@ class ImportRepositoryTest {
     }
 
     // ------------------------------------------------------------------
-    // 7. 时间顺序 + tail 同毫秒 tie-breaker
+    // 7. 时间顺序 + tail 同毫秒 tie-breaker（D7②）
     // ------------------------------------------------------------------
 
     @Test
@@ -489,7 +489,7 @@ class ImportRepositoryTest {
     }
 
     // ------------------------------------------------------------------
-    // 8. 导入消息字段（映射表落库口径）
+    // 8. 导入消息字段（§4.3 映射表落库口径）
     // ------------------------------------------------------------------
 
     @Test
@@ -502,7 +502,7 @@ class ImportRepositoryTest {
         )
         val summary = doImport(listOf(session))
 
-        // 确定性 id：与 原式一致（测试侧独立再算一遍）
+        // 确定性 id：（测试侧独立再算一遍）
         val expectedId = UUID.nameUUIDFromBytes(
             "deepseek:v3:${summary.characterId}:s-1:42".toByteArray(Charsets.UTF_8),
         ).toString()
@@ -560,7 +560,7 @@ class ImportRepositoryTest {
     }
 
     // ------------------------------------------------------------------
-    // 10. 名字/人设归一化（名字必填预填，persona 可空）
+    // 10. 名字/人设归一化（Q9：名字必填预填，persona 可空）
     // ------------------------------------------------------------------
 
     @Test
@@ -628,7 +628,7 @@ class ImportRepositoryTest {
     }
 
     // ------------------------------------------------------------------
-    // 13. 中断后接着聊：active 段可读；续导不改 activeSegmentId（第 6 条）
+    // 13. 中断后接着聊：active 段可读；续导不改 activeSegmentId（§4.5 第 6 条）
     // ------------------------------------------------------------------
 
     @Test
@@ -789,7 +789,7 @@ class ImportRepositoryTest {
     }
 
     // ------------------------------------------------------------------
-    // 18. 「查看更早」游标分页（⑤ / 依赖）：同毫秒不重不漏
+    // 18. 「查看更早」游标分页（D7⑤ / WP7 依赖）：同毫秒不重不漏
     // ------------------------------------------------------------------
 
     @Test

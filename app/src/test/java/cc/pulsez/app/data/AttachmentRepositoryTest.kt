@@ -28,7 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 附件仓储 + 本地文件仓库的 JVM 测试（「可自动测」）。
+ * 附件仓储 + 本地文件仓库的 JVM 测试（，`` §5「可自动测」）。
  *
  * 覆盖：
  * - 草稿 → READY → 绑定消息 → 按消息列出；
@@ -178,7 +178,7 @@ class AttachmentRepositoryTest {
         partFile.parentFile?.mkdirs()
         partFile.writeBytes(ByteArray(4))
 
-        // 清理默认跳过最近 10 分钟修改的文件（防「先落盘后写 DB」竞态）。
+        // v0.5.0 C13 决策 D4：清理默认跳过最近 10 分钟修改的文件（防「先落盘后写 DB」竞态）。
         // 本用例验证的是"孤儿回收"本身，所以把测试文件时间调到保护窗口外；
         // 近期保护的专项断言见 `AttachmentCleanupGuardTest`。
         val outsideGuard = System.currentTimeMillis() - 2 * 60 * 60 * 1000L
@@ -331,7 +331,7 @@ class AttachmentRepositoryTest {
             AttachmentErrorCodes.INVALID_ARGUMENT,
             codeOf { store.path("/data/data/other/files/x.jpg") },
         )
-        // 纵深防御：只接受 filesDir/attachments/ 内，
+        // 纵深防御（依据： 建议 5）：只接受 filesDir/attachments/ 内，
         // 不是仅 filesDir 内；前缀相似目录不能借「字符串前缀」绕过。
         assertEquals(
             AttachmentErrorCodes.INVALID_ARGUMENT,

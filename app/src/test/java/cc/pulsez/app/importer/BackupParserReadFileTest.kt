@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * `BackupParser.readFile` 的有界读取行为。
+ * `BackupParser.readFile` 有界读（v0.5.2，brief §5.2-E / §5.6.2-2）。
  *
  * 纯 JVM。核心纪律：`OpenableColumns.SIZE` **只用于提前拒绝**，缺失/谎报都不放宽实际字节上限；
  * 读到上限 + 1 即 TooLarge（不读完）；不关闭调用方的流。
@@ -80,7 +80,7 @@ class BackupParserReadFileTest {
     @Test
     fun `恰好上限 Ok 且字节数精确`() {
         val bytes = ByteArray(BackupParser.FILE_MAX_BYTES.toInt())
-        // 内存：16 MiB 输入 + 16 MiB 结果（的边界用例，允许）。
+        // 内存：16 MiB 输入 + 16 MiB 结果（brief §5.6.2-2 的边界用例，允许）。
         val result = BackupParser.readFile(BackupParser.FILE_MAX_BYTES, ByteArrayInputStream(bytes))
         val ok = result as? BoundedReadResult.Ok
         requireNotNull(ok) { "恰好上限应 Ok：$result" }

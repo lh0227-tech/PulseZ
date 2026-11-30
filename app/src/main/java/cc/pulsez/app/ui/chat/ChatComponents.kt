@@ -102,19 +102,19 @@ import kotlinx.coroutines.withContext
 /**
  * 聊天页与群聊页共用的视觉件。
  *
- * 抽出来的原因 要求群聊输入条"复用现有视觉"，
+ * 抽出来的原因：群聊输入条要求"复用现有视觉"，
  * 不允许为了群聊复制一份 1:1 聊天页的输入条 / 三点 / 气泡（复制会立刻走样）。
  * 这里只是搬家，1:1 聊天页的视觉与行为保持不变（见 ChatScreen）。
  *
- * v0.5.0 识图：
+ * v0.5.0 识图（WP14）：
  * - 用户气泡可带本地缩略图（手写 LRU 缓存，不引图片库）；
  * - 草稿行只在有图时出现，每张 48dp 删除、准备中/失败态可读；
  * - 选图面板沿用 `GroupPickerSheet` 的 `ModalBottomSheet` 先例（返回=收弹层）；
  * - 大图预览是 `Dialog`（返回先关预览，不退聊天页），带「再用这张图问一次」。
  *
- * 输入条还原（对齐官方 App 2.9.0；`）：
+ * 输入条还原（对齐官方 App 2.9.0）：
  * - 输入条改成官方同款**两行**圆角容器：第一行文本；第二行左胶囊、右下角 [＋][主按钮]；
- * - 「＋」不再放在输入条外左侧（v0.5.0 的位置与官方相反，作废 ` 的左侧建议）；
+ * - 「＋」不再放在输入条外左侧（v0.5.0 的位置与官方相反，作废此前的左侧建议）；
  * - 主按钮空输入 = 禁用箭头（不放假语音按钮），有字 = 实心圆 + 向上箭头，生成中 = 停止方块。
  */
 
@@ -128,9 +128,9 @@ internal const val CHAT_COMPOSER_INPUT_TEST_TAG = "chat-composer-input"
  * 颜色直接用 token 表：
  * - `userBubble` = ink（浅色 #0A0A0C / 深色 #F2F2F3）→ `colorScheme.onBackground`；
  * - `onUserBubble` = 页面底色（浅色 #FFFFFF / 深色 #08080A）→ `colorScheme.background`。
- * 不用 `primary`：那是强调色 明确 `signal` 只给"可点的动作和正在发生的事"。
+ * 不用 `primary`：那是强调色， 明确 `signal` 只给"可点的动作和正在发生的事"。
  *
- * 纯图消息（正文是「[图片]」占位）不显示文字气泡，避免空气泡/重复。
+ * 纯图消息（正文是「[图片]」占位）不显示文字气泡，避免空气泡/重复（产品评审 N3）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -319,17 +319,20 @@ fun rememberLocalImage(localPath: String, targetEdge: Int): ImageBitmap? {
 /**
  * 输入条（按官方 App 2.9.0 还原）：**两行**圆角容器。
  *
- * 输入条分为两行：第一行是文本或占位，第二行包含思考/搜索选项、附件按钮和主按钮。
- * 添加按钮放在输入条左侧内部会显得拥挤，因此放在第二行右侧。
+ * 官方当前版本（Android 2.9.0，官网 APK）的输入条是两行：第一行文本 / 占位，
+ * 第二行左侧「深度思考 / 智能搜索」胶囊、右下角 [＋] 与主按钮。
+ * 依据：官方截图与 APK 中的 `ChatInputActionBar`。
+ * 作废此前「＋放输入条内部左侧」的建议——那一版被 v0.5.0 采纳，
+ * 与官方相反，正是用户吐槽「输入窗左边放个加号很丑」的根因。
  *
- * 语音输入行为：
+ * v0.5.1 语音输入（用户决策）：
  * - 普通模式空输入：主按钮 = 语音入口（Canvas 自绘麦克风），**点一下切到语音模式**，不是按住即录；
  * - 语音模式：第一行换成「按住说话」大按钮（视觉 ≥56dp：按住开始、松手结束、上滑取消），
  *   第二行主按钮 = 键盘（点一下切回普通模式）；有文字时主按钮按发送规则处理；
  * - 转写成功：`ChatViewModel` 给 [ChatComposer] 的 `insertText` / `insertToken`，本组件在**当前光标处**
  *   插入（空输入即填入），**不自动发送**，并聚焦输入框让用户改完再发；
  * - TalkBack：大按钮是「按钮」语义，读屏名「按住说话」，另给系统无障碍点击动作
- *   「开始录音 / 结束录音」——**点按开始、再点结束**，作为触摸手势的替代操作；
+ *   「开始录音 / 结束录音」——**点按开始、再点结束**（无障碍替代路径；
  *   触摸屏主路径仍是按住说话）。
  *
  * 48dp 触控（官方圆钮视觉约 26–27dp 只是估算）：视觉圆钮 34dp，
@@ -340,7 +343,7 @@ fun rememberLocalImage(localPath: String, targetEdge: Int): ImageBitmap? {
  * @param showAddImage 是否显示「＋」（沿用 v0.5.0 的 `imageInputVisible`：非 DeepSeek 端点隐藏）
  * @param addImageEnabled 视觉是否可用；不可用时置灰但**仍可点**，点了由 ViewModel 给一句解释
  *   （禁用态 TalkBack 会跳过，做「点了没反应」更糟，见 `SettingsScreen` 音色行的同一取舍）
- * @param showVoiceMic 第二行是否显示独立麦克风入口（v0.5.2）。由 `ChatScreen` 用
+ * @param showVoiceMic 第二行是否显示独立麦克风入口（v0.5.2，质检 08）。由 `ChatScreen` 用
  *   `shouldShowVoiceMic(...)` 算好：只有「文字模式 + 有内容 + 未生成 + 门禁可见」才显示；
  *   空输入不显示（主按钮已是麦克风，避免两个麦克风）
  * @param showKeyboardSwitch 语音模式里是否显示独立「切换至键盘」按钮（v0.5.2）。带着已有文字进
@@ -351,7 +354,7 @@ fun rememberLocalImage(localPath: String, targetEdge: Int): ImageBitmap? {
  * @param insertText 转写结果；由 ViewModel 置入，插入后本组件回调 `onTranscriptInserted` 清空
  * @param insertToken 插入信号（每次转写成功 +1；0 = 没有待插入文本）
  * @param onSlideCancelArmedChange 上滑是否已进入「松手取消」：手势事件循环内**同步**回调
- *   ViewModel 权威状态（v0.5.2禁止用 `LaunchedEffect` 上报）
+ *   ViewModel 权威状态（v0.5.2，质检 05；禁止用 `LaunchedEffect` 上报）
  */
 @Composable
 fun ChatComposer(
@@ -390,7 +393,7 @@ fun ChatComposer(
 ) {
     val currentOnUserInteraction by rememberUpdatedState(onUserInteraction)
     // 文本用 TextFieldValue 而不再只用 String：转写结果要插到**光标处**（官方参考实现同此，
-    // `）。外部 value 变化（发送后清空 / 转写插入后回写）时同步内部值；
+    // 外部 value 变化（发送后清空 / 转写插入后回写）时同步内部值；
     // 用户键入时先更新内部值再回调，避免「受控 + 光标」两份状态互相打架。
     var fieldValue by remember {
         mutableStateOf(TextFieldValue(value, selection = TextRange(value.length)))
@@ -429,7 +432,7 @@ fun ChatComposer(
     ) {
         Column {
             if (voiceMode) {
-                // 第一行替换成「按住说话」大按钮（官方语音模式形态，`）。
+                // 第一行替换成「按住说话」大按钮（官方语音模式形态）。
                 VoiceHoldToTalkRow(
                     phase = voicePhase,
                     elapsedMs = voiceElapsedMs,
@@ -515,7 +518,7 @@ fun ChatComposer(
                 ) {
                     if (chips != null) chips()
                 }
-                // v0.5.2：第二行的独立语音入口——有文字时也能继续口述。
+                // v0.5.2（质检 08）：第二行的独立语音入口——有文字时也能继续口述。
                 // 固定 48dp 兄弟节点，在 `weight(1f)` 胶囊之外：200% 字号/窄屏时胶囊内部横向滚动，
                 // 不会把这个入口挤走或滚出屏幕；空输入不显示（此时主按钮已是麦克风）。
                 if (showVoiceMic) {
@@ -528,7 +531,7 @@ fun ChatComposer(
                     }
                 }
                 // 语音模式 + 已有内容：主按钮按「有字=发送」解析（禁止改主按钮解析），
-                // 所以这里补一个独立的「切换至键盘」，保证用户能回到文字输入。
+                // 所以这里补一个独立的「切换至键盘」，保证用户能回打字（质检 08 取舍，见交付说明）。
                 if (showKeyboardSwitch) {
                     ComposerSecondaryIconButton(
                         contentDescription = VoiceCopy.SWITCH_TO_KEYBOARD,
@@ -566,7 +569,7 @@ fun ChatComposer(
  * 语音模式第一行：按住说话的大按钮（≥48dp 触控；视觉高度 56dp，比文字行更醒目）。
  *
  * 手势（纯判定在 [VoiceHoldGesture]，这里只读手指事件）：
- * - 按下即开始录音；
+ * - 按下即开始录音（用户决策「按下即录」）；
  * - 松手结束并上传转写；
  * - 上滑超过 64dp → 松手取消（不上传、不花钱）。
  *
@@ -574,7 +577,7 @@ fun ChatComposer(
  * 「开始录音 / 结束录音」，TalkBack 双击即可开始、再双击结束。触摸屏主路径不受影响
  *（无障碍点击动作只由 TalkBack / 开关控制等辅助服务触发，普通触摸不会走 onClick 语义）。
  *
- * v0.5.2：`slideCancelArmed` 的**权威状态在 ViewModel**——手势事件循环里每次变化都
+ * v0.5.2（质检 05）：`slideCancelArmed` 的**权威状态在 ViewModel**——手势事件循环里每次变化都
  * 同步回调 [onSlideCancelArmedChange]（不用 `LaunchedEffect`，避免与 100ms 录音轮询产生帧级竞态）；
  * 这里的局部副本只用于即时标签（「松手取消」）与松手判定。
  */
@@ -725,7 +728,7 @@ private fun VoiceHoldToTalkRow(
 /**
  * 语音失败行：一句人话 + 两条出路（再试一次 / 先打字）。
  *
- * 「不自动重试」是产品决策（重试会再发一次音频、可能重复计费，` 同一口径）；
+ * 「不自动重试」是产品决策（重试会再发一次音频、可能重复计费）；
  * 两个按钮都是 48dp 触控目标。
  */
 @Composable
@@ -851,7 +854,7 @@ private fun AddImageButton(
 }
 
 /**
- * 草稿行：只用非空时出现。每张缩略图 + 48dp 删除按钮，
+ * 草稿行：只用非空时出现（产品评审 N3）。每张缩略图 + 48dp 删除按钮，
  * 准备中/失败态给可读状态；动图只取第一帧时在行下说明一句。
  */
 @Composable
@@ -859,6 +862,8 @@ fun ImageDraftRow(
     drafts: List<DraftImage>,
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
+    hintColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    hintContainerColor: Color = Color.Transparent,
 ) {
     if (drafts.isEmpty()) return
     Column(
@@ -875,8 +880,19 @@ fun ImageDraftRow(
             Text(
                 text = ImageCopy.GIF_FIRST_FRAME,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
+                color = hintColor,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .then(
+                        if (hintContainerColor != Color.Transparent) {
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(hintContainerColor)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
     }
@@ -1167,7 +1183,7 @@ private fun SheetAction(
 }
 
 /**
- * 大图预览（v0.5 识图）。
+ * 大图预览（v0.5 识图；产品评审 N3/B1）。
  *
  * - `Dialog` 自带返回处理：系统返回 = 先关预览，不退聊天页；
  * - 关闭按钮 48dp（右上角），底部 48dp「再用这张图问一次」（重发同一本地文件）；
@@ -1282,11 +1298,22 @@ fun AiNoticeBar(
 fun TypingDots(
     modifier: Modifier = Modifier,
     label: String = "TA 正在写",
+    dotColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    containerColor: Color = Color.Transparent,
 ) {
     val transition = rememberInfiniteTransition(label = "typing")
     Row(
         modifier = modifier
-            .padding(vertical = 6.dp)
+            .then(
+                if (containerColor != Color.Transparent) {
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(containerColor)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                } else {
+                    Modifier.padding(vertical = 6.dp)
+                },
+            )
             .semantics { this.contentDescription = label },
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1306,21 +1333,21 @@ fun TypingDots(
                     .size(5.dp)
                     .alpha(alpha)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onSurfaceVariant),
+                    .background(dotColor),
             )
         }
     }
 }
 
 /**
- * 输入条右下角主按钮（`v0.5.1 加语音/键盘两态）。
+ * 输入条右下角主按钮（v0.5.1 加语音/键盘两态）。
  *
  * - 可点：实心 ink 圆 + 页面底色图标（浅色主题 = 黑底白图标，深色主题相反；官方也是
  *   实心深色圆 + 白图标）。不用 `signal` 紫：用户明确要黑白极简，官方也不是彩色；
  * - 禁用（图片还在处理）：透明圆 + `onSurfaceVariant` 灰箭头（空输入的禁用箭头已被语音入口替代）；
  * - 图标四态：↑ 发送 / ■ 停下 / 麦克风（切到语音模式）/ 键盘（切回文字模式），
  *   Crossfade 150ms（只做透明度，不做缩放回弹）；
- * - 图标全部 Canvas 自绘（不写 `↑`/emoji/不引图标库），`。
+ * - 图标全部 Canvas 自绘（不写 `↑`/emoji/不引图标库）。
  *
  * 无障碍：整块 48dp 是一个「按钮」语义节点，`contentDescription` 随状态变成
  * 「发送」/「停下」/「切换至语音」/「切换至键盘」；`enabled = false` 时 TalkBack 额外念
@@ -1388,7 +1415,7 @@ private fun ComposerMainButtonView(
 /**
  * 向上箭头的自绘图标（官方发送图标就是「竖线 + 向上人字」，不是纸飞机）。
  *
- * 不用字符 `↑`：字符基线与粗细随系统字体变化、部分系统缺字形（明确不用 Unicode 符号）；
+ * 不用字符 `↑`：字符基线与粗细随系统字体变化、部分系统缺字形（ 明确不用 Unicode 符号）；
  * `material-icons-core` 里没有 `ArrowUpward`（1.7.6 实测只有 Add/Clear/Close/Send 等少数常用图标，
  * 不含完整图标集），又不引 material-icons-extended，所以按官方 path 的几何比例用 Canvas 画：
  * 以 20dp 为基准等比放大到 24dp 画布（unit = 1.2），基准线宽 2.1dp 在画布上实际约 2.52dp；
@@ -1429,8 +1456,10 @@ private fun ComposerArrowIcon(color: Color) {
 /**
  * 麦克风的自绘图标（空输入主按钮 = 语音入口，v0.5.1）。
  *
- * 空输入主按钮用麦克风轮廓表示语音模式入口；图标由 24dp Canvas 绘制，不使用 emoji 或图标库，
- * 笔画粗细与 [ComposerArrowIcon] 同一量级（约 2dp）。
+ * 官方空态图标是「语音波」（点 + 两段弧 + 外圈，对应
+ * `ic_voice_outline_26`）；PulseZ 用更好认的麦克风轮廓表达同一件事（用户决策：空输入主按钮
+ * 变成「语音模式」入口）。同样不用 emoji / 不引图标库，24dp Canvas 线稿，笔画粗细与
+ * [ComposerArrowIcon] 同一量级（≈2dp）。
  */
 @Composable
 private fun ComposerMicIcon(color: Color) {
@@ -1512,14 +1541,14 @@ private fun ComposerKeyboardIcon(color: Color) {
     }
 }
 
-/** 主按钮视觉圆直径；外面始终套 48dp 热区（官方 26–27dp 只是视觉估算）。*/
+/** 主按钮视觉圆直径；外面始终套 48dp 热区（官方 26–27dp 只是视觉估算）。 */
 private val ComposerButtonVisualSize = 34.dp
 
-/** 主按钮图标切换时长：轻量淡入淡出，不做夸张动画。*/
+/** 主按钮图标切换时长：轻量淡入淡出，不做夸张动画。 */
 private const val ComposerIconSwitchMillis = 150
 
 /**
- * 朗读播放提示（v0.5）：
+ * 朗读播放提示：
  * 输入条上方一行「正在朗读…」+「停下」。
  *
  * - 放在 `ChatScreen` 的错误/轻提示同一区域：不打断消息列表、不做全屏播放器；
@@ -1527,15 +1556,31 @@ private const val ComposerIconSwitchMillis = 150
  *   读屏焦点，描述只说一次「正在朗读，点停下可以停止」——避免 Row 的描述和按钮的描述
  *   被 TalkBack 各播一遍。合并后按钮的点击语义仍在合并节点上，
  *   读屏双击即可停下；
- * - 只停这一次，不关自动朗读；
+ * - 只停这一次，不关自动朗读（产品评审 N1）；
  * - 无动画：贴合 「不做弹跳/循环」，避免和消息流抢注意力。
  */
 @Composable
-fun ReadingHintBar(onStop: () -> Unit, modifier: Modifier = Modifier) {
+fun ReadingHintBar(
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = Color.Transparent,
+    textColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    actionColor: Color = Color.Unspecified,
+) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+            .then(
+                if (containerColor != Color.Transparent) {
+                    Modifier
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(containerColor)
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                } else {
+                    Modifier.padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                },
+            )
             .heightIn(min = 48.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = ReadCopy.READING_CONTENT_DESCRIPTION
@@ -1545,14 +1590,18 @@ fun ReadingHintBar(onStop: () -> Unit, modifier: Modifier = Modifier) {
         Text(
             text = ReadCopy.READING,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = textColor,
             modifier = Modifier.weight(1f),
         )
         TextButton(
             onClick = onStop,
             modifier = Modifier.heightIn(min = 48.dp),
         ) {
-            Text(text = ReadCopy.STOP, style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = ReadCopy.STOP,
+                style = MaterialTheme.typography.labelLarge,
+                color = actionColor,
+            )
         }
     }
 }

@@ -105,12 +105,15 @@ class MigrationV5ToV6Test {
                 PulsezDatabase.MIGRATION_6_7,
                 PulsezDatabase.MIGRATION_7_8,
                 PulsezDatabase.MIGRATION_8_9,
+                PulsezDatabase.MIGRATION_9_10,
+                PulsezDatabase.MIGRATION_10_11,
+                PulsezDatabase.MIGRATION_11_12,
             )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals("v5 旧库必须沿生产链升级到当前 v9", 9, migrated.openHelper.writableDatabase.version)
+            assertEquals("v5 旧库必须沿生产链升级到当前 v12", 12, migrated.openHelper.writableDatabase.version)
             assertEquals(role.id, migrated.characterDao().byId(role.id)?.id)
             assertEquals(thread.id, migrated.threadDao().byId(thread.id)?.id)
             val migratedAttachment = migrated.attachmentDao().byId("old-unbound-draft")
@@ -141,6 +144,29 @@ class MigrationV5ToV6Test {
                 }
                 triggerNames.forEach { raw.execSQL("DROP TRIGGER IF EXISTS `$it`") }
             }
+            raw.execSQL("DROP TABLE IF EXISTS `script_fts`")
+            raw.execSQL("DROP TABLE IF EXISTS `script_section`")
+            raw.execSQL("DROP TABLE IF EXISTS `script_doc`")
+            raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_batchId`")
+            raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_targetCharacterId`")
+            raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_targetThreadId`")
+            raw.execSQL(
+                "CREATE TABLE `import_batch_group_v5` (" +
+                    "`id` TEXT NOT NULL, `batchId` TEXT NOT NULL, `targetCharacterId` TEXT, `targetThreadId` TEXT, " +
+                    "`isNewCharacter` INTEGER NOT NULL, `name` TEXT NOT NULL, `persona` TEXT, `status` TEXT NOT NULL, " +
+                    "`memoryFingerprint` TEXT, `beforeLastMessageAt` INTEGER, `beforeLastExtractAt` INTEGER, " +
+                    "`beforeCharacterUpdatedAt` INTEGER, `importLastMessageAt` INTEGER, `importMessageCount` INTEGER NOT NULL, " +
+                    "`errorCode` TEXT, PRIMARY KEY(`id`))",
+            )
+            raw.execSQL(
+                "INSERT INTO `import_batch_group_v5` (`id`,`batchId`,`targetCharacterId`,`targetThreadId`,`isNewCharacter`,`name`,`persona`,`status`,`memoryFingerprint`,`beforeLastMessageAt`,`beforeLastExtractAt`,`beforeCharacterUpdatedAt`,`importLastMessageAt`,`importMessageCount`,`errorCode`) " +
+                    "SELECT `id`,`batchId`,`targetCharacterId`,`targetThreadId`,`isNewCharacter`,`name`,`persona`,`status`,`memoryFingerprint`,`beforeLastMessageAt`,`beforeLastExtractAt`,`beforeCharacterUpdatedAt`,`importLastMessageAt`,`importMessageCount`,`errorCode` FROM `import_batch_group`",
+            )
+            raw.execSQL("DROP TABLE `import_batch_group`")
+            raw.execSQL("ALTER TABLE `import_batch_group_v5` RENAME TO `import_batch_group`")
+            raw.execSQL("CREATE INDEX `index_import_batch_group_batchId` ON `import_batch_group` (`batchId`)")
+            raw.execSQL("CREATE INDEX `index_import_batch_group_targetCharacterId` ON `import_batch_group` (`targetCharacterId`)")
+            raw.execSQL("CREATE INDEX `index_import_batch_group_targetThreadId` ON `import_batch_group` (`targetThreadId`)")
             raw.execSQL("DROP INDEX IF EXISTS `index_attachment_ownerThreadId`")
             raw.execSQL("DROP TABLE `deleted_character`")
             raw.execSQL("DROP TABLE `pending_attachment_delete`")
@@ -204,6 +230,46 @@ class MigrationV5ToV6Test {
             raw.execSQL("CREATE INDEX `index_message_threadId_createdAt` ON `message` (`threadId`, `createdAt`)")
             raw.execSQL("CREATE INDEX `index_message_segmentId` ON `message` (`segmentId`)")
             raw.execSQL("CREATE INDEX `index_message_status` ON `message` (`status`)")
+            raw.execSQL(
+                """
+                CREATE TABLE `thread_v9` (
+                    `id` TEXT NOT NULL,
+                    `characterId` TEXT,
+                    `title` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    `lastMessageAt` INTEGER NOT NULL,
+                    `activeSegmentId` TEXT,
+                    `segmentOrdinal` INTEGER NOT NULL,
+                    `totalMessages` INTEGER NOT NULL,
+                    `totalTokens` INTEGER NOT NULL,
+                    `lastExtractAt` INTEGER NOT NULL,
+                    `archived` INTEGER NOT NULL,
+                    `kind` TEXT NOT NULL DEFAULT 'SINGLE',
+                    `lastSingleChatActivityAt` INTEGER,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`characterId`) REFERENCES `character`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            raw.execSQL(
+                """
+                INSERT INTO `thread_v9` (
+                    `id`, `characterId`, `title`, `createdAt`, `lastMessageAt`,
+                    `activeSegmentId`, `segmentOrdinal`, `totalMessages`, `totalTokens`,
+                    `lastExtractAt`, `archived`, `kind`, `lastSingleChatActivityAt`
+                )
+                SELECT
+                    `id`, `characterId`, `title`, `createdAt`, `lastMessageAt`,
+                    `activeSegmentId`, `segmentOrdinal`, `totalMessages`, `totalTokens`,
+                    `lastExtractAt`, `archived`, `kind`, `lastSingleChatActivityAt`
+                FROM `thread`
+                """.trimIndent(),
+            )
+            raw.execSQL("DROP TABLE `thread`")
+            raw.execSQL("ALTER TABLE `thread_v9` RENAME TO `thread`")
+            raw.execSQL("CREATE INDEX IF NOT EXISTS `index_thread_characterId` ON `thread` (`characterId`)")
+            raw.execSQL("CREATE INDEX IF NOT EXISTS `index_thread_lastMessageAt` ON `thread` (`lastMessageAt`)")
+            raw.execSQL("DROP INDEX IF EXISTS `index_chunk_term_threadId_term`")
             raw.version = 5
             raw.setTransactionSuccessful()
         } finally {

@@ -14,10 +14,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 孤儿清理的"近期文件保护"（决策）。
+ * 孤儿清理的"近期文件保护"（，决策 D4；`` F5）。
  *
  * 写入时序是「先落盘、后写 DB」：启动清理若与保存并发，刚写的文件/`.part` 可能 DB 里还没有行。
- * 因此清理必须跳过最近 10 分钟内修改的文件； 的 path 收紧语义不变。
+ * 因此清理必须跳过最近 10 分钟内修改的文件；C11b 的 path 收紧语义不变。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -101,7 +101,7 @@ class AttachmentCleanupGuardTest {
 
     @Test
     fun `保护窗口的 cutoff 方向正确 窗口内保留窗口外回收`() {
-        // 回归护栏（修复）：cutoff 用可空表达后，"关闭保护"不能再被
+        // 回归护栏（C13 验收修复）：cutoff 用可空表达后，"关闭保护"不能再被
         // `Long.MIN_VALUE` 兜底写成"全部跳过"。这里验证默认窗口两侧的方向：
         // mtime = now - guard + 60s（窗口内）保留；mtime = now - guard - 60s（窗口外）回收。
         val store = store()

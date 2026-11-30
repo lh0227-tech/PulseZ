@@ -35,9 +35,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 备份恢复的 VM 状态机（ T4）。
+ * 备份恢复的 VM 状态机（W3b，brief §6.7.5 T4）。
  *
- * 固定设施同 的 `ImportInspectEntryTest`：Robolectric + `Dispatchers.setMain(StandardTestDispatcher)`，
+ * 固定设施同 W3a 的 `ImportInspectEntryTest`：Robolectric + `Dispatchers.setMain(StandardTestDispatcher)`，
  * `workDispatcher` 也注入同一 scheduler；所有注入缝都是 suspend 函数类型。
  * 锁住：预览→执行→结果、双击不二次执行、失败可重试、解析兜底、复位清干净、重新识别清旧结果、
  * 无待恢复文档时零变化、空白文本静默。
@@ -330,7 +330,7 @@ class ImportRestoreFlowTest {
         assertEquals(0, restoreCount)
     }
 
-    // ================================================================== 8 空白文本静默（X2 回归）
+    // ================================================================== 8 空白文本静默（W3a X2 回归）
 
     @Test
     fun blankTextStillSilent() = vmTest {
@@ -345,7 +345,7 @@ class ImportRestoreFlowTest {
     }
 }
 
-/** 普通解析结果（与 测试同口径）。 */
+/** 普通解析结果（与 W3a 测试同口径）。 */
 private fun parsedImport(): ParsedImport = ParsedImport(
     name = "阿淮",
     persona = "人设草稿",

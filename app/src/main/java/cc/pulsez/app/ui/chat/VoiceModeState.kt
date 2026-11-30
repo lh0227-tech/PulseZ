@@ -15,10 +15,11 @@ import cc.pulsez.app.ui.copy.VoiceCopy
  * 「权限状态对应哪两个出路」「转写文本插到哪」这些判定必须能被 JVM 单测锁死，避免 UI 与发送链路
  * 漂移成两套口径（同 `ComposerPrimaryState` 的既有做法）。
  *
- * 该纯 Kotlin 文件集中管理输入条按钮、权限流程和转写插入规则，便于独立验证：
- * - 空输入时主按钮切换语音模式；语音模式下可切回键盘或按住录音；
- * - 权限拒绝时可转到系统设置或继续打字；
- * - 转写结果插入输入框并保持可编辑，**不自动发送**。
+ * 交互口径：
+ * - 主按钮在同一位置切换语音、键盘、发送和停止状态；切换到语音后才按住录音。
+ * - 转写结果进入输入框且可编辑；失败时提示简短并提供「再试一次」。
+ * - 用户决策（2026-11-21）：空输入主按钮 = 语音模式入口（点一下切模式）；语音模式里按住说话、
+ *   键盘图标切回；转写结果进输入框、可编辑、**不自动发送**。
  */
 
 /** 输入条模式（官方：文字模式 ↔ 语音模式，同一位置的主按钮负责切换）。 */
@@ -69,7 +70,7 @@ data class ComposerMainButton(
 /**
  * 主按钮状态解析（PulseZ 落地版）。
  *
- * 判定顺序：
+ * 判定顺序（对齐官方同一位置的优先级）：
  * 1. 生成中 → 停下（永远可点）；
  * 2. 有字，或草稿里有已就绪的图 → 发送 ↑（可点性沿用 [ComposerPrimary.resolve] 与
  *    `DraftRules.sendBlock` 的同一判定：图片处理中禁用）；
@@ -80,7 +81,7 @@ data class ComposerMainButton(
  *
  * 说明：v0.5.2 起第二行有独立麦克风入口（`shouldShowVoiceMic`），用户可以**带着已有文字**
  * 进语音模式继续口述，所以语音模式里出现文字不再只有「转写成功」一条路径；第 2 条（有字优先发送）
- * 仍优先于语音模式切换。此时语音模式**没有**键盘主按钮，
+ * 仍是权威判定。此时语音模式**没有**键盘主按钮，
  * 由 `ChatComposer` 在第二行同一位置补一个独立的「切换至键盘」48dp 按钮保证用户能切回（不推翻主按钮解析）。
  */
 /**
@@ -162,7 +163,7 @@ object ComposerMainButtonResolver {
                 contentDescription = send.contentDescription,
             )
             // 语音入口被门禁隐藏（非 DeepSeek 端点 / 没密钥 / 没麦克风）时，空输入退回
-            // 空输入且语音入口不可用时显示禁用的发送箭头，避免留下不可用的麦克风按钮。
+            // v0.5.0 的「禁用发送箭头」——不能留一个点不动的麦克风死按钮（用户决策）。
             !voiceEntryVisible -> ComposerMainButton(
                 icon = ComposerMainIcon.ARROW_UP,
                 action = ComposerMainAction.SEND,
@@ -190,8 +191,8 @@ enum class VoiceUiPhase {
     /**
      * 空闲 / 待按：大按钮是「按住说话」就绪态，不录音、不计时。
      *
-     * 首用说明或系统权限框结束且授权成功后回到这一支；授权不会自动开始录音，
-     * 只有用户再次按住才会进入 [RECORDING]。
+ * 首用说明或系统权限框结束、授权成功后都回到这一支（授权后不自动录音，
+     * 只有用户再按住才会进 [RECORDING]。
      */
     IDLE,
 
@@ -250,7 +251,7 @@ data class VoicePermissionUi(
 /**
  * 权限状态映射与结果归档。
  *
- * App 内先说明用途再弹系统权限框；拒绝不崩、不重复弹框，
+ * 产品口径（用户决策）：App 内先说明用途再弹系统框；拒绝不崩、不重复弹框，
  * 只给「去系统设置」和「先打字」两条出路（不说「无法使用语音」这种没有出路的话）。
  */
 object VoicePermissionPolicy {
@@ -308,11 +309,11 @@ data class VoicePermissionResult(
 // ---------------------------------------------------------------- 首用/授权流程的收尾
 
 /**
- * 首用费用说明或系统权限框结束后，下一步做什么（纯逻辑，v0.5.1 送检前修复）。
+ * 首用费用说明或系统权限框结束后，下一步做什么（纯逻辑）。
  *
  * 关键：这里**没有「开始录音」这个分支**。用户点「开始 / 允许」时已经松手，说明/授权流程结束时
  * 若自动开录音，会变成「没按住却在录」，到 60 秒自停还会转写并计费
- * 。录音只能由用户下一次按住产生的
+ * 录音只能由用户下一次按住产生的
  * `Start(permissionGranted = true)` 开始（见 `audio/VoiceInputState.kt`）。
  */
 enum class VoiceEntryFlowNext {
@@ -344,7 +345,7 @@ object VoiceEntryFlowPolicy {
 
 /** 语音入口为什么被隐藏（不出现死按钮）。 */
 enum class VoiceGateHiddenReason {
-    /** 非 DeepSeek 端点：`/v1/tools/asr` 是私有形状。*/
+    /** 非 DeepSeek 端点：`/v1/tools/asr` 是私有形状。 */
     NOT_DEEPSEEK,
 
     /** DeepSeek 端点但没填聊天密钥。 */
@@ -364,7 +365,7 @@ data class VoiceGateUi(
  * 门禁 → 入口显隐。
  *
  * 依据 `audio/VoiceInputGate`：只有 DeepSeek 官方端点 + 聊天密钥已配置才可用；第三方端点隐藏入口
- * （不造假开关，`）。另外没有麦克风的设备也不显示入口（录音器只会返回
+ * （不造假开关）。另外没有麦克风的设备也不显示入口（录音器只会返回
  * `MIC_UNAVAILABLE`，留着就是死按钮）。
  */
 object VoiceGateUiResolver {
@@ -433,10 +434,10 @@ object VoiceHoldGesture {
 // ---------------------------------------------------------------- v0.5.2 语音收尾 / 时长记账
 
 /**
- * 录音收尾时是否丢弃（v0.5.2「上滑取消后 60s 边界仍转写」）。
+ * 录音收尾时是否丢弃（v0.5.2，质检 05「上滑取消后 60s 边界仍转写」）。
  *
  * `armed` = 界面已显示「松手取消」的 ViewModel 权威状态（`VoiceUiState.slideCancelArmed`，
- * 由手势事件循环**同步**上报，` B）。收尾判定**无条件**看 armed，
+ * 由手势事件循环**同步**上报。收尾判定**无条件**看 armed，
  * 不只 `autoStopped`：这样 60 秒自停与松手路径共用同一口径（§7.2 A）。
  *
  * 抽成纯函数的理由同其它语音判定：`finishVoiceRecording` 依赖它，且必须能被 JVM 单测锁死
@@ -449,9 +450,9 @@ object VoiceFinishPolicy {
 }
 
 /**
- * 第二行独立麦克风入口是否显示（v0.5.2「有文字后无法继续口述」）。
+ * 第二行独立麦克风入口是否显示（v0.5.2，质检 08「有文字后无法继续口述」）。
  *
- * 判定口径（`逐字）：
+ * 判定口径（逐字）：
  * `voiceEntryVisible && mode == TEXT && !streaming && hasComposableContent`。
  *
  * - 空输入不显示：空输入时主按钮本身就是麦克风（再叠一个就是两个麦克风，§7.5 禁止）；
@@ -471,10 +472,10 @@ fun shouldShowVoiceMic(
 ): Boolean = !frozen && voiceEntryVisible && mode == ComposerMode.TEXT && !streaming && hasComposableContent
 
 /**
- * 语音记账用的时长（v0.5.2「缺服务端时长记成零」）。
+ * 语音记账用的时长（v0.5.2，质检 09「缺服务端时长记成零」）。
  *
  * 服务端返回 `duration_ms` 缺失/非法（≤ 0）时回退本地录音时长；两者都无效才记 0
- * （` E）。调用方必须传**函数开头保存的局部副本**
+ * 调用方必须传**函数开头保存的局部副本**
  * （`transcribeVoiceRecording` 的 `val durationMs`），不能读已清零的 `voicePendingDurationMs`。
  */
 fun accountedDurationMs(serverMs: Long, localMs: Long): Long =
@@ -491,8 +492,8 @@ data class VoiceTextInsertion(
 /**
  * 把转写文本插到输入框的当前光标处（选中一段就替换它）。
  *
- * 转写结果进输入框、**可编辑、不自动发送**，并插入当前光标处；因此这里只返回文本与光标，
- * 不涉及发送动作。
+ * 用户决策：转写结果进输入框、**可编辑、不自动发送**（官方参考实现也是插到光标处，
+ * 所以这里只返回文本与光标，不涉及任何发送动作。
  *
  * 两个细节：
  * 1. 转写文本先 `trim()`：ASR 常带首尾空白/换行，直接插会让输入框出现空气泡；
@@ -587,11 +588,11 @@ data class VoiceUiState(
     val insertText: String? = null,
     val insertToken: Int = 0,
     /**
-     * 上滑是否已进入「松手取消」（v0.5.2）。
+     * 上滑是否已进入「松手取消」（v0.5.2，质检 05）。
      *
      * ViewModel 是权威：`ChatComponents` 的手势事件循环**同步**回调
      * `onVoiceSlideCancelArmedChange(Boolean)`（禁止用 `LaunchedEffect`，避免与 100ms 轮询的
-     * 帧级竞态，` B）。Compose 里的局部副本只用于即时标签与松手判定。
+     * 帧级竞态。Compose 里的局部副本只用于即时标签与松手判定。
      */
     val slideCancelArmed: Boolean = false,
     val awakeningBridge: AwakeningUiBridge? = null,
@@ -612,7 +613,7 @@ class VoiceActions(
     val onPressEnd: () -> Unit = {},
     val onCancel: () -> Unit = {},
     /**
-     * 上滑是否已进入「松手取消」（v0.5.2）：由 `ChatComponents` 手势事件循环**同步**上报，
+     * 上滑是否已进入「松手取消」（v0.5.2，质检 05）：由 `ChatComponents` 手势事件循环**同步**上报，
      * `AppRoot` 的 `VoiceActions` 构造块接线到 `ChatViewModel.onVoiceSlideCancelArmedChange`。
      */
     val onSlideCancelArmedChange: (armed: Boolean) -> Unit = {},

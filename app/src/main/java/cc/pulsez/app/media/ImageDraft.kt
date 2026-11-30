@@ -1,7 +1,7 @@
 package cc.pulsez.app.media
 
 /**
- * 草稿里一张图的状态（v0.5.0 识图；`）。
+ * 草稿里一张图的状态（v0.5.0 识图）。
  *
  * - [PREPARING]：正在拷贝/压缩（IO 线程），此时禁止发送；
  * - [READY]：压缩落盘完成，可以发送；
@@ -38,7 +38,7 @@ data class DraftImage(
  */
 object DraftRules {
 
-    /** 一轮最多 3 张。*/
+    /** 一轮最多 3 张。 */
     const val MAX_IMAGES: Int = ImageMath.MAX_IMAGES
 
     /** 能不能再加一张：准备中/已就绪的都占名额，失败的不占（用户可以删掉换新的）。 */
@@ -52,7 +52,7 @@ object DraftRules {
     /**
      * 准备发送的附件 id（只含 READY，顺序与草稿顺序一致）。
      *
-     * 说明（v0.5.0 `）：发送链路目前是直接对 READY 的
+     * 说明：发送链路目前是直接对 READY 的
      * [DraftImage] 取 `id`/`localPath`（还要读体积、拼缩略图路径），没有再走这个函数；
      * 但它与 [readyPaths] 是同一份"只有 READY 参与发送"的规则，留给后续需要纯 id 列表的
      * 调用点（如上传/重试），删掉会让规则散回调用方。**不是死代码，别当垃圾清掉。**
@@ -92,7 +92,7 @@ object DraftRules {
         return SendBlock.EMPTY
     }
 
-    /** 发送前体积检查（口径；`null` = 通过）。*/
+    /** 发送前体积检查（`null` = 通过）。 */
     fun sendLimitProblem(drafts: List<DraftImage>, sizeOf: (DraftImage) -> Long): ImageMath.SendLimitProblem? =
         ImageMath.sendLimitProblem(
             drafts.filter { it.status == DraftStatus.READY }.map(sizeOf),

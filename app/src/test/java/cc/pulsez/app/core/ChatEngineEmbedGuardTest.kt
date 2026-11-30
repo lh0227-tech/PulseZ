@@ -21,17 +21,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 「找旧事」读路径的容器守卫接线（ 01 的 embed 侧）。
+ * 「找旧事」读路径的容器守卫接线（v0.5.2 W1b R1；`` 01 P0 的 embed 侧）。
  *
  * 锁的是**生产链路**：`ChatEngine.indexTurn` / `ChatEngine.prepare` 必须经
- * `AppContainer.embeddingSession`，绑定不成立时**不构造 `EmbeddingClient`、不发请求**，
+ * `AppContainer.embeddingSession()`，绑定不成立时**不构造 `EmbeddingClient`、不发请求**，
  * 检索降级关键词、索引只写关键词 chunk。
  *
- * 使用 MockWebServer 而不是假域名：假域名下「0 请求」恒真，
- * ）——地址必须真的指向一台会记数的服务器，守卫回归时才会红。
+ * 为什么用 MockWebServer 而不是假域名：假域名下「0 请求」恒真（W1 的弱断言教训，
+ * brief §7.4）——地址必须真的指向一台会记数的服务器，守卫回归时才会红。
  *
  * 设施：Robolectric + 真实 Room 文件库（库名写死 `pulsez.db`）+ 注入内存密钥
- * （Robolectric 里 AndroidKeyStore 不可用， 已确认）。全程离线，不碰真机/真实 API。
+ * （Robolectric 里 AndroidKeyStore 不可用，W1 已确认）。全程离线，不碰真机/真实 API。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -42,7 +42,7 @@ class ChatEngineEmbedGuardTest {
         const val OTHER_HOST = "https://somebody-else.example.com"
         const val EMBED_MODEL = "embedding-3"
 
-        /** 占位密钥（绝不使用真实密钥）。 */
+        /** 占位密钥（绝不使用真实密钥； 4）。 */
         const val PLACEHOLDER_KEY_A = "test-key-A"
 
         /** `AppContainer` 里 Room 的库名是写死的（`PulsezDatabase.create`）。 */
@@ -143,7 +143,7 @@ class ChatEngineEmbedGuardTest {
 
     @Test
     fun `索引 脏绑定 host 为空 不出网且只写关键词块`() = runBlocking {
-        // 升级后的形状：地址/模型都在、hasEmbedKey=true、没有 keyHost（迁移前）。
+        // v0.5.1 升级后的形状：地址/模型都在、hasEmbedKey=true、没有 keyHost（迁移前）。
         container.settings.setEmbedEndpoint(serverBase(), EMBED_MODEL)
         container.settings.setEmbedKeyPresent(true)
         secrets[EMBED_KEY_NAME] = PLACEHOLDER_KEY_A

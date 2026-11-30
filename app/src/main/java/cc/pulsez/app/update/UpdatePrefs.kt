@@ -39,8 +39,8 @@ interface UpdatePrefs {
 /**
  * 生产实现：把更新状态读写落到现有 `SettingsStore`（DataStore 键 snake_case，发布后不改名）。
  *
- * 依据 键表（`update_last_check_at` / `update_ignored_version_code` /
- * `update_pending_version_code`）写作用域只允许改 `SettingsStore` 的这一组新键。
+ * 使用的 DataStore 键：`update_last_check_at`、`update_ignored_version_code`、
+ * `update_pending_version_code`。
  */
 internal class SettingsUpdatePrefs(
     private val settings: SettingsStore,
@@ -52,7 +52,7 @@ internal class SettingsUpdatePrefs(
             lastCheckAt = current.updateLastCheckAt,
             ignoredVersionCode = current.updateIgnoredVersionCode,
             pendingVersionCode = current.updatePendingVersionCode,
-            // v0.5.2（F）：与首启门槛**同一个判据**。
+            // v0.5.2（10 P2 /  F）：与首启门槛**同一个判据**。
             // 旧口径 `agreedVersion > 0` 会把「同意过 v1 协议」的升级用户当成已同意，
             // 于是既看不到新增的出网/清空说明，又直接放行新的后台检查；降级安装（agreedVersion
             // 比当前版本大）同样要重新同意。不得写成 `>= 2` 与 `!= 2` 两套判据。

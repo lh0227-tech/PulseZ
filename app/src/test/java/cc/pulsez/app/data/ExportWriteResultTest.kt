@@ -14,12 +14,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 导出写入流与结果矩阵。
+ * 导出写流与结果矩阵（v0.5.2，brief §5.2-B / §5.3.2 / §5.6.2-4）。
  *
  * 纯 JVM：只测注入缝（`jsonProvider`/`open`/`payloadProvider`/`ioDispatcher`），不碰 Room。
  * 重点锁三件容易写反的事：
- * 1. **顺序**：先 `jsonProvider` 后 `open`（否则数据读取失败会在 SAF 文档写空/半截）；
- * 2. **线程**：`open`/`write`/payload 构建都在注入的 `ioDispatcher` 上，不在测试主线程（K1/）；
+ * 1. **顺序**：先 `jsonProvider()` 后 `open()`（否则数据读取失败会在 SAF 文档写空/半截，B-1）；
+ * 2. **线程**：`open()`/`write`/payload 构建都在注入的 `ioDispatcher` 上，不在测试主线程（K1/B-7）；
  * 3. **失败语义**：DataFailed / WriteFailed 分清；取消必须重抛、不吞成 DataFailed。
  */
 class ExportWriteResultTest {
@@ -122,7 +122,7 @@ class ExportWriteResultTest {
         assertTrue("成功后必须关闭流（use）", stream.closeCalled)
     }
 
-    // ---------------------------------------------------------------- 线程（K1 / ）
+    // ---------------------------------------------------------------- 线程（K1 / B-7）
 
     @Test
     fun `open 与 write 都在注入的 ioDispatcher 上 不在测试主线程`() = runBlocking {

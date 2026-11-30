@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 密钥保存三步协议。
+ * 密钥保存三步协议（v0.5.2，`` §3.3.3、§3.6.5）。
  *
  * 纯 JVM：用函数类型注入的 slot + 假设置/假密文，在**每一步**注入失败点，断言：
  * - 失败一律返回 `FAILED`（不会 `saved=true`）；
@@ -331,10 +331,10 @@ class CredentialSaveWorkflowTest {
         )
     }
 
-    // ---------------------------------------------------------------- ：保存时统一补 https
+    // ---------------------------------------------------------------- F04：保存时统一补 https
     //
-    // 用户口径：保存时统一补 `https://`，`http://` 原样保留；
-    // 场景 J「无协议地址可保存」不变。 的问题是保存成功但落盘值没 scheme，请求层拼 URL
+    // 用户口径（`` §0）：保存时统一补 `https://`，`http://` 原样保留；
+    // 场景 J「无协议地址可保存」不变。v0.5.3 的问题是保存成功但落盘值没 scheme，请求层拼 URL
     // 时 OkHttp 抛 IllegalArgumentException（`invalid base url`），聊天/找旧事全部失败。
 
     @Test
@@ -350,7 +350,7 @@ class CredentialSaveWorkflowTest {
         assertEquals("https://api.deepseek.com", f.keyHost)
         assertTrue("读路径可用", f.usableByReadPath())
         assertEquals(NEW_KEY, f.secret)
-        // 保存值 → 请求 URL：必须能被 OkHttp 解析（的验收点）。
+        // 保存值 → 请求 URL：必须能被 OkHttp 解析（F04 的验收点）。
         assertNotNull(
             "落盘值 + 路径必须产出可解析的绝对 URL",
             BaseUrl.endpoint(f.endpointBase, "chat/completions").toHttpUrlOrNull(),

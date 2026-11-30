@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [SpeakerLedger] 的纯逻辑测试。
+ * [SpeakerLedger] 的纯逻辑测试（质检 B2）。
  *
- * 回归点： 只在主回成功时记账，主回失败 / `[PASS]` 的轮次里其他人的冷落轮数不会 +1、
+ * 回归点：v0.2 只在主回成功时记账，主回失败 / `[PASS]` 的轮次里其他人的冷落轮数不会 +1、
  * 被计划的人也不进冷却 → 「2 轮不连任」和「连续 6 轮没人接强制主回」都会失真。
  * 这里覆盖成功 / 失败 / 沉默三种结局，以及第二人的记账边界。
  */
@@ -96,7 +96,7 @@ class SpeakerLedgerTest {
 
     @Test
     fun uninvokedSecondaryIsNotCredited() {
-        // 主回失败时引擎不会调用第二人（串行）：没轮到就不该白得一次免冷落
+        // 主回失败时引擎不会调用第二人（ 串行）：没轮到就不该白得一次免冷落
         val plan = Plan(primary = members[0], secondary = members[1])
         val update = SpeakerLedger.update(
             members = members,

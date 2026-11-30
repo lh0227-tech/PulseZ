@@ -37,10 +37,19 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 测试附件导出契约：schema 版本、白名单元数据、敏感字段过滤和软删除过滤。
+ * 导出契约测试。
  *
- * 同时验证 `clearAll` 后 Room 无数据且附件目录为空。`buildJson(db)` 使用内存 Room；
- * `clearAll(container)` 使用 Robolectric、真实文件数据库和注入的临时附件目录。
+ * 覆盖：
+ * - 导出 `schema` 升到 3；
+ * - 顶层 `attachments` 只带白名单元数据
+ *   `kind/mime/fileName/sizeBytes/width/height/createdAt`；
+ * - **绝不出现** `localPath` / `remoteFileId`（连值都不能出现在 JSON 文本里）；
+ * - 已软删的附件不导出；
+ * - `clearAll` 之后 Room 里没有数据、`filesDir/attachments` 目录为空（隐私承诺）。
+ *
+ * 设施：`buildJson(db)` 走内存 Room（不构造 AppContainer，照 `review-v0.5-plan-tech.md` B10）；
+ * `clearAll(container)` 必须真 AppContainer（它要清库/密钥/用量），用 Robolectric + 真实文件库，
+ * 附件目录用 `TemporaryFolder` 注入并 `AttachmentStore.install`。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -52,7 +61,7 @@ class AttachmentExportTest {
     private lateinit var context: Context
     private lateinit var db: PulsezDatabase
 
-    /** 安装临时 `AttachmentStore` 前保存进程级实例，供 `@After` 恢复。 */
+    /** 测试安装临时 `AttachmentStore` 前的进程级实例（@After 复原用）。 */
     private var previousStore: AttachmentStore? = null
 
     @Before
@@ -126,7 +135,7 @@ class AttachmentExportTest {
                 createdAt = now,
             ),
         )
-        // 草稿/孤儿（messageId 为空）： 起**不导出**（不属于任何消息，恢复后对不上号）
+        // 草稿/孤儿（messageId 为空）：v0.5.0 D3 起**不导出**（不属于任何消息，恢复后对不上号）
         db.attachmentDao().upsert(
             AttachmentEntity(
                 id = "att-draft",
@@ -149,7 +158,7 @@ class AttachmentExportTest {
         )
 
         val json = ExportService.buildJson(db)
-        assertEquals("导出 schema 必须是 3", 3, ExportService.SCHEMA)
+        assertEquals("v0.5.0 导出 schema 必须是 3", 3, ExportService.SCHEMA)
 
         val root = Json.parseToJsonElement(json).jsonObject
         assertEquals(3, root.getValue("schema").jsonPrimitive.int)
@@ -161,11 +170,11 @@ class AttachmentExportTest {
         assertEquals("软删/未绑定消息的附件都不导出", 1, attachments.size)
         val attachment = attachments.single().jsonObject
         assertEquals(
-            "只允许白名单字段和 messageId",
+            "只允许白名单字段",
             setOf("messageId", "kind", "mime", "fileName", "sizeBytes", "width", "height", "createdAt"),
             attachment.keys,
         )
-        // / ：附件与消息的关联必须在导出里保留。
+        // 附件与消息的关联必须在导出里保留。
         assertEquals("m-export", attachment.getValue("messageId").jsonPrimitive.content)
         assertEquals("IMAGE", attachment.getValue("kind").jsonPrimitive.content)
         assertEquals("image/jpeg", attachment.getValue("mime").jsonPrimitive.content)
@@ -225,7 +234,7 @@ class AttachmentExportTest {
             assertEquals(character.id, container.characters.list().single().id)
             assertTrue(container.database.threadDao().byId(thread.id) != null)
 
-            // clearAllTables 会 assertNotMainThread；生产从主线程协程调用，所以这里也切 IO
+            // clearAllTables() 会 assertNotMainThread；生产从主线程协程调用，所以这里也切 IO
             withContext(Dispatchers.IO) {
                 ExportService.clearAll(container, clearSecrets = {
                     val secretFile = File(context.filesDir, "secrets.bin")
@@ -241,7 +250,7 @@ class AttachmentExportTest {
                 container.database.attachmentDao().idsInUse().isEmpty(),
             )
             assertTrue(
-                "清空后本地附件目录必须为空",
+                "清空后本地附件目录必须为空（隐私承诺）",
                 store.dir.listFiles().isNullOrEmpty(),
             )
         } finally {

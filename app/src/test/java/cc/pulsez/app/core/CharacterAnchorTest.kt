@@ -10,9 +10,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 缺陷 回归：角色必须知道"自己叫什么"。
+ * 缺陷 D1 回归：角色必须知道"自己叫什么"。
  *
- * 的角色锚只拼了人设正文，`character.name` 根本没进 prompt：用户在人设里没写
+ * v0.2.0 的角色锚只拼了人设正文，`character.name` 根本没进 prompt：用户在人设里没写
  * "我叫什么"时，模型被问"你叫什么"会自称 AI 助手或编名字——而创建页明明填了名字。
  *
  * 这里断言的是 **1:1 的真实 system 文本**（用 `ChatEngine.buildPersonaLayer` 产出 ① 段，

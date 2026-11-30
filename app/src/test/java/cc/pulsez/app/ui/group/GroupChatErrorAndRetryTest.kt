@@ -33,7 +33,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * ：群聊失败原因透传、失败重试按钮高度 >= 48dp、以及 `GroupChatViewModel.retry`
+ * WP-C（v0.6.8）：群聊失败原因透传、失败重试按钮高度 >= 48dp、以及 `GroupChatViewModel.retry()`
  * 保留 `@` 点名语义 / 再次失败更新提示 / 成功后原位替换的离线行为测试。
  */
 @RunWith(RobolectricTestRunner::class)

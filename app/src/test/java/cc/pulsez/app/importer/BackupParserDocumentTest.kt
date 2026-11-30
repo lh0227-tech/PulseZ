@@ -10,16 +10,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * `BackupParser.parseBackup` 的字段级容错纯 JVM 测试。
+ * `BackupParser.parseBackup` 的字段级容错（v0.5.2 W3b，brief §6.7.4 T3，纯 JVM）。
  *
- * 检查空串、JSON `null` 和缺失字段是否归一为 `null`；`memory.validTo` 的 0 哨兵是否只在
- * 解析时转为 `null`；数字或字符串类型错误是否回落默认值，而 JSON 语法错误或根值非对象是否抛出。
+ * 锁死三件事：
+ * 1. `""` / JSON `null` / 缺字段 → 解析层统一归一成 `null`（恢复层不再判空串，避免两处口径）；
+ * 2. `memory.validTo` 的 `0` 哨兵**只在这里**转 `null`（写回 0 会让恢复的记忆全被判失效）；
+ * 3. 数字/字符串类型错一律回落默认、**不抛**；只有 JSON 语法坏/根不是对象才抛（调用方兜底）。
  */
 class BackupParserDocumentTest {
 
     private fun parse(text: String): BackupDocument = BackupParser.parseBackup(text)
 
-    /** 最小合法备份骨架（schema=3，形状与导出结构一致）。 */
+    /** 最小合法备份骨架（schema=3，形状与 W3a 导出一致）。 */
     private fun backup(
         character: String = """{"id":"c1","name":"阿淮","persona":"人设","greeting":"","userName":"","styleSamples":null,"sourceType":"MANUAL","createdAt":1,"updatedAt":2}""",
         thread: String = """{"id":"t1","characterId":"c1","kind":"SINGLE","title":"","createdAt":1,"lastMessageAt":2,"messages":[],"segments":[],"memories":[],"members":[]}""",
@@ -249,7 +251,7 @@ class BackupParserDocumentTest {
 
     @Test
     fun `SUPPORTED_SCHEMA 与导出 schema 一致`() {
-        // 其他用例覆盖旧格式识别；本测试只复核字段解析，不改变导出。
+        // W3a 已有同类断言；W3b 只复核（本包不改导出）。
         assertEquals(ExportService.SCHEMA, BackupParser.SUPPORTED_SCHEMA)
     }
 

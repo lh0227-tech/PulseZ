@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * `ZipMagic` 单测：「魔数」行（`50 4B 03 04` / `50 4B 05 06`）。
+ * `ZipMagic` 单测：`` §5「魔数」行（`50 4B 03 04` / `50 4B 05 06`）。
  *
  * 纯 JVM、不联网、不落盘；用内存 `ZipOutputStream` 造真实归档头，避免手写怀疑。
  * 只应把「文件开头」交给 [ZipMagic]，不做偏移搜索（偏移搜索会误认嵌在其它文件里的 ZIP）。

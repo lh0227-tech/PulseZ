@@ -8,14 +8,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 识图文案回归（纯 JVM，不碰 Android / Compose / Room）。
+ * v0.5 WP14 识图文案回归（纯 JVM，不碰 Android / Compose / Room）。
  *
- *
- * -「识图（首次带图发送前，AlertDialog）」——标题 / 三段正文 /
- * 按钮**逐字**；第 4 行隐私提示是对 的补充；
- * -（禁用词表，含「模型」）、 三问；（只用 TA）；
- * - ///////；
- * - （上限口径）； //。
+ * 依据：
+ * - `` §3.7「识图（首次带图发送前，AlertDialog）」——标题 / 三段正文 /
+ *   按钮**逐字**；第 4 行隐私提示是对 §3.7 的补充（ / `` S4）；
+ * - `` §3（禁用词表，含「模型」）、§2.5 三问；`` 第八条（只用 TA）；
+ * - `` B1/B4/B5/B7/N3/N7/N8/N14；
+ * - `` B9（上限口径）；`` S2/S3/S4。
  *
  * 只测常量：Compose 页面里的字面量没法在纯 JVM 里反射收集（同 `ReadCopyTest` 做法）。
  */
@@ -23,12 +23,12 @@ class ImageCopyTest {
 
     companion object {
         /**
- * 禁用词。
- *
- * ：「模型」也是禁用词（仅配置页例外），聊天页/
- * 识图文案一律说人话「AI」；「deepseek-flash」这类模型 id 也不出现在聊天页文案里。
- * 此前本测试为 `VISION_MODEL_DISABLED` 开了唯一例外，与 冲突，现已删除。
- */
+         * `` §3 禁用词。
+         *
+         * v0.5.0 C13b（`` S3）：「模型」也是禁用词（仅配置页例外），聊天页/
+         * 识图文案一律说人话「AI」；「deepseek-flash」这类模型 id 也不出现在聊天页文案里。
+         * 此前本测试为 `VISION_MODEL_DISABLED` 开了唯一例外，与 `` 冲突，现已删除。
+         */
         private val TECH_BANNED: List<String> = listOf(
             "模型", "deepseek-flash",
             "token", "上下文", "窗口", "向量", "embedding", "Embedding",
@@ -38,7 +38,7 @@ class ImageCopyTest {
         /** 角色代词只允许 TA。 */
         private val PRONOUN_BANNED: List<String> = listOf("她", "他")
 
-        /** 绝对承诺 / 制造不存在功能 / 客服腔。 */
+        /** 绝对承诺 / 制造不存在功能 / 客服腔（`` §3）。 */
         private val PROMISE_BANNED: List<String> = listOf(
             "免费",
             "不额外收费",
@@ -49,7 +49,7 @@ class ImageCopyTest {
             "全新升级",
         )
 
-        /** 本产出的全部用户可见文案（名称 → 文案），供批量断言。 */
+        /** 本工作包产出的全部用户可见文案（名称 → 文案），供批量断言。 */
         private fun allCopy(): List<Pair<String, String>> = listOf(
             "首次说明标题" to ImageCopy.DIALOG_TITLE,
             "首次说明第 1 句" to ImageCopy.INTRO_LINE_1,
@@ -106,8 +106,8 @@ class ImageCopyTest {
             ImageCopy.INTRO_LINE_2,
         )
         assertEquals("不想看图，就不加图；不影响打字聊天。", ImageCopy.INTRO_LINE_3)
-        // 第 4 行是对图片功能的隐私补充：
-        // 同步 docs），逐字锁定。
+        // 第 4 行是对  的隐私补充（ / ，Lead 决策，
+        // C14 同步 docs），逐字锁定。
         assertEquals(
             "图里有别人的名字、电话或聊天记录，先遮掉再发；身份证、银行卡别发。",
             ImageCopy.INTRO_LINE_4,
@@ -120,7 +120,7 @@ class ImageCopyTest {
     @Test
     fun introHasExactlyFourLinesInOrder() {
         assertEquals(
-            "说明正文为三段内容，另有一句隐私补充",
+            "说明文案有三段正文和一条隐私补充",
             4,
             ImageCopy.INTRO_LINES.size,
         )
@@ -140,7 +140,7 @@ class ImageCopyTest {
 
     @Test
     fun privacyLineTellsWhatToHideAndWhatNotToSend() {
-        // ：别人的名字/电话/聊天记录先遮掉；身份证、银行卡别发。
+        // 产品评审 N9：别人的名字/电话/聊天记录先遮掉；身份证、银行卡别发。
         listOf("名字", "电话", "聊天记录", "遮掉", "身份证", "银行卡").forEach { word ->
             assertTrue("隐私提示缺少「$word」：${ImageCopy.INTRO_LINE_4}", ImageCopy.INTRO_LINE_4.contains(word))
         }
@@ -148,7 +148,7 @@ class ImageCopyTest {
 
     @Test
     fun introAnswersWhatWhoPaysAndWhatIfNotUsed() {
-        // 三问 / 谁付钱 / 不用会怎样。
+// 三问 / 谁付钱 / 不用会怎样。
         assertTrue("说清能看图", ImageCopy.INTRO_LINE_1.contains("能看图"))
         assertTrue("说清发给谁", ImageCopy.INTRO_LINE_1.contains("你填的 AI 服务商"))
         assertTrue("说清按字算钱", ImageCopy.INTRO_LINE_2.contains("按大约 1000 字算"))
@@ -176,7 +176,7 @@ class ImageCopyTest {
 
     @Test
     fun modelDisabledCopySaysWhatAndWhere() {
-        // ：聊天页用户可见文案不出现「模型」「deepseek-flash」，
+        // S3：聊天页用户可见文案不出现「模型」「deepseek-flash」，
         // 改成说人话：说清现状（现在这个 AI 看不了图）+ 出路（去设置里换一个能看图的 AI）。
         assertTrue(ImageCopy.VISION_MODEL_DISABLED.contains("看不了图"))
         assertTrue(ImageCopy.VISION_MODEL_DISABLED.contains("去「设置 → 聊天」"))
@@ -190,7 +190,7 @@ class ImageCopyTest {
 
     @Test
     fun noCameraCopyOffersAlternatives() {
-        // ：无相机 App 时的轻提示说清事实 + 出路（相册 / 打字）。
+        // S2：无相机 App 时的轻提示说清事实 + 出路（相册 / 打字）。
         assertTrue(ImageCopy.NO_CAMERA.contains("没有可用的相机"))
         assertTrue(ImageCopy.NO_CAMERA.contains("相册"))
         assertTrue(ImageCopy.NO_CAMERA.contains("打字"))
@@ -198,7 +198,7 @@ class ImageCopyTest {
 
     @Test
     fun contentFilterCopyIsPlainAndOffersAlternatives() {
-        // / ：人话 + 替代（换个方式说 / 换一张），不冒称危机干预。
+        // D8 / 产品评审 B5：人话 + 替代（换个方式说 / 换一张），不冒称危机干预。
         assertTrue(ImageCopy.CONTENT_FILTER.contains("这张图服务商不收"))
         assertTrue(ImageCopy.CONTENT_FILTER.contains("换个方式说说"))
         assertTrue(ImageCopy.CONTENT_FILTER.contains("换一张"))
@@ -215,7 +215,7 @@ class ImageCopyTest {
 
     @Test
     fun limitCopyStatesTheActualNumbers() {
-        // ：可触发口径（2MB / 8MB）是内部阈值，用户文案只说"太大、换一张"，不出现 MB。
+        // B9：可触发口径（2MB / 8MB）是内部阈值，用户文案只说"太大、换一张"，不出现 MB。
         assertFalse(ImageCopy.SINGLE_TOO_LARGE.contains("MB"))
         assertFalse(ImageCopy.SINGLE_TOO_LARGE.contains("2"))
         assertFalse(ImageCopy.TOTAL_TOO_LARGE.contains("MB"))

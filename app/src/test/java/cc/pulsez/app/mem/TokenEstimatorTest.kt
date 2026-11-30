@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * [TokenEstimator] 的估算口径与校准边界测试。
  *
- * 对应文档：03 /、02、10。
+ * 对应文档：03 §2 / §9、02 §1.7、10 §4.3。
  */
 class TokenEstimatorTest {
 

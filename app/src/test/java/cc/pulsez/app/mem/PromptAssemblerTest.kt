@@ -10,13 +10,13 @@ import java.time.ZoneId
 /**
  * [PromptAssembler] 的五段布局、封顶与缓存前缀断言。
  *
- * 对应文档：03、10。
+ * 对应文档：03 §3.1–§3.3、§4.1、§5.2、§7.4、10 §4.3。
  */
 class PromptAssemblerTest {
 
     private val baseTime = 1_700_000_000_000L
 
-    // MemTime 按设备时区解释/展示日期：期望 epoch 用同一口径构造，
+    // MemTime 自 v0.4 D7③ 起按设备时区解释/展示日期：期望 epoch 用同一口径构造，
     // 测试不再依赖"跑测机器的默认时区恰好是 UTC"。
     private fun date(iso: String): Long =
         LocalDate.parse(iso).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -190,7 +190,7 @@ class PromptAssemblerTest {
         assertTrue(text.contains("不要问她体重"))
         assertTrue(text.contains("面试结果还没告诉她"))
         assertTrue(text.contains("阶段=暧昧"))
-        // loops 只出现在"未完结线索"里，不能在"其它"里重复（03）
+        // loops 只出现在"未完结线索"里，不能在"其它"里重复（03 §5.2）
         var occurrences = 0
         var cursor = text.indexOf("面试结果还没告诉她")
         while (cursor >= 0) {

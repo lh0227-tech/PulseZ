@@ -17,7 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * ：同时 @ 两个人时，**第 2 个人的短反应也要带「被叫到」标记**。
+ * F4 验收：同时 @ 两个人时，**第 2 个人的短反应也要带「被叫到」标记**。
  *
  * 标记的判定收口在 [isAddressedReply]（实时发送与历史重建共用同一条规则）；
  * 这里用真实 [GroupChatEngine] 产出的一轮结果证明：@ 两人时两个发言人都在 addressed 集合里，

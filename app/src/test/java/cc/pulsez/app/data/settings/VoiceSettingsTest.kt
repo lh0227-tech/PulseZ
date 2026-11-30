@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 语音输入首用说明标记（「语音输入首次」）。
+ * 语音输入首用说明标记（v0.5.1，`` §7.2「语音输入首次」）。
  *
  * 只测默认值 / 持久化 / 与其它首用标记互不影响；文案本身在下一节点的 UI 层。
  */

@@ -60,7 +60,7 @@ internal fun interface HmacKeyProvider {
  * Uses an independent Android Keystore HMAC key. If the alias disappears while bound records exist,
  * do not make a replacement key: it could never match the old records safely.
  *
- * Android Keystore HMAC-SHA256 uses non-exportable key material; official references:
+ * 依据：Android Keystore HMAC-SHA256 / non-exportable key material and official builder example:
  * https://developer.android.com/privacy-and-security/keystore
  * https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec
  * https://developer.android.com/reference/android/security/keystore/KeyProperties#KEY_ALGORITHM_HMAC_SHA256

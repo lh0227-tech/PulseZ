@@ -7,11 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 密钥绑定纯规则（ A/B/C/D/F/G/J/K/M）。
+ * v0.5.2 密钥绑定纯规则（`` §3.2 A/B/C/D/F/G/J/K/M、§3.3.2、§3.6.1–3.3）。
  *
  * 纯 JVM：不碰 Android / DataStore / Keystore / Compose。锁三件事：
  * 1. **保存判定**：换服务商留空密钥必须拒绝（B），同 origin 换 path 必须放行（A/K），
- * 无协议地址必须能识别 origin（J），坏地址必须拒绝（M）；
+ *    无协议地址必须能识别 origin（J），坏地址必须拒绝（M）；
  * 2. **绑定判定**：先判绑定、再读密钥；host 不符/空 host/无密钥一律不可用；
  * 3. **展示与文案**：`hostForDisplay` 不泄露 userinfo/路径，F 三档状态与文案逐字可测。
  */
@@ -22,7 +22,7 @@ class CredentialRulesTest {
         private const val SILICONFLOW = "https://api.siliconflow.cn/v1"
         private const val ZHIPU = "https://open.bigmodel.cn/api/paas/v4"
 
-        /** 禁用词（配置页允许的「密钥/地址/模型」不在此列）。 */
+        /** `` §3 禁用词（配置页允许的「密钥/地址/模型」不在此列）。 */
         private val TECH_BANNED: List<String> = listOf(
             "token",
             "上下文",
@@ -102,7 +102,7 @@ class CredentialRulesTest {
 
     @Test
     fun `升级脏状态 有密钥但 host 为空 也必须要求重填`() {
-        // I/′： 迁移后的形状（hasKey=true, keyHost=""）不能回填当前地址。
+        // I/B1′：v0.5.1 迁移后的形状（hasKey=true, keyHost=""）不能回填当前地址。
         assertEquals(
             KeySaveDecision.RequireNewKey,
             saveDecision(
@@ -300,7 +300,7 @@ class CredentialRulesTest {
 
     @Test
     fun `绑定不成立时一次密钥都不读`() {
-        // 点「先说绑定、再读密钥」：用计数器证明 readSecret 没被调用。
+        // §3.8 质检点「先说绑定、再读密钥」：用计数器证明 readSecret 没被调用。
         var secretReads = 0
         val readSecret = {
             secretReads += 1
@@ -355,7 +355,7 @@ class CredentialRulesTest {
             KeyStatus.NeedsReentry,
             keyStatus(hasKey = true, keyHost = "", baseUrl = DEEPSEEK, hasSecret = true),
         )
-        // 有密钥、host 有值、地址被清空 → 也要重填。
+        // 有密钥、host 有值、地址被清空 → 也要重填（§3.9.5）。
         assertEquals(
             KeyStatus.NeedsReentry,
             keyStatus(hasKey = true, keyHost = DEEPSEEK, baseUrl = "", hasSecret = true),
@@ -408,12 +408,12 @@ class CredentialRulesTest {
 
     @Test
     fun `保存与拒绝文案逐字`() {
-        // B 聊天页逐字（B）。
+        // B 聊天页逐字（ B）。
         assertEquals(
             "换了服务商。密钥是发给服务商的，换了就得重填这一家的；不想用这家可以点「清除密钥」。",
             CredentialCopy.REQUIRE_NEW_KEY_CHAT,
         )
-        // B 找旧事页：同规则、同一口径，出路换成本页真实存在的按钮。
+        // B 找旧事页：同规则、同一口径，出路换成本页真实存在的按钮（§3.9.3）。
         assertEquals(
             "换了服务商。密钥是发给服务商的，换了就得重填这一家的；不想用这家可以点「停止使用找旧事」。",
             CredentialCopy.REQUIRE_NEW_KEY_EMBED,
@@ -425,7 +425,7 @@ class CredentialRulesTest {
         // E / H 轻提示逐字。
         assertEquals("密钥清掉了。要用再填一次。", CredentialCopy.KEY_CLEARED_TOAST)
         assertEquals("已经断开。找旧事不会再把聊天片段发出去。", CredentialCopy.DISCONNECTED_TOAST)
-        // I 逐字（I）。
+        // I 逐字（§3.2 I）。
         assertEquals("这一版把密钥改成跟着服务商走，要重填一次。", CredentialCopy.UPGRADE_NOTICE)
     }
 
@@ -441,7 +441,7 @@ class CredentialRulesTest {
             "地址要填完整（https://……）。想停用这项，点「停止使用找旧事」。",
             CredentialCopy.badOrigin(forEmbed = true, hasKey = true),
         )
-        // 本来就没有密钥的用户不指向不存在的按钮。
+        // 本来就没有密钥的用户不指向不存在的按钮（§3.9.3）。
         assertEquals(
             "地址要填完整（https://……）。",
             CredentialCopy.badOrigin(forEmbed = false, hasKey = false),

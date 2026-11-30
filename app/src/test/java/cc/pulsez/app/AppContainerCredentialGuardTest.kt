@@ -27,9 +27,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 运行时守卫 + 迁移 + 保存协议接线。
+ * 运行时守卫 + 迁移 + 保存协议接线（v0.5.2，`` §3.6.4–3.6.7）。
  *
- * 为什么必须注入密钥：Robolectric 里 AndroidKeyStore 不可用（第 2 轮 ），生产
+ * 为什么必须注入密钥：Robolectric 里 AndroidKeyStore 不可用（第 2 轮质检 B3），生产
  * `SecretStore` 的加解密在本环境会失败；所以用 `AppContainer(secretReader/secretRemover/
  * secretWriter)` 注入内存实现，**只替换密钥存取，设置/守卫/迁移逻辑全走生产代码**。
  *
@@ -50,7 +50,7 @@ class AppContainerCredentialGuardTest {
         const val CHAT_KEY_NAME = "chat_api_key"
         const val EMBED_KEY_NAME = "embed_api_key"
 
-        /** 占位密钥（绝不使用真实密钥）。 */
+        /** 占位密钥（绝不使用真实密钥； 4）。 */
         const val PLACEHOLDER_KEY_A = "test-key-A"
         const val PLACEHOLDER_KEY_B = "test-key-B"
     }
@@ -79,7 +79,7 @@ class AppContainerCredentialGuardTest {
         secrets.clear()
         server = MockWebServer()
         server.start()
-        // 不预排队响应：每个真发请求的用例自己 enqueue；预排队会 FIFO 错配，
+        // 不预排队响应：每个真发请求的用例自己 enqueue（brief §7.4）；预排队会 FIFO 错配，
         // 让「守卫回归、请求真发出去」的用例以空队列阻塞而不是以断言失败收场。
         container = newContainer()
     }
@@ -132,7 +132,7 @@ class AppContainerCredentialGuardTest {
 
     @Test
     fun `聊天 host 与当前地址不符 客户端为空且零请求`() = runBlocking {
-        // 旧服务商的密钥配在新地址上（01 的形状）：地址真的指向 MockWebServer，
+        // 旧服务商的密钥配在新地址上（01 P0 的形状）：地址真的指向 MockWebServer，
         // 守卫回归（建了客户端并调用）时下面的响应会被消费 → 0 请求断言必红（不是空队列阻塞）。
         seedChatBound(serverBase(), OTHER, PLACEHOLDER_KEY_A)
         server.enqueue(completionResponse())
@@ -142,13 +142,13 @@ class AppContainerCredentialGuardTest {
 
         assertNull("host 不符不能创建聊天客户端", client)
         assertEquals("守卫拦下时不能有任何网络请求", 0, server.requestCount)
-        // 刻意不在本用例断言 asrClient：localhost 不是 DeepSeek（NOT_DEEPSEEK），
-        // 它返回 null 与绑定守卫无关（不要制造假阳性）；语音门禁见下方专项用例。
+        // 刻意不在本用例断言 asrClient()：localhost 不是 DeepSeek（NOT_DEEPSEEK），
+        // 它返回 null 与绑定守卫无关（brief §7.4：不要制造假阳性）；语音门禁见下方专项用例。
     }
 
     @Test
     fun `升级脏状态 host 为空 客户端为空且零请求`() = runBlocking {
-        // 迁移前形状：hasChatKey=true、chatKeyHost 空（迁移会清，但读路径必须独立生效）。
+        // v0.5.1 迁移前形状：hasChatKey=true、chatKeyHost 空（迁移会清，但读路径必须独立生效）。
         container.settings.setChatEndpoint(serverBase(), "deepseek-flash")
         container.settings.setChatKeyPresent(true)
         secrets[CHAT_KEY_NAME] = PLACEHOLDER_KEY_A
@@ -199,12 +199,12 @@ class AppContainerCredentialGuardTest {
         )
     }
 
-    // ---------------------------------------------------------------- 语音门禁
+    // ---------------------------------------------------------------- 语音门禁（R3，W1b）
 
     @Test
     fun `语音门禁 绑定不成立时归为无密钥`() = runBlocking {
         // hasChatKey=true + chatKeyHost 空：门禁原本只看 hasChatKey → 会显示麦克风，
-        // 但开始录音前必须被容器守卫拦下（与 asrClient 同口径）。
+        // 但开始录音前必须被容器守卫拦下（与 asrClient() 同口径）。
         container.settings.setChatEndpoint(DEEPSEEK_V1, "deepseek-flash")
         container.settings.setChatKeyPresent(true)
         secrets[CHAT_KEY_NAME] = PLACEHOLDER_KEY_A
@@ -217,7 +217,7 @@ class AppContainerCredentialGuardTest {
 
     @Test
     fun `语音门禁 绑定成立但密文丢失时归为无密钥`() = runBlocking {
-        // 绑定成立但密文读不到（清数据只清密文 / 解密失败）： 前这里返回 AVAILABLE
+        // 绑定成立但密文读不到（清数据只清密文 / 解密失败）：W1b 前这里返回 AVAILABLE
         // （只看绑定），入口会显示、拖到转写期才落 SERVICE_UNSUPPORTED；本用例守护「由红转绿」。
         container.settings.setChatBoundEndpoint(DEEPSEEK_V1, "deepseek-flash", DEEPSEEK)
         // 不写 secrets。
@@ -268,7 +268,7 @@ class AppContainerCredentialGuardTest {
         assertEquals(0, server.requestCount)
     }
 
-    // ---------------------------------------------------------------- ：MockWebServer 正负对照
+    // ---------------------------------------------------------------- R4：MockWebServer 正负对照
     //
     // 负向用例都必须「真能红」：地址真的指向 MockWebServer、先 enqueue 合法响应、并在守卫
     // 万一回归出客户端时**真的尝试调用**（否则只会以空队列阻塞收场，而不是断言失败）。
@@ -325,7 +325,7 @@ class AppContainerCredentialGuardTest {
         assertEquals("/v1/embeddings", server.takeRequest().path)
     }
 
-    // ---------------------------------------------------------------- +：EmbeddingSession 快照守卫
+    // ---------------------------------------------------------------- R4+：EmbeddingSession 快照守卫
 
     @Test
     fun `EmbeddingSession 脏 host 为空 返回空`() = runBlocking {
@@ -363,7 +363,7 @@ class AppContainerCredentialGuardTest {
         assertEquals("embedding-3", session.model)
         assertEquals(PLACEHOLDER_KEY_A, session.apiKey)
         assertFalse(
-            "toString() 不能泄露密钥",
+            "toString() 不得泄露密钥",
             session.toString().contains(PLACEHOLDER_KEY_A),
         )
     }
@@ -490,7 +490,7 @@ class AppContainerCredentialGuardTest {
 
     @Test
     fun `迁移 聊天脏状态 删密钥置标记且幂等`() = runBlocking {
-        // 升级后的形状：地址已填、hasChatKey=true、没有 keyHost、密文是旧服务商的。
+        // v0.5.1 升级后的形状：地址已填、hasChatKey=true、没有 keyHost、密文是旧服务商的。
         container.settings.setChatEndpoint(SILICONFLOW, "Qwen")
         container.settings.setChatKeyPresent(true)
         secrets[CHAT_KEY_NAME] = PLACEHOLDER_KEY_A

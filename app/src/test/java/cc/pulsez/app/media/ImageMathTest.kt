@@ -7,11 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 图片压缩与缩略图的纯决策。
+ * 图片压缩/缩略图的纯决策（；`` §3.3；）。
  *
- * `BitmapFactory`/`Bitmap.compress` 的真实行为在纯 JVM 里不可靠，所以这里只测
+ * `BitmapFactory`/`Bitmap.compress` 的真实行为在纯 JVM 里不可靠（B10），所以这里只测
  * 「目标尺寸 / 采样率 / 是否还要缩 / 透明铺白 / 发送前上限 / EXIF 转正操作序列」这些纯函数；
- * 真正的解码压缩标"真机待验"。
+ * 真正的解码压缩标"真机待验"（`` §4.3）。
  */
 class ImageMathTest {
 
@@ -92,7 +92,7 @@ class ImageMathTest {
                 listOf(1_500_000L, 1_500_000L, 1_500_000L),
             ),
         )
-        // 合计逻辑单独兜底（最多 3 张时不会触发，保留口径防未来放宽张数）。
+        // 合计逻辑单独兜底（v0.5 最多 3 张时不会触发，保留口径防未来放宽张数）。
         assertEquals(
             ImageMath.SendLimitProblem.TOTAL_TOO_LARGE,
             ImageMath.sendLimitProblem(

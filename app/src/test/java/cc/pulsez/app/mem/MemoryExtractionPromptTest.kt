@@ -9,12 +9,12 @@ import java.time.ZoneId
 /**
  * [MemoryExtractionPrompt] 的六字段白名单与原文格式化测试。
  *
- * 对应文档：03（抽取 prompt 硬约束）。
+ * 对应文档：03 §6.2–§6.3（抽取 prompt 硬约束）。
  */
 class MemoryExtractionPromptTest {
 
-    // MemTime 按设备时区格式化：时间戳按同一口径构造，
-    // 断言里的 "" 才在任意机器时区下都成立。
+    // MemTime 自 v0.4 D7③ 起按设备时区格式化：时间戳按同一口径构造，
+    // 断言里的 "2026-11-18" 才在任意机器时区下都成立。
     private val timestamp: Long =
         LocalDate.of(2026, 11, 18).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 

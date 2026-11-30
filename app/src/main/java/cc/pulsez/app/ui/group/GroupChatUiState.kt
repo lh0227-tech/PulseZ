@@ -6,10 +6,10 @@ internal fun groupSpeakerDisplayName(name: String?): String =
     name?.takeIf { it.isNotBlank() } ?: DELETED_GROUP_SPEAKER_LABEL
 
 /**
- * 群聊页的纯 UI 状态（v0.2 界面层先行，已按 定稿）。
+ * 群聊页的纯 UI 状态（v0.2 界面层先行，已按  定稿）。
  *
  * 这里的所有类型都定义在 ui 层，**不依赖 data/core 里尚未存在的群聊类型**
- * 由数据层根据 `thread_member`、`thread.kind` 和 `speakerCharacterId` 映射得到。
+ * （thread_member / thread.kind / speakerCharacterId 由 Lead 在数据层落地后映射进来）。
  * 好处：本页现在就能用 `GroupChatUiState.preview()` 纯内存渲染与预览，接线时只换数据来源。
  */
 
@@ -54,7 +54,7 @@ data class GroupMessageUi(
 )
 
 /**
- * 「被叫到」标记的判定。
+ * 「被叫到」标记的判定（F4）。
  *
  * 标记属于**被用户 @ 的人**，不属于"主回"这个位置：
  * - `@A` → A 的主回带标记；
@@ -92,7 +92,7 @@ data class GroupChatUiState(
     companion object {
         const val TITLE_DEFAULT = "你们几个"
 
-        /** 与 06-copy §5 的 AI 标识一致；群聊用复数"TA 们"。*/
+        /** 与 06-copy §5、 的 AI 标识一致；群聊用复数"TA 们"。 */
         const val AI_NOTICE = "这是 AI 生成的。TA 们说的话不是真人说的。"
 
         /**
@@ -165,7 +165,7 @@ data class GroupChatUiState(
 }
 
 /**
- * 「一起聊」的人数规则：2–4 人；超过 4 人 UI 直接禁选。
+ * 「一起聊」的人数规则（ §1.1）：2–4 人；超过 4 人 UI 直接禁选。
  * 放在 ui 层是因为 v0.2 先由界面兜住，数据层接线后再复用它做二次校验。
  */
 object GroupRules {

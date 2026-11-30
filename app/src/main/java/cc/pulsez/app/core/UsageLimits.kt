@@ -3,7 +3,7 @@ package cc.pulsez.app.core
 import cc.pulsez.app.data.repo.UsageSnapshot
 
 /**
- * 日/月花费上限的判定与提示（缺陷 「到 100% 停止发起新请求」）。
+ * 日/月花费上限的判定与提示；达到上限后停止发起新请求。
  *
  * 语义（与设置页口径一致）：
  * - 上限单位是「分」（`dailyLimitYuanX100` / `monthlyLimitYuanX100`），**0 = 不限制**；
@@ -17,7 +17,7 @@ object UsageLimits {
     /**
      * 日上限到顶的提示（可操作：告诉用户怎么恢复）。
      *
-     * v0.4 统一文案（附录 A 4.9）：
+      *  统一文案：
      * 事实 + 一个动作，不留"明天接着聊"的软挽留。
      */
     const val DAILY_LIMIT_MESSAGE: String = "今天到上限了。想接着聊，就把上限调高。"

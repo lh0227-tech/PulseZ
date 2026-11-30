@@ -112,7 +112,7 @@ class ChatActionCopyTest {
 
     @Test
     fun fileTooLargeSelectsLimitByFileCategory() {
-        // FilesClient.maxBytesForFile determines the limit from the file extension and MIME type.
+        // 依据：FilesClient.maxBytesForFile 按文件名扩展名与 MIME 判定上限（FilesClient.kt:471-484）。
         assertEquals(
             ChatActionCopy.FILE_TOO_LARGE_DOCUMENT,
             ChatActionCopy.fileTooLarge("report.pdf", "application/pdf"),

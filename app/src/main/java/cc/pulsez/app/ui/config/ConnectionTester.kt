@@ -9,7 +9,7 @@ data class ConnectionTestResult(
     val embeddingsOk: Boolean,
     val message: String,
     /**
-     * 这次探测拿到的"当前模型能不能看图"（v0.5 `）。
+     * 这次探测拿到的"当前模型能不能看图"。
      *
      * `null` = 服务端没返回 `input_modalities` 或模型不在列表里（门禁回退模型 id 规则）；
      * 真正持久化的能力缓存在 `SettingsStore.setVisionProbe(...)`（由 `ProbeTester` 写），

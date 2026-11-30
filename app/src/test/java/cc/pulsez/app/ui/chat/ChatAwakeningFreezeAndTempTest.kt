@@ -90,8 +90,8 @@ class ChatAwakeningFreezeAndTempTest {
 
     @Test
     fun `pure freeze resolvers block primary button and second-row voice mic`() {
-        assertEquals(1.3, ChatViewModel.DEFAULT_TEMPERATURE, 0.0001)
-        assertEquals(1.5, ChatViewModel.CREATIVE_TEMPERATURE, 0.0001)
+        assertEquals(1.0, ChatViewModel.DEFAULT_TEMPERATURE, 0.0001)
+        assertEquals(1.05, ChatViewModel.CREATIVE_TEMPERATURE, 0.0001)
 
         val readyDraft = listOf(DraftImage("d1", "att/1.jpg", DraftStatus.READY))
         listOf(ComposerMode.TEXT, ComposerMode.VOICE).forEach { mode ->
@@ -123,7 +123,7 @@ class ChatAwakeningFreezeAndTempTest {
     }
 
     @Test
-    fun `viewModel sends temperature 1_3 by default and 1_5 in creative mode, and blocks actions while awakening`() = runBlocking {
+    fun `viewModel sends temperature 1_0 by default and 1_05 in creative mode with top_p 0_95, and blocks actions while awakening`() = runBlocking {
         val container = AppContainer(
             context = context,
             secretReader = { "sk-test" },
@@ -179,17 +179,18 @@ class ChatAwakeningFreezeAndTempTest {
         assertEquals("阿雾", vm.state.value.name)
         assertTrue(vm.state.value.messages.any { it.role == "assistant" && it.text == "我回来啦。" })
 
-        // 日常模式发送 → temperature = 1.3
+        // 日常模式发送 → temperature = 1.0, top_p = 0.95
         server.enqueue(sseReply("日常回复"))
         vm.onInputChange("你好")
         vm.send()
         awaitUntil { server.requestCount >= 2 }
         val req1 = server.takeRequest()
         val json1 = Json.parseToJsonElement(req1.body.readUtf8()) as JsonObject
-        assertEquals(1.3, json1["temperature"]?.jsonPrimitive?.doubleOrNull ?: 0.0, 0.001)
+        assertEquals(1.0, json1["temperature"]?.jsonPrimitive?.doubleOrNull ?: 0.0, 0.001)
+        assertEquals(0.95, json1["top_p"]?.jsonPrimitive?.doubleOrNull ?: 0.0, 0.001)
         awaitUntil { !vm.state.value.streaming }
 
-        // 创作模式发送 → temperature = 1.5
+        // 创作模式发送 → temperature = 1.05, top_p = 0.95
         container.settings.setCreativeMode(true)
         vm.syncCreativeMode(true)
         server.enqueue(sseReply("创作回复"))
@@ -198,7 +199,8 @@ class ChatAwakeningFreezeAndTempTest {
         awaitUntil { server.requestCount >= 3 }
         val req2 = server.takeRequest()
         val json2 = Json.parseToJsonElement(req2.body.readUtf8()) as JsonObject
-        assertEquals(1.5, json2["temperature"]?.jsonPrimitive?.doubleOrNull ?: 0.0, 0.001)
+        assertEquals(1.05, json2["temperature"]?.jsonPrimitive?.doubleOrNull ?: 0.0, 0.001)
+        assertEquals(0.95, json2["top_p"]?.jsonPrimitive?.doubleOrNull ?: 0.0, 0.001)
         awaitUntil { !vm.state.value.streaming }
     }
 

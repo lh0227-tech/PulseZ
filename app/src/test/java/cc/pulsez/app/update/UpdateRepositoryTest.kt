@@ -15,10 +15,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 检查更新状态机的节流、失败处理、忽略版本、手动检查和清空代际守卫。
+ * 检查更新状态机：24h 节流、失败静默、忽略版本、只打扰一次、手动检查（v0.5.1，D1-A）。
  *
- * 清空期间，正在等待网络或排在互斥锁队列中的检查都应作废。测试使用纯 JVM 内存 fake，
- * 不依赖 DataStore、MockWebServer 或真机。
+ * 清空代际守卫（v0.5.4 F03：在途检查作废；v0.5.5 Q54-04：**排队**等锁的检查也作废）也在本文件。
+ *
+ * 依据：（触发与节流）（三阶段流程）（行状态）、
+ * （状态与键）（失败静默）（不强制更新）；任务书「节流 / 忽略 / 手动」验收点；
+ *
+ *
+ * 纯 JVM + 内存 fake（不依赖 DataStore / MockWebServer / 真机）。
  */
 class UpdateRepositoryTest {
 
@@ -39,7 +44,7 @@ class UpdateRepositoryTest {
             fetcher.manifest = TestManifests.manifest()
         }
         harness.repository.checkOnLaunch()
-        assertEquals("门槛页没完成不发请求，避免首启就联网", 0, harness.fetcher.calls)
+        assertEquals("门槛页没完成不发请求（避免首启就联网）", 0, harness.fetcher.calls)
         assertEquals(UpdateUiState.Idle, harness.repository.state.value)
     }
 
@@ -89,7 +94,7 @@ class UpdateRepositoryTest {
             fetcher.manifest = TestManifests.manifest(versionCode = 7L)
         }
         harness.repository.checkOnLaunch()
-        assertEquals("恰好 24h 到期，才发起请求", 1, harness.fetcher.calls)
+        assertEquals("恰好 24h 到期（任务书：≥24h 才请求）", 1, harness.fetcher.calls)
     }
 
     @Test
@@ -109,7 +114,7 @@ class UpdateRepositoryTest {
             fetcher.manifest = TestManifests.manifest(versionCode = 7L)
         }
         harness.repository.checkOnLaunch()
-        assertEquals("上次时间在未来时仍需检查并重写时间戳", 1, harness.fetcher.calls)
+        assertEquals("上次时间在未来 → 当作需要检查并重写时间戳", 1, harness.fetcher.calls)
         assertEquals(listOf(NOW), harness.prefs.checks)
     }
 
@@ -174,7 +179,7 @@ class UpdateRepositoryTest {
             fetcher.manifest = manifest
         }
         harness.repository.checkOnLaunch()
-        // 07：版本事实必须如实保留，不能回落成「已是最新」。
+        // 评审 07：版本事实必须如实保留，不能回落成「已是最新」。
         assertEquals(UpdateUiState.Ignored(manifest, NOW), harness.repository.state.value)
         assertNull("同版本不再自动弹提示", harness.repository.autoPrompt.value)
         assertTrue("被跳过的版本不写 pending", harness.prefs.pending.isEmpty())
@@ -229,7 +234,7 @@ class UpdateRepositoryTest {
 
         assertEquals(listOf(8L), harness.prefs.ignored)
         assertNull(harness.repository.autoPrompt.value)
-        // 07：点「稍后」后如实显示「有新版本 X · 已跳过」，不得回落成「已是最新」。
+        // 评审 07：点「稍后」后如实显示「有新版本 X · 已跳过」，不得回落成「已是最新」。
         assertEquals(UpdateUiState.Ignored(manifest, NOW), harness.repository.state.value)
     }
 
@@ -276,7 +281,7 @@ class UpdateRepositoryTest {
         harness.repository.consumeAutoPrompt()
 
         assertNull(harness.repository.autoPrompt.value)
-        assertTrue("点外面或返回不算稍后，不写忽略标记", harness.prefs.ignored.isEmpty())
+        assertTrue("点外面/返回不算稍后，不写忽略标记", harness.prefs.ignored.isEmpty())
     }
 
     // ---------------------------------------------------------------- 手动检查
@@ -348,22 +353,22 @@ class UpdateRepositoryTest {
         assertTrue(harness.repository.state.value is UpdateUiState.Available)
     }
 
-    // ---------------------------------------------------------------- 清空所有数据后重置
+    // ---------------------------------------------------------------- 清空所有数据后重置（v0.5.3，QA-002）
 
-    // ------------------------------------------------- 清空前发起/排队的在途检查
+    // ------------------------------------------------- 清空前发起/排队的在途检查（v0.5.4 F03 / v0.5.5 Q54-04）
 
     /**
- * 主验收：在途自动检查期间清空 → 结果整份作废。
- *
- * 测试路径：`checkOnLaunch` 先读清空前的设置快照（`ignoredVersionCode` 还是
- * 旧值）→ 网络等待 → 期间用户清空（`resetAfterWipe` 把状态置 Idle、持久键被 wipeUserData 清掉）
- * → 网络返回。旧实现会拿**旧快照**判定并发布 `Ignored`（「已跳过」复活），同时 `recordCheck`
- * 重写 `lastCheckAt`。修后：代际已变 → 不落 `_state`、不写任何持久化。
- *
- * 用可阻塞的 fake fetcher（`fetchGate` + `entered`）保证「网络确实在等待」时再清空；
- * `entered` 由 fetcher 在读取快照/取得代际**之后**才 complete，避免测试跑在 `checkOnLaunch`
- * 取代际之前导致假绿。
- */
+     * 在途自动检查期间清空 → 结果整份作废。
+     *
+     * 复现路径（第三方报告 F03）：`checkOnLaunch` 先读清空前的设置快照（`ignoredVersionCode` 还是
+     * 旧值）→ 网络等待 → 期间用户清空（`resetAfterWipe` 把状态置 Idle、持久键被 wipeUserData 清掉）
+     * → 网络返回。旧实现会拿**旧快照**判定并发布 `Ignored`（「已跳过」复活），同时 `recordCheck`
+     * 重写 `lastCheckAt`。修后：代际已变 → 不落 `_state`、不写任何持久化。
+     *
+     * 用可阻塞的 fake fetcher（`fetchGate` + `entered`）保证「网络确实在等待」时再清空；
+     * `entered` 由 fetcher 在读取快照/取得代际**之后**才 complete，避免测试跑在 `checkOnLaunch`
+     * 取代际之前导致假绿。
+     */
     @Test
     fun `在途自动检查期间清空 旧已跳过不复活且不写时间戳`() = runBlocking {
         val manifest = TestManifests.manifest(versionCode = 8L, versionName = "0.5.2")
@@ -396,11 +401,11 @@ class UpdateRepositoryTest {
     }
 
     /**
- * 的「同语义」半边：手动检查也可能与清空并发（用户点完检查立刻去清空）。
- *
- * 修前：返回后会把 `Checking → Available/UpToDate/ManualFailed` 盖回清空后的 Idle。
- * 修后：状态保持 Idle、不写 `lastCheckAt`；返回值按静默失败（UI 只读 `state`）。
- */
+     * F03 的「同语义」半边：手动检查也可能与清空并发（用户点完检查立刻去清空）。
+     *
+     * 修前：返回后会把 `Checking → Available/UpToDate/ManualFailed` 盖回清空后的 Idle。
+     * 修后：状态保持 Idle、不写 `lastCheckAt`；返回值按静默失败（UI 只读 `state`）。
+     */
     @Test
     fun `在途手动检查期间清空 不覆盖 Idle 且不写时间戳`() = runBlocking {
         val manifest = TestManifests.manifest(versionCode = 8L, versionName = "0.5.2")
@@ -424,18 +429,18 @@ class UpdateRepositoryTest {
     }
 
     /**
- * 主验收：排队中的手动检查跨越清空后必须整份作废。
- *
- * 测试路径：启动检查跨网络持有 `checkMutex` → 用户点「检查更新」，
- * 手动检查排在锁队列里（此时还没取代际）→ 用户清空（`resetAfterWipe` 代际 +1、状态置 Idle）
- * → 启动检查回包、发现代际已变而丢弃结果、**释放锁** → 排队的手动检查进锁。旧实现这时才取
- * 代际，拿到的是清空后的新代际，于是照常发布 `Checking`、写 `lastCheckAt`、发布完成状态，
- * 把清空复位后的 Idle 盖掉。
- *
- * 修后：手动检查在**进锁之前**就记下代际，进锁立即比对，不一致直接按静默失败返回。
- * 测试用 `CoroutineStart.UNDISPATCHED` 让 `checkNow` 在测试线程同步跑到 `withLock` 挂起
- * （= 入口代际已在清空前捕获、正在排队），保证稳定复现「清空前排队」的时序，而不是靠 sleep。
- */
+     * 排队中的手动检查跨越清空后必须整份作废。
+     *
+     * 复现路径（第三方报告 Q54-04）：启动检查跨网络持有 `checkMutex` → 用户点「检查更新」，
+     * 手动检查排在锁队列里（此时还没取代际）→ 用户清空（`resetAfterWipe` 代际 +1、状态置 Idle）
+     * → 启动检查回包、发现代际已变而丢弃结果、**释放锁** → 排队的手动检查进锁。旧实现这时才取
+     * 代际，拿到的是清空后的新代际，于是照常发布 `Checking`、写 `lastCheckAt`、发布完成状态，
+     * 把清空复位后的 Idle 盖掉。
+     *
+     * 修后：手动检查在**进锁之前**就记下代际，进锁立即比对，不一致直接按静默失败返回。
+     * 测试用 `CoroutineStart.UNDISPATCHED` 让 `checkNow` 在测试线程同步跑到 `withLock` 挂起
+     * （= 入口代际已在清空前捕获、正在排队），保证稳定复现「清空前排队」的时序，而不是靠 sleep。
+     */
     @Test
     fun `排队中的手动检查跨越清空后作废 不发布 Checking 不写时间戳`() = runBlocking {
         val manifest = TestManifests.manifest(versionCode = 8L, versionName = "0.5.2")
@@ -474,12 +479,12 @@ class UpdateRepositoryTest {
     }
 
     /**
- * 的另一半：`checkOnLaunch` 同样在进锁前取代际。
- *
- * 时序：一次手动检查持锁在途 → 启动检查排在锁队列里 → 清空 → 在途手动检查回包丢弃并释放锁
- * → 排队的启动检查进锁。旧实现会把它当成清空后的新一轮，照常发布 `Ignored`/`Available`
- * 并写 `lastCheckAt`；修后整份作废。
- */
+     * Q54-04 的另一半：`checkOnLaunch` 同样在进锁前取代际。
+     *
+     * 时序：一次手动检查持锁在途 → 启动检查排在锁队列里 → 清空 → 在途手动检查回包丢弃并释放锁
+     * → 排队的启动检查进锁。旧实现会把它当成清空后的新一轮，照常发布 `Ignored`/`Available`
+     * 并写 `lastCheckAt`；修后整份作废。
+     */
     @Test
     fun `排队中的启动检查跨越清空后作废 不写时间戳不发布状态`() = runBlocking {
         val harness = Harness().apply {
@@ -509,11 +514,11 @@ class UpdateRepositoryTest {
     }
 
     /**
- * 反向护栏：守卫只拦「清空前发起并排队」的检查，不能把「清空之后才点的检查」也拦掉。
- *
- * 时序：启动检查持锁在途 → 清空 → 用户**清空后**点「检查更新」（排在同一个在途检查后面）
- * → 在途检查回包丢弃并释放锁 → 清空后点的手动检查属于新代际，必须照常执行。
- */
+     * Q54-04 反向护栏：守卫只拦「清空前发起并排队」的检查，不能把「清空之后才点的检查」也拦掉。
+     *
+     * 时序：启动检查持锁在途 → 清空 → 用户**清空后**点「检查更新」（排在同一个在途检查后面）
+     * → 在途检查回包丢弃并释放锁 → 清空后点的手动检查属于新代际，必须照常执行。
+     */
     @Test
     fun `清空后点的手动检查即使排在清空前在途检查后面也照常执行`() = runBlocking {
         val manifest = TestManifests.manifest(versionCode = 8L, versionName = "0.5.2")
@@ -555,7 +560,7 @@ class UpdateRepositoryTest {
 
     @Test
     fun `清空后新发起的手动检查照常发布状态并写时间戳`() = runBlocking {
-        // 反向护栏：手动检查同样只在「清空前发起并排队」时作废，
+        // 反向护栏（Q54-04）：手动检查同样只在「清空前发起并排队」时作废，
         // 清空之后才点的检查是新一轮，不能被入口代际守卫误拦。
         val manifest = TestManifests.manifest(versionCode = 8L)
         val harness = Harness().apply { fetcher.manifest = manifest }
@@ -568,19 +573,19 @@ class UpdateRepositoryTest {
         assertEquals("清空后的手动检查照常写 lastCheckAt", listOf(NOW), harness.prefs.checks)
     }
 
-    // ------------------------------------------------- 挂起点期间清空
+    // ------------------------------------------------- 挂起点期间清空（v0.5.6 Q55-05）
 
     /**
- * 主验收之一：启动检查在 `prefs.recordCheck` **挂起期间**
- * 发生清空 → 恢复后不得再发布清空前的 `Ignored`/`Available`/`UpToDate`。
- *
- * 时序：网络已返回且末次代际比对通过 → 进入 `recordCheck`（生产 = DataStore，真挂起）→
- * 用户清空（`resetAfterWipe` 代际 +1、状态 Idle、提示清空）→ `recordCheck` 恢复。修前会继续按
- * 清空前的设置快照发布 `Ignored`；修后写后复核代际，整份作废。
- *
- * 注意：`lastCheckAt` 的写入发生在挂起区间内、可能已落盘，属已披露的可接受残余
- * （不改持久化语义）；因此这里断言的是**状态与提示**不被重新发布，而不是持久化完全不变。
- */
+     * 启动检查在 `prefs.recordCheck` **挂起期间**
+     * 发生清空 → 恢复后不得再发布清空前的 `Ignored`/`Available`/`UpToDate`。
+     *
+     * 时序：网络已返回且末次代际比对通过 → 进入 `recordCheck`（生产 = DataStore，真挂起）→
+     * 用户清空（`resetAfterWipe` 代际 +1、状态 Idle、提示清空）→ `recordCheck` 恢复。修前会继续按
+     * 清空前的设置快照发布 `Ignored`；修后写后复核代际，整份作废。
+     *
+     * 注意：`lastCheckAt` 的写入发生在挂起区间内、可能已落盘，属已披露的可接受残余
+     * （不改持久化语义）；因此这里断言的是**状态与提示**不被重新发布，而不是持久化完全不变。
+     */
     @Test
     fun `启动检查在 recordCheck 挂起期间清空 不发布清空前状态且不写 pending`() = runBlocking {
         val manifest = TestManifests.manifest(versionCode = 8L, versionName = "0.5.2")
@@ -611,18 +616,18 @@ class UpdateRepositoryTest {
             "恢复后不得再发布任何非 Idle 状态（实际观测：$seenStates）",
             seenStates.all { it is UpdateUiState.Idle },
         )
-        // 可接受残余：`lastCheckAt` 的写入已开始，可能已落盘。
+        // 可接受残余：`lastCheckAt` 的写入已开始，可能已落盘（qa-fix-v0.5.6 §1 写明）。
         assertEquals(listOf(NOW), harness.prefs.checks)
         collecting.cancel()
     }
 
     /**
- * 主验收之一（续）：启动检查在 `prefs.recordPendingVersion` **挂起期间**清空 →
- * 恢复后不得重投旧自动提示。
- *
- * 修前：`recordPendingVersion` 返回后无条件 `_autoPrompt.value = manifest`，把清空前的提示
- * 重新投给 UI（状态虽已被 `resetAfterWipe` 复位，提示却复活）。修后：写后复核代际，命中不设提示。
- */
+     * Q55-05 主验收之一（续）：启动检查在 `prefs.recordPendingVersion` **挂起期间**清空 →
+     * 恢复后不得重投旧自动提示。
+     *
+     * 修前：`recordPendingVersion` 返回后无条件 `_autoPrompt.value = manifest`，把清空前的提示
+     * 重新投给 UI（状态虽已被 `resetAfterWipe` 复位，提示却复活）。修后：写后复核代际，命中不设提示。
+     */
     @Test
     fun `启动检查在 recordPendingVersion 挂起期间清空 不再重投旧自动提示`() = runBlocking {
         val manifest = TestManifests.manifest(versionCode = 8L, versionName = "0.5.2")
@@ -647,12 +652,12 @@ class UpdateRepositoryTest {
     }
 
     /**
- * 主验收之二：手动检查在 `prefs.recordCheck` **挂起期间**清空 → 三个结果分支
- * （`Available` / `UpToDate` / `ManualFailed`）都不得覆盖清空后的 Idle，返回值按静默失败。
- *
- * 此前：`recordCheck` 返回后无条件把 `Checking` 改成结果状态（`UpdateRepository.kt` 旧实现），
- * 清空复位的 Idle 被盖掉。修后：写后复核代际，命中就复位 Idle 并 `FailedSilent`。
- */
+     * Q55-05 主验收之二：手动检查在 `prefs.recordCheck` **挂起期间**清空 → 三个结果分支
+     * （`Available` / `UpToDate` / `ManualFailed`）都不得覆盖清空后的 Idle，返回值按静默失败。
+     *
+     * 修前：`recordCheck` 返回后无条件把 `Checking` 改成结果状态（`UpdateRepository.kt` 旧 :176–180），
+     * 清空复位的 Idle 被盖掉。修后：写后复核代际，命中就复位 Idle 并 `FailedSilent`。
+     */
     @Test
     fun `手动检查在 recordCheck 挂起期间清空 各结果分支都复位 Idle 且静默失败`() = runBlocking {
         val cases: List<Triple<Long, VersionManifest?, String>> = listOf(
@@ -675,12 +680,12 @@ class UpdateRepositoryTest {
 
             assertEquals("$label：清空后按静默失败返回", UpdateCheckResult.FailedSilent, result)
             assertEquals("$label：不得把清空后的 Idle 盖回结果状态", UpdateUiState.Idle, harness.repository.state.value)
-            // 可接受残余：`lastCheckAt` 的写入已开始，可能已落盘。
+            // 可接受残余：`lastCheckAt` 的写入已开始，可能已落盘（qa-fix-v0.5.6 §1 写明）。
             assertEquals("$label：lastCheckAt 可能已落盘", listOf(NOW), harness.prefs.checks)
         }
     }
 
-    // ------------------------------------------- 反向护栏：未清空时行为逐路径不变
+    // ------------------------------------------- Q55-05 反向护栏：未清空时行为逐路径不变
 
     @Test
     fun `未清空时 recordCheck 挂起不改变自动检查的发布与记录`() = runBlocking {
@@ -742,7 +747,7 @@ class UpdateRepositoryTest {
         assertNull("手动检查不推启动提示", harness.repository.autoPrompt.value)
     }
 
-    // ------------------------------------------------- 最终复核与发布之间清空
+    // ------------------------------------------------- QA-07：最终复核与发布之间清空
 
     @Test
     fun `启动检查在安装版本读取与发布之间清空 不发布旧状态或提示`() = runBlocking {
@@ -837,17 +842,17 @@ class UpdateRepositoryTest {
     }
 
     /**
- * AppRoot 接线扫描，确认清空代际更新先于清空操作。
- *
- * 为什么源码扫描：清空执行在 `AppRoot` 的 Composable `runClear` 里，本仓库没有
- * Compose UI 测试 / androidTest（ 已列为未覆盖），无法在纯 JVM 里跑这段 UI 逻辑；
- * 同类源码扫描通过检查 AppRoot.kt 锁定接线，cwd = `app/`。
- *
- * （ 决定）：从「清空成功后」提前到「**进入执行的那一刻**
- * （`ExportService.clearAll` 之前）」。这样 clearAll 执行期间返回的在途检查也会被代际挡住，
- * 不会出现「持久键已清、旧结果后到又写回」。本测试锁：调用存在 + 位于 runClear 内 +
- * 早于 `ExportService.clearAll(container)`。
- */
+     * AppRoot 接线扫描（QA-002 的一半 + v0.5.4 时机修订）。
+     *
+     * 为什么源码扫描：清空执行在 `AppRoot` 的 Composable `runClear` 里，本仓库没有
+     * Compose UI 测试 / androidTest，无法在纯 JVM 里跑这段 UI 逻辑；
+     * 仓库既有同类做法（`ui/W5SourceScanTest.kt`）也是扫 AppRoot.kt 源码锁接线，cwd = `app/`。
+     *
+     * v0.5.4 修订（Lead 2026-11-22 决定）：从「清空成功后」提前到「**进入执行的那一刻**
+     * （`ExportService.clearAll` 之前）」。这样 clearAll 执行期间返回的在途检查也会被代际挡住，
+     * 不会出现「持久键已清、旧结果后到又写回」。本测试锁：调用存在 + 位于 runClear 内 +
+     * 早于 `ExportService.clearAll(container)`。
+     */
     @Test
     fun `AppRoot 清空执行前（clearAll 之前）调用 resetAfterWipe`() {
         val appRootText = java.io.File("src/main/java/cc/pulsez/app/ui/AppRoot.kt").readText(Charsets.UTF_8)
@@ -861,7 +866,7 @@ class UpdateRepositoryTest {
         val call = appRootText.indexOf("updateRepository.resetAfterWipe()")
         assertTrue("清空执行前必须调用 updateRepository.resetAfterWipe()", call > runClearStart)
         assertTrue(
-            "resetAfterWipe 必须在 ExportService.clearAll 之前",
+            "resetAfterWipe 必须在 ExportService.clearAll 之前（v0.5.4 修订：收口执行中窗口）",
             call < clearAllCall,
         )
     }
@@ -893,10 +898,10 @@ class UpdateRepositoryTest {
         var onFetch: (() -> Unit)? = null
 
         /**
- * 「在途检查 + 清空」测试用：下一次 fetch 阻塞到 [releaseFetch]。
- *
- * 只影响显式打开它的用例（默认 false），既有用例的时序/调用次数断言全不变。
- */
+         * F03「在途检查 + 清空」测试用：下一次 fetch 阻塞到 [releaseFetch]。
+         *
+         * 只影响显式打开它的用例（默认 false），既有用例的时序/调用次数断言全不变。
+         */
         var blockNextFetch: Boolean = false
         /** fetcher 已开始消费请求（此时 `checkOnLaunch`/`checkNow` 的代际与快照都已取好）。 */
         val entered = CompletableDeferred<Unit>()
@@ -926,12 +931,12 @@ class UpdateRepositoryTest {
         val ignored = mutableListOf<Long>()
 
         /**
- * 测试用：下一次 `recordCheck` / `recordPendingVersion` 阻塞到对应的 release。
- *
- * 生产实现是 DataStore（真挂起），这里用 `CompletableDeferred.await` 模拟同型挂起点：
- * [recordCheckEntered] / [recordPendingEntered] 在 fake **已进入写操作、但还没返回**时
- * complete，测试据此在「写持久化期间」执行清空。默认 false：既有用例的调用次数/时序完全不变。
- */
+         * Q55-05 测试用：下一次 `recordCheck` / `recordPendingVersion` 阻塞到对应的 release。
+         *
+         * 生产实现是 DataStore（真挂起），这里用 `CompletableDeferred.await()` 模拟同型挂起点：
+         * [recordCheckEntered] / [recordPendingEntered] 在 fake **已进入写操作、但还没返回**时
+         * complete，测试据此在「写持久化期间」执行清空。默认 false：既有用例的调用次数/时序完全不变。
+         */
         var blockNextRecordCheck: Boolean = false
         var blockNextRecordPendingVersion: Boolean = false
 

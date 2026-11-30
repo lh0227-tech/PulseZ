@@ -26,11 +26,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * v1 → v2 历史迁移测试，并让 Room 执行到当前 v9。
+ * v1 → v2 历史迁移契约测试（ 第 4 条），并让 Room 执行到当前 v9。
  *
  * **为什么不用 Room `MigrationTestHelper`**：
  * `androidx.room:room-testing` 不在依赖里（`app/build.gradle.kts` 只有 room-runtime/ktx/compiler），
- * 而本测试的写作用域排除了 build 文件，所以不能加依赖。作为替代，这里用**原生 SQLite 造 v1 库**
+ * 而本任务的写作用域排除了 build 文件，所以不能加依赖。作为替代，这里用**原生 SQLite 造 v1 库**
  * （SQL 逐字取自 KSP 导出的 v1 schema：`app/schemas/cc.pulsez.app.data.db.PulsezDatabase/1.json`），
  * 再让**真实 Room** 打开该库，沿生产的 1→2→3→4→5→6→7→8→9 完整迁移链升级；本类仍逐项锁定 v1→v2
  * 阶段的数据和结构兼容性，Room 同时会按当前 v9 schema 完整校验最终库。
@@ -39,7 +39,7 @@ import org.robolectric.annotation.Config
  * 生成代码里的 `onValidateSchema`，把最终迁移结果和编译期期望的当前 v9 表结构逐列（含 notNull、
  * defaultValue、主键位置）、逐索引、逐外键比对，不一致直接抛
  * `IllegalStateException("Migration didn't properly handle: ...")`。
- * Room 2.6.1 `RoomOpenHelper.kt`（onUpgrade → onValidateSchema → "Migration didn't properly handle"）
+ * 依据：Room 2.6.1 `RoomOpenHelper.kt`（onUpgrade → onValidateSchema → "Migration didn't properly handle"）
  * 与 `TableInfo.kt`（Column.equals 比较 notNull / defaultValue）。
  * 所以"测试通过"同时证明了：迁移 SQL 能被 SQLite 执行 + 迁移结果与当前 v9 schema 一致 + 旧数据没丢。
  *
@@ -169,8 +169,8 @@ class MigrationV1ToV2Test {
             // 触发：migrated 沿 v1→v9 生产链升级；fresh 走当前 v9 onCreate
             migrated.openHelper.writableDatabase
             fresh.openHelper.writableDatabase
-            assertEquals("v1 旧库必须沿生产链升级到当前 v9", 9, migrated.openHelper.writableDatabase.version)
-            assertEquals("全新安装必须是当前 v9", 9, fresh.openHelper.writableDatabase.version)
+            assertEquals("v1 旧库必须沿生产链升级到当前 v12", 12, migrated.openHelper.writableDatabase.version)
+            assertEquals("全新安装必须是当前 v12", 12, fresh.openHelper.writableDatabase.version)
 
             val migratedSchema = schemaSnapshot(migrated)
             val freshSchema = schemaSnapshot(fresh)
@@ -180,7 +180,7 @@ class MigrationV1ToV2Test {
                 migratedSchema,
             )
 
-            // 逐条断言 的契约（schema 对比失败时便于定位）
+            // 逐条断言  的契约（schema 对比失败时便于定位）
             val threadColumns = columns(migrated, "thread")
             assertTrue("thread.kind 必须 NOT NULL", threadColumns.getValue("kind").notNull)
             assertEquals(
@@ -287,6 +287,9 @@ class MigrationV1ToV2Test {
                 PulsezDatabase.MIGRATION_6_7,
                 PulsezDatabase.MIGRATION_7_8,
                 PulsezDatabase.MIGRATION_8_9,
+                PulsezDatabase.MIGRATION_9_10,
+                PulsezDatabase.MIGRATION_10_11,
+                PulsezDatabase.MIGRATION_11_12,
             )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
@@ -302,7 +305,8 @@ class MigrationV1ToV2Test {
             val columns = columns(raw, table).values
                 .sortedBy { it.name }
                 .joinToString("|") {
-                    "${it.name}:${it.type}:notNull=${it.notNull}:default=${it.defaultValue}:pk=${it.primaryKeyPosition}"
+                    val normalizedDefault = it.defaultValue?.takeUnless { v -> v.equals("NULL", ignoreCase = true) }
+                    "${it.name}:${it.type}:notNull=${it.notNull}:default=$normalizedDefault:pk=${it.primaryKeyPosition}"
                 }
             val indices = indexNames(raw, table).sorted().joinToString("|") { indexName ->
                 val cols = indexColumns(raw, indexName).joinToString(",")

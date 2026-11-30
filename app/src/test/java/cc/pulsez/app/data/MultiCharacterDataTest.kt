@@ -25,10 +25,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 多角色数据层验收（ 第 1/2/5 条 + schema 契约）：
+ * v0.2 多角色数据层验收：
  * 建群 thread + 成员顺序、群消息 `speakerCharacterId` 与历史顺序、记忆按 ownerId 隔离。
  *
- * Robolectric + 内存 Room，不连真机。
+ * Robolectric + 内存 Room 离线运行。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -231,7 +231,7 @@ class MultiCharacterDataTest {
         val singleThread = chat.ensureThread(a.id)
         val group = chat.createGroupThread(listOf(a.id, b.id), null)
 
-        // 单聊关系状态照旧可写可读（带一条 fact，因为 load 在无记忆行时直接返回空表）
+        // 单聊关系状态照旧可写可读（带一条 fact，因为 load() 在无记忆行时直接返回空表）
         memory.save(
             singleThread.id,
             MemoryTable(

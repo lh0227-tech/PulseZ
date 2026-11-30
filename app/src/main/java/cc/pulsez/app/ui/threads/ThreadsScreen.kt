@@ -3,6 +3,7 @@ package cc.pulsez.app.ui.threads
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,11 +23,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -58,25 +61,32 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cc.pulsez.app.media.ThumbnailCache
 import cc.pulsez.app.ui.group.GroupRules
 import cc.pulsez.app.ui.theme.PulsezTheme
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * 首页（团宠化）："不是列表，是『你的 TA 们』"。
+ * 首页（ 团宠化）："不是列表，是『你的 TA 们』"。
  *
- * - 标题下一行 `caption`：
+ * - 标题下一行 `caption`（v0.4.1 文案修复，Lead 裁决）：
  *   无角色不显示；有角色 0 记忆 →「TA 还没记住什么。聊上几句，就会慢慢记住你。」；
  *   有记忆 → 单角色「TA 记得你们聊过的事」/ 多角色「N 个 TA 记得你们聊过的事」
  *   （N = 有记忆条目的角色数，沿用现口径，不改数据层）
  * - 角色卡两列网格：圆形头像 56dp、名字 1 行、最后一句 1 行、`caption`「TA 记得 N 件事」
  * - 首页最多展示六张角色卡；所有数量都可从角色目录入口进入，超过六个显示「全部角色（N）」
- * - 角色网格下方「最近一起聊」：历史群聊横滑卡片，点进去回到那个群；
+ * - 角色网格下方「最近一起聊」：历史群聊横滑卡片，点进去回到那个群（质检 A2）；
  *   没有群聊时整块不显示，不占位
  * - 底部两个入口：「添加角色」（虚线卡片）、「一起聊」（描边次按钮，≥2 个角色才可点）
  * - 全部角色页可用显式入口或长按进入多选；删除有逐项确认
@@ -91,10 +101,16 @@ data class ThreadCardUi(
     val imported: Boolean = false,
     /** Explicit event time from successful live user messages; null for legacy/import-only roles. */
     val lastSingleChatActivityAt: Long? = null,
+    /** 解析为本地绝对文件路径的封面图路径；无封面或文件不存在时为 null。 */
+    val avatarUri: String? = null,
+    /** 经 `CardSanitizer.extractCleanSummary` 清洗后的简介（最多 2 行）。 */
+    val summary: String = "",
+    /** 封面图宽高比（已夹在 `[0.65f, 1.5f]`），用于瀑布流无跳变占位。 */
+    val coverAspectRatio: Float? = null,
 )
 
 /**
- * 首页「最近一起聊」的一条群卡片。
+ * 首页「最近一起聊」的一条群卡片（质检 A2）。
  *
  * @param threadId 群聊 thread id，点击后 push `Route.GroupChat(threadId)`
  * @param title 群名：用 `thread.title`；没设过就用成员名拼（如「阿淮、小鹿、老周」）
@@ -109,15 +125,15 @@ data class GroupThreadCardUi(
 )
 
 /**
- * 首页文案。
+ * 首页文案（v0.4.1 文案修复，Lead 裁决）。
  *
  * 顶部从「被记得的数量」改成状态描述：主语由「你」换成「你们聊过的事」，
- * 不再把「是否被 AI 记得」做成情感指标。
+ * 不再把「是否被 AI 记得」做成情感指标（用户 2026-11-20 反馈）。
  * 收口成常量的原因同 `CreativeModeCopy`：纯 JVM 可逐字断言（`WarmCopyTest`）。
  */
 internal object HomeCopy {
 
-    /** 有角色、但还没有任何记忆：半句暖话 + 可执行下一步。*/
+    /** 有角色、但还没有任何记忆：半句暖话 + 可执行下一步。 */
     const val CAPTION_NO_MEMORY: String = "TA 还没记住什么。聊上几句，就会慢慢记住你。"
 
     /** 有记忆（有记忆的角色数 == 1）：说「你们聊过的事」，不说「记得你」。 */
@@ -129,7 +145,7 @@ internal object HomeCopy {
     /** 空态标题（原「这里还没有人。」：App 已声明没有真人，这里说「TA」，正文保留）。 */
     const val EMPTY_TITLE: String = "还没有 TA。"
 
-    /** 角色卡 0 记忆（原「TA 还在认识你」：不承诺关系进度，`）。*/
+    /** 角色卡 0 记忆（原「TA 还在认识你」：不承诺关系进度）。 */
     const val CARD_NO_MEMORY: String = "还没记住什么"
 
     /**
@@ -180,12 +196,12 @@ fun ThreadsScreen(
             return@Column
         }
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(2),
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalItemSpacing = 12.dp,
         ) {
             items(homeCards, key = { it.id }) { card ->
                 CharacterCard(card = card, onClick = { onOpen(card.id) })
@@ -197,7 +213,7 @@ fun ThreadsScreen(
             onOpen = onOpenAllCharacters,
         )
 
-        // 历史群聊：没有群时整块不渲染
+        // 历史群聊：没有群时整块不渲染（空态不占位、不解释机制）
         if (groups.isNotEmpty()) {
             RecentGroupsSection(groups = groups, onOpen = onOpenGroup)
         }
@@ -261,6 +277,7 @@ fun AllCharactersScreen(
         cutoffMillis = cutoffMillis,
         query = query,
         selectionActive = selection.active,
+        sort = sort,
     )
     val olderExpanded = partition.autoExpandedOlder || olderManuallyExpanded
     val leaveSelection = { interaction = interaction.back() }
@@ -356,15 +373,15 @@ fun AllCharactersScreen(
                 )
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+            LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(2),
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalItemSpacing = 12.dp,
             ) {
                 if (partition.recentItems.isNotEmpty() && partition.olderItems.isNotEmpty()) {
-                    item(key = "section-recent", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "section-recent", span = StaggeredGridItemSpan.FullLine) {
                         Text(
                             text = "近 7 天活跃（${partition.recentItems.size}）",
                             style = MaterialTheme.typography.labelLarge,
@@ -386,7 +403,7 @@ fun AllCharactersScreen(
                     )
                 }
                 if (partition.olderItems.isNotEmpty()) {
-                    item(key = "section-older-toggle", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "section-older-toggle", span = StaggeredGridItemSpan.FullLine) {
                         OlderCharactersFoldHeader(
                             count = partition.olderItems.size,
                             expanded = olderExpanded,
@@ -522,22 +539,34 @@ private fun DirectoryCharacterCard(
             if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         ),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Avatar(name = item.name, size = 56.dp)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = if (selected) "✓ ${item.name}" else item.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        val displayTitle = if (selected) "✓ ${item.name}" else item.name
+        val coverPath = item.avatarUri?.takeIf { it.isNotBlank() }
+        if (coverPath != null) {
+            WaterfallCoverCardBody(
+                coverPath = coverPath,
+                title = displayTitle,
+                rawName = item.name,
+                summary = item.summary,
+                aspectRatio = item.coverAspectRatio,
             )
+        } else {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Avatar(name = item.name, size = 56.dp)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
 /**
- * 「最近一起聊」：区块标题 + 横滑群卡片。
+ * 「最近一起聊」：区块标题 + 横滑群卡片（质检 A2）。
  *
  * 退出群聊后这是回到那个群的唯一入口，所以文案只描述事实，不解释"默认谁接话"。
  */
@@ -596,7 +625,7 @@ private fun GroupThreadCard(group: GroupThreadCardUi, onClick: () -> Unit) {
     }
 }
 
-/** 群成员头像首字（24dp，与 顶栏叠头像尺寸一致）。*/
+/** 群成员头像首字（24dp，与  顶栏叠头像尺寸一致）。 */
 @Composable
 private fun MemberInitial(initial: String) {
     Box(
@@ -614,7 +643,7 @@ private fun MemberInitial(initial: String) {
     }
 }
 
-/** 标题 + 首页状态那一行（` 的口吻：说事实，不卖萌；无角色时不占行）。*/
+/** 标题 + 首页状态那一行（说事实，不卖萌；无角色时不占行）。 */
 @Composable
 private fun HomeHeader(
     hasCharacters: Boolean,
@@ -657,46 +686,144 @@ private fun CharacterCard(card: ThreadCardUi, onClick: () -> Unit) {
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Avatar(name = card.name, size = 56.dp)
-            Spacer(Modifier.height(12.dp))
+        val coverPath = card.avatarUri?.takeIf { it.isNotBlank() }
+        if (coverPath != null) {
+            WaterfallCoverCardBody(
+                coverPath = coverPath,
+                title = card.name,
+                rawName = card.name,
+                summary = card.summary,
+                aspectRatio = card.coverAspectRatio,
+            )
+        } else {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Avatar(name = card.name, size = 56.dp)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = card.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                if (card.imported && card.lastText.isNullOrBlank()) {
+                    // 导入的 TA 还没新聊：说事实，不用「还没开始聊」把旧往事抹掉。
+                    Text(
+                        text = "有旧聊天记录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                } else {
+                    Text(
+                        text = card.lastText?.takeIf { it.isNotBlank() } ?: "还没开始聊",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    // 0 条时不说"TA 记得 0 件事"：那不像人话；也不写「还在认识你」
+                    // （关系进度不承诺；v0.4.1 改为纯状态句「还没记住什么」）。
+                    text = if (card.memoryCount > 0) {
+                        "TA 记得 ${card.memoryCount} 件事"
+                    } else {
+                        HomeCopy.CARD_NO_MEMORY
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+private data class CoverBitmapState(
+    val loading: Boolean,
+    val bitmap: ImageBitmap?,
+    val ratio: Float?,
+)
+
+@Composable
+private fun WaterfallCoverCardBody(
+    coverPath: String,
+    title: String,
+    rawName: String,
+    summary: String,
+    aspectRatio: Float?,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        WaterfallCoverImage(
+            filePath = coverPath,
+            name = rawName,
+            aspectRatio = aspectRatio,
+        )
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
-                text = card.name,
+                text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(2.dp))
-            if (card.imported && card.lastText.isNullOrBlank()) {
-                // 导入的 TA 还没新聊：说事实，不用「还没开始聊」把旧往事抹掉。
+            if (summary.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "有旧聊天记录",
+                    text = summary,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            } else {
-                Text(
-                    text = card.lastText?.takeIf { it.isNotBlank() } ?: "还没开始聊",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun WaterfallCoverImage(
+    filePath: String,
+    name: String,
+    aspectRatio: Float?,
+) {
+    val coverState by produceState(
+        initialValue = CoverBitmapState(loading = true, bitmap = null, ratio = aspectRatio),
+        key1 = filePath,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val file = File(filePath)
+            val resolvedRatio = aspectRatio ?: ThumbnailCache.readCoverAspectRatio(file)
+            val bitmap = ThumbnailCache.load(file, ThumbnailCache.COVER_EDGE)?.asImageBitmap()
+            CoverBitmapState(loading = false, bitmap = bitmap, ratio = resolvedRatio)
+        }
+    }
+    val clampedRatio = (coverState.ratio ?: ThumbnailCache.DEFAULT_COVER_ASPECT_RATIO)
+        .coerceIn(ThumbnailCache.MIN_COVER_ASPECT_RATIO, ThumbnailCache.MAX_COVER_ASPECT_RATIO)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(clampedRatio)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bitmap = coverState.bitmap
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (!coverState.loading) {
             Text(
-                // 0 条时不说"TA 记得 0 件事"：那不像人话；也不写「还在认识你」
-                // （关系进度不承诺v0.4.1 改为纯状态句「还没记住什么」）。
-                text = if (card.memoryCount > 0) {
-                    "TA 记得 ${card.memoryCount} 件事"
-                } else {
-                    HomeCopy.CARD_NO_MEMORY
-                },
-                style = MaterialTheme.typography.bodySmall,
+                text = avatarInitial(name),
+                style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
             )
         }
     }
@@ -712,7 +839,7 @@ private fun Avatar(name: String, size: Dp) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            // 首字按 Unicode 码点取（v0.5.2）：`take(1)` 会把 emoji 代理对截半。
+            // 首字按 Unicode 码点取（v0.5.2 W5，评审 15）：`take(1)` 会把 emoji 代理对截半。
             text = avatarInitial(name),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -720,7 +847,7 @@ private fun Avatar(name: String, size: Dp) {
     }
 }
 
-/** 底部两个入口：主「添加角色」= 虚线卡片，次「一起聊」= 1dp 描边。*/
+/** 底部两个入口：主「添加角色」= 虚线卡片，次「一起聊」= 1dp 描边。 */
 @Composable
 private fun HomeBottomEntries(
     groupEnabled: Boolean,
@@ -839,7 +966,7 @@ private fun EmptyState(characterCount: Int, onAdd: () -> Unit, onOpenDirectory: 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            // v0.4 （附录 A 4.3）：不预设关系、不写"交给我"，只给操作与结果。
+            // （ 附录 A 4.3）：不预设关系、不写"交给我"，只给操作与结果。
             // v0.4.1：不再说「这里还没有人」（App 已声明没有真人；「人」易读成"没人陪你"）。
             text = HomeCopy.EMPTY_TITLE,
             style = MaterialTheme.typography.titleLarge,

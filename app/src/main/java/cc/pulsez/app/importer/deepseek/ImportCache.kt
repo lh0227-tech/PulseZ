@@ -14,11 +14,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 导入缓存：SAF 流 → `cacheDir/import/<uuid>.zip`、可用空间预检、残留清理
- * （` 阶段 1、§4.1、§5「文件 / 清理」行）。
+ * 导入缓存：SAF 流 → `cacheDir/import/<uuid>.zip`、可用空间预检、残留清理。
  *
  * 分层：`ContentResolver` / `Uri` 胶水只出现在 [copyToCache]；拷贝、空间判断、清理都是
- * 可纯 JVM 测的函数（`纯 JVM 能覆盖绝大部分，不依赖 Robolectric）。
+ * 拷贝、空间判断和清理均为可纯 JVM 测试的函数。
  *
  * 隐私与纪律：本文件不打印任何文件内容；临时文件只放 `cacheDir`（系统可清），
  * 失败/中断时由调用方或启动清理兜底删除。
@@ -28,13 +27,13 @@ object ImportCache {
     /** `cacheDir` 下的导入临时目录名。 */
     const val IMPORT_DIR_NAME = "import"
 
-    /** 拷贝块 64 KiB（`「8 KB–64 KB 块」）。*/
+    /** 拷贝块 64 KiB。 */
     private const val COPY_CHUNK = 64 * 1024
 
-    /** 可用空间必须比所需文件多留 100 MiB（计划 §5「文件」行）。 */
+    /** 可用空间必须比所需文件多留 100 MiB。 */
     const val SAFETY_MARGIN_BYTES: Long = 100L * 1024 * 1024
 
-    /** 残留清理年龄：24 小时（计划 §5「清理」行）。 */
+    /** 残留清理年龄：24 小时。 */
     const val STALE_MAX_AGE_MS: Long = 24L * 60 * 60 * 1000
 
     /** 魔数嗅探默认读取字节数。 */
@@ -202,7 +201,7 @@ object ImportCache {
     /**
      * 删除 [dir] 下修改时间早于 `now - maxAgeMs` 的**文件**（不删子目录），返回删除个数。
      *
-     * 只用于启动时清 24h 前残留（计划 §5「清理」行）；年轻文件（正在导入/刚拷贝）一律不碰，
+ * 只用于启动时清理 24h 前的残留；年轻文件（正在导入/刚拷贝）一律不碰，
      * 避免清掉别的进程/上一轮任务正在用的包。
      */
     fun cleanupStale(

@@ -18,7 +18,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * - `host` 以 `.deepseek.com` 结尾（如 `xxx.deepseek.com`）。
  *
  * 允许大小写、端口、路径，也允许用户只填主机名（`api.deepseek.com/v1`，省略协议）。
- * 依据 （字段归属）、§3.5（`deepseek_web_search` 是私有工具类型）。
+ * 私有字段与工具类型只用于已识别的 DeepSeek 官方端点。
  */
 internal object DeepSeekEndpoint {
 
@@ -52,7 +52,6 @@ internal fun isDeepSeekEndpoint(baseUrl: String): Boolean = DeepSeekEndpoint.mat
  * - `false` = 发 `thinking:{"type":"disabled"}`（DeepSeek 官方）；
  * - `null` = 不传字段（其它服务商保持原行为，绝不发它们不认识的字段）。
  *
- * 依据（服务端默认思考开、effort 默认 high）、§2.1（不传 ≠ 关）。
  */
 internal fun internalThinkingFor(
     baseUrl: String,
@@ -71,9 +70,9 @@ internal fun internalThinkingFor(
  * 这些请求都不给用户看，服务端"思考默认开、effort 默认 high"只会：
  * - 把很小的 `max_tokens` 全花在思考上 → **正文为空**：群聊 256 会让整轮沉默、探测 1 必然判失败；
  * - 多花钱、多等时间（思考内容按输出计费）。
- * 依据（关思考时不发 `reasoning_effort`，这里由 Payloads 保证）。
+ * [Payloads] 保证关思考时不发送 `reasoning_effort`。
  *
- * > 1:1 用户可见回复**不**走这里：它按用户的「深度思考」开关决定发不发 thinking（末条）。
+ * > 1:1 用户可见回复**不**走这里：它按用户的「深度思考」开关决定是否发送 thinking。
  */
 internal fun ChatRequest.asInternalRequest(baseUrl: String): ChatRequest =
     copy(thinking = internalThinkingFor(baseUrl))

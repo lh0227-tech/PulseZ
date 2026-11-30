@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * 群聊轮换账本的持久化快照（缺陷 step 3、§5.6）。
+ * 群聊轮换账本的持久化快照。
  *
  * 旧实现里 `lastSpeakers` / `silentTurns` 只活在 `GroupChatViewModel` 的内存里：
  * 杀进程重进后，失败 / `[PASS]` 的轮次从历史里根本看不出来，冷落计数只能按"成功轮"重算，

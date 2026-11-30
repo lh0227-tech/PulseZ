@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.first
 private val Context.groupLedgerStore by preferencesDataStore(name = "pulsez_group_ledger")
 
 /**
- * 群聊轮换账本的 DataStore 持久化（缺陷）。
+ * 群聊轮换账本的 DataStore 持久化。
  *
  * 一个 threadId 一个 key，值是 [SpeakerLedgerSnapshot] 的 JSON（`lastSpeakers` + `silentTurns`）。
  * 选择 Preferences DataStore 而不是 Room：
@@ -23,7 +23,7 @@ private val Context.groupLedgerStore by preferencesDataStore(name = "pulsez_grou
  * 加载失败时 `GroupChatViewModel` 会回退到"从历史重建"（v0.2.0 的旧行为）。
  * 但协程取消必须继续向上传播，不能被"静默"吞掉。
  *
- * 依据Android 官方 DataStore 文档
+ * 依据：；Android 官方 DataStore 文档
  * https://developer.android.com/topic/libraries/architecture/datastore
  */
 class GroupLedgerStore(context: Context) {
@@ -52,7 +52,7 @@ class GroupLedgerStore(context: Context) {
     }
 
     /**
-     * 清空全部群聊账本（v0.5.2「清空所有数据」，`）。
+      * 清空全部群聊账本。
      *
      * 与 [load]/[save] 的「静默」语义**故意不同**：清空所有数据是用户隐私承诺的一部分，
      * 写失败必须让上层看到（否则「清空」会谎报成功）。所以这里**不吞异常**，由

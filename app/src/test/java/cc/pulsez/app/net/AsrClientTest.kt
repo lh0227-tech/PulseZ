@@ -27,14 +27,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * DeepSeek ASR 客户端（ 基建层）。
+ * DeepSeek ASR 客户端（v0.5.1 基建层）。
  *
  * 用 MockWebServer 抓真实发出去的请求：路径必须是 `{origin}/v1/tools/asr`、
  * multipart 字段名必须是 `file`、文件名 `voice.wav`、类型 `audio/wav`、带 Bearer 密钥；
  * 返回解析 `{text, duration_ms}`；HTTP 失败映射到现有 `ApiError` 体系；
  * 非法/超限在本地前置拒绝（一次请求都不发，不产生费用）。
  *
- * /；官方 ASR 指南 https://api-docs.deepseek.com/zh-cn/guides/asr
+ * 依据：；官方 ASR 指南 https://api-docs.deepseek.com/zh-cn/guides/asr
  */
 class AsrClientTest {
 
@@ -176,17 +176,17 @@ class AsrClientTest {
         assertEquals(ApiError.Kind.NETWORK, error.kind)
     }
 
-    // ---------------------------------------------------------------- 可取消（06）
+    // ---------------------------------------------------------------- 可取消（v0.5.2 质检 06）
 
     /**
- * 协程取消 → `Call.cancel` 真的发生（OkHttp `EventListener.canceled` 在取消线程回调），
- * 并以 `CancellationException` 结束（**不是** `ApiException`/「没网了」），远早于 180 s 超时。
- *
- * 做法`SocketPolicy.NO_RESPONSE` 让请求保持在途，
- * 避免时序抖动；`EventListener.canceled` 用 `AtomicBoolean`（回调在取消线程）。
- * `EventListener.canceled` 存在性：本机 okhttp-4.12.0.jar `javap okhttp3.EventListener` 实测
- *，。
- */
+     * 协程取消 → `Call.cancel()` 真的发生（OkHttp `EventListener.canceled` 在取消线程回调），
+     * 并以 `CancellationException` 结束（**不是** `ApiException`/「没网了」），远早于 180 s 超时。
+     *
+     * 做法依据 `` §7.6.3：`SocketPolicy.NO_RESPONSE` 让请求保持在途，
+     * 避免时序抖动；`EventListener.canceled` 用 `AtomicBoolean`（回调在取消线程）。
+     * `EventListener.canceled` 存在性：本机 okhttp-4.12.0.jar `javap okhttp3.EventListener` 实测
+     * （2026-11-21），见交付说明。
+     */
     @Test
     fun `协程取消会真的 cancel HTTP 调用且不映射成网络错误`() = runBlocking {
         val canceled = AtomicBoolean(false)
@@ -201,7 +201,7 @@ class AsrClientTest {
                 canceled.set(true)
             }
         }
-        // AsrClient 内部 `http.newBuilder` 会保留父客户端的 EventListener。
+        // AsrClient 内部 `http.newBuilder()` 会保留父客户端的 EventListener。
         val cancelableHttp = HttpFactory.create().newBuilder().eventListener(listener).build()
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val client = AsrClient(cancelableHttp, server.url("/v1").toString(), "sk-test")

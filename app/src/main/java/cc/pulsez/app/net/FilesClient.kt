@@ -27,7 +27,7 @@ import kotlin.coroutines.resumeWithException
 /**
  * `POST {base}/files` 上传成功返回的远端文件元数据。
  *
- * DeepSeek Files API documentation: https://api-docs.deepseek.com/guides/files_api
+ * 依据：https://api-docs.deepseek.com/guides/files_api
  */
 data class UploadedFile(
     val id: String,
@@ -66,7 +66,7 @@ sealed class DeleteFileResult {
  * - 删除为 best-effort，不因 HTTP/网络失败中断本地删除流程，但返回可区分结果；
  *   只有响应 `id` 与请求一致且 `deleted == true` 才确认成功，HTTP 404 不视为成功。
  *
- * DeepSeek Files API documentation: https://api-docs.deepseek.com/guides/files_api/（OpenAI-compatible 根路径示例与
+ * 依据：https://api-docs.deepseek.com/guides/files_api/（OpenAI-compatible 根路径示例与
  * DELETE 响应 `{ "id": ..., "deleted": true }`）。
  */
 class FilesClient(
@@ -466,7 +466,7 @@ class FilesClient(
          * 按文件类别返回上传上限（字节）：文档 100 MiB、图片 64 MiB、纯文本/表格/电子书 32 MiB。
          * 如果扩展名和 MIME 指向不同类别，则保守回退到 32 MiB，避免元数据不一致时放宽上限。
          *
-         * DeepSeek Files API documentation: https://api-docs.deepseek.com/guides/files_api/（Upload a File / Limits）。
+         * 依据：https://api-docs.deepseek.com/guides/files_api/（Upload a File / Limits）。
          */
         fun maxBytesForFile(fileName: String, mime: String? = null): Long {
             val extension = extensionOf(fileName)

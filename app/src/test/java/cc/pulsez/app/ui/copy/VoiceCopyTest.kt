@@ -14,33 +14,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 语音输入文案回归（纯 JVM，不碰 Android / Compose / Room）。
+ * v0.5.1 语音输入文案回归（纯 JVM，不碰 Android / Compose / Room）。
  *
- *
- * -（官方语音文案：切换至语音 / 按住说话 / 松手 / 上滑取消）、
- *（失败三句话内给「再试一次」）、（首次提示结构：是什么 / 音频去哪 / 不用会怎样）、
- *（文案禁忌）；
- * -（三问）、（禁用词）、（金额「预估，以服务商账单为准」）、
- * /（错误与上限的既定说法）；
- * -（音频出网 + 不承诺服务商不保存）；
- * - ：转写进输入框、**不自动发送**；空态主按钮先切模式再按住。
+ * 依据：
+ * - （官方语音文案：切换至语音 / 按住说话 / 松手 / 上滑取消）、
+ *   §6.3（失败三句话内给「再试一次」）、§7.2（首次提示结构：是什么 / 音频去哪 / 不用会怎样）、
+ *   §7.4（文案禁忌）；
+ * - （三问）（禁用词）（金额「预估，以服务商账单为准」）、
+ *   §5.4 / §5.9（错误与上限的既定说法）；
+ * - （音频出网 + 不承诺服务商不保存）；
+ * - 用户决策（2026-11-21）：转写进输入框、**不自动发送**；空态主按钮先切模式再按住。
  *
  * 只测常量与纯映射：Compose 页面里的字面量没法在纯 JVM 里反射收集（同 `ImageCopyTest` 做法）。
  */
 class VoiceCopyTest {
 
     companion object {
-        /** 禁用词 + 补充（TTS / 语音合成 / 识别引擎 / 模型）。 */
+        /**  禁用词（TTS / 语音合成 / 识别引擎 / 模型）。 */
         private val TECH_BANNED: List<String> = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "Embedding",
             "记忆检索", "关键词", "缓存", "TTS", "语音合成", "合成引擎", "识别引擎",
             "模型", "deepseek-flash",
         )
 
-        /** 角色代词只允许 TA。 */
+        /** 角色代词只允许 TA（）。 */
         private val PRONOUN_BANNED: List<String> = listOf("她", "他")
 
-        /** 绝对承诺 / 制造不存在功能 / 客服腔 / 营销词。 */
+        /** 绝对承诺 / 制造不存在功能 / 客服腔 / 营销词（）。 */
         private val PROMISE_BANNED: List<String> = listOf(
             "免费",
             "不额外收费",
@@ -54,7 +54,7 @@ class VoiceCopyTest {
             "官方音色",
         )
 
-        /** 本产出的全部用户可见文案（名称 → 文案），供批量断言。 */
+        /** 本工作包产出的全部用户可见文案（名称 → 文案），供批量断言。 */
         private fun allCopy(): List<Pair<String, String>> = listOf(
             "输入框占位" to VoiceCopy.PLACEHOLDER,
             "切换至语音" to VoiceCopy.SWITCH_TO_VOICE,
@@ -124,9 +124,9 @@ class VoiceCopyTest {
         assertEquals("松手取消", VoiceCopy.SLIDE_CANCEL_ARMED)
         assertEquals("正在转文字……", VoiceCopy.TRANSCRIBING)
         assertEquals("到最长了，先转这一段。", VoiceCopy.RECORDING_AUTO_STOPPED)
-        // （05）：armed 后 60 秒自停丢弃的轻提示，逐字（A）。
+        // v0.5.2（质检 05）：armed 后 60 秒自停丢弃的轻提示，逐字（§7.2 A）。
         assertEquals("已经取消了，没有上传。", VoiceCopy.CANCELED_NO_UPLOAD)
-        // （08）：第二行独立麦克风的读屏名，逐字（D）。
+        // v0.5.2（质检 08）：第二行独立麦克风的读屏名，逐字（§7.2 D）。
         assertEquals("用语音说话", VoiceCopy.USE_VOICE)
         assertEquals("开始录音", VoiceCopy.RECORD_START_ACTION)
         assertEquals("结束录音", VoiceCopy.RECORD_STOP_ACTION)
@@ -136,7 +136,7 @@ class VoiceCopyTest {
 
     @Test
     fun permissionIntroSaysWhatWhereAndFallback() {
-        // +：用途 / 音频发给谁 / 拒绝也能打字。
+        // 用途 / 音频发给谁 / 拒绝也能打字。
         assertTrue(VoiceCopy.PERMISSION_INTRO_LINE_1.contains("转成文字"))
         assertTrue(VoiceCopy.PERMISSION_INTRO_LINE_1.contains("你填的 AI 服务商"))
         assertTrue(VoiceCopy.PERMISSION_INTRO_LINE_2.contains("删掉"))
@@ -186,7 +186,7 @@ class VoiceCopyTest {
 
     @Test
     fun introAnswersAllRequiredQuestions() {
-        // 是什么 / 结果去哪 / 不自动发送。
+        // 是什么 / 结果去哪 / 不自动发送（用户决策）。
         assertTrue(VoiceCopy.INTRO_LINE_1.contains("转成文字"))
         assertTrue(VoiceCopy.INTRO_LINE_1.contains("放进输入框"))
         assertTrue("必须说清可编辑后再发（不自动发送）", VoiceCopy.INTRO_LINE_1.contains("改完再发"))
@@ -209,7 +209,7 @@ class VoiceCopyTest {
 
     @Test
     fun permissionGrantedHintAsksUserToHoldInsteadOfAutoRecording() {
-        // 送检前修复：授权/说明流程结束后不自动录音，只提示用户自己按住。
+        // 授权/说明流程结束后不自动录音，只提示用户自己按住。
         assertEquals("权限好了。按住说话就能开始。", VoiceCopy.PERMISSION_GRANTED_READY)
         assertEquals("按住说话就能开始。", VoiceCopy.READY_TO_HOLD)
         assertTrue(

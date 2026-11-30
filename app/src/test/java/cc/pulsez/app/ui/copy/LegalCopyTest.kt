@@ -13,24 +13,24 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 协议版本 2 与摘要一致性（ 10， E /）。
+ * 协议版本 2 与摘要一致性（v0.5.2 10 P2，`` §4.2 E / §4.6.9）。
  *
- * 可执行口径：
- * - 摘要常量**唯一来源**是 [LegalCopy.AGREEMENT_DIGEST]；Robolectric 读，
- * 断言摘要**恰好出现一次**（版本行不得重复摘要），不只是「出现过」；
+ * 可执行口径（§4.6.9）：
+ * - 摘要常量**唯一来源**是 [LegalCopy.AGREEMENT_DIGEST]；Robolectric 读 `res/raw/agreement.html`，
+ *   断言摘要**恰好出现一次**（版本行不得重复摘要），不只是「出现过」；
  * - 版本行逐字是「版本 2 · 2026 年 11 月」；
- * -「随时删除全部数据」补的保留句逐字；
+ * - §4「随时删除全部数据」补的保留句逐字；
  * - 常量非空、不含禁用词。
  *
  * 为什么不用「读源码文本」的测试：`GateScreen` 是否引用同一常量、是否复制第二份字面，
- * 属人工核对的代码审查项（ 明确禁止源码文本测试——那种断言脆且测不到真行为）。
+ * 属交付质检人工核对的代码审查项（§4.6.9 明确禁止源码文本测试——那种断言脆且测不到真行为）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class LegalCopyTest {
 
     companion object {
-        /** 禁用词（协议是用户可见文案，同样适用）。 */
+        /** `` §3 禁用词（协议是用户可见文案，同样适用）。 */
         private val TECH_BANNED: List<String> = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "Embedding",
             "记忆检索", "关键词", "缓存", "TTS", "语音合成",
@@ -47,7 +47,7 @@ class LegalCopyTest {
 
     @Test
     fun digestIsVerbatimPerBrief() {
-        // 摘要文案逐字一致：HTML 与门槛页必须用同一串字符，含标点。
+        // 摘要逐字定稿（发包 brief §4.2 E）：HTML 与门槛页必须用同一串字符，含标点。
         assertEquals(
             "这一版把三件事说明白了：密钥跟着服务商走（换服务商要重填）、" +
                 "清空会删哪些写清楚了、没有新增权限。",
@@ -73,7 +73,7 @@ class LegalCopyTest {
 
     @Test
     fun sectionFourKeepsAgreementRecord() {
-        //：「随时删除全部数据」补「（协议同意记录会保留，避免重过门槛）」——逐字断言。
+        // §4.3.8：§4「随时删除全部数据」补「（协议同意记录会保留，避免重过门槛）」——逐字断言。
         assertTrue(
             "§4 必须逐字写明协议同意记录会保留",
             html().contains("（协议同意记录会保留，避免重过门槛）"),
@@ -82,7 +82,7 @@ class LegalCopyTest {
 
     @Test
     fun agreementBodyExplainsTheThreeChanges() {
-        // E：正文再补 ① 密钥跟着服务商走、换服务商要重填 ② 清空会删什么/留什么
+        // §4.2 E：正文再补 ① 密钥跟着服务商走、换服务商要重填 ② 清空会删什么/留什么
         // ③ 本版没有新增权限；不删既有条款（既有权限/出网说明仍在）。
         val text = html()
         assertTrue("正文要写密钥跟着服务商走", text.contains("密钥跟着服务商走"))

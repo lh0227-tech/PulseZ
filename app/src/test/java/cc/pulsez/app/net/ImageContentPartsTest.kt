@@ -19,7 +19,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 识图：content parts 的请求体。
+ * v0.5.0 识图：content parts 的请求体。
  *
  * 用 MockWebServer 抓**真实发出去**的请求体，验证 LlmClient → Payloads 整条链路：
  * - parts 非空 → `content` 是数组：text + `image_url` 的 base64 data URL，带 `detail:"low"`；
@@ -28,11 +28,11 @@ import org.junit.Test
  * - assistant 消息永远不带 parts（官方限制：assistant 放图会 400）；
  * - token 估算把每张图按 1024 计入（标「估算」）。
  *
- * ：text 块现在由 `ChatEngine.buildOutgoingMessages` 在生产链路里真正生成
+ * v0.5.0 C13b：text 块现在由 `ChatEngine.buildOutgoingMessages` 在生产链路里真正生成
  * （`OutgoingMessagesTest` 从组装结果一路断言到请求体）；本类继续锁 Payloads 层的序列化形态
  * （此前本类手工构造 Text、生产却从不生成，掩盖了阻断缺陷）。
  *
- * 官方格式/；https://api-docs.deepseek.com/guides/vision
+ * 官方格式依据：https://api-docs.deepseek.com/guides/vision
  */
 class ImageContentPartsTest {
 
@@ -59,7 +59,7 @@ class ImageContentPartsTest {
                 ChatMessage(
                     role = "user",
                     content = "看看这个",
-                    // 生产形态：ChatEngine 把正文作为首个 Text 前置，再接 Image。
+                    // 生产形态（C13b）：ChatEngine 把正文作为首个 Text 前置，再接 Image。
                     parts = listOf(
                         ContentPart.Text("看看这个"),
                         ContentPart.Image("BASE64_JPEG"),
@@ -85,7 +85,7 @@ class ImageContentPartsTest {
             "data:image/jpeg;base64,BASE64_JPEG",
             imageUrl["url"]!!.jsonPrimitive.content,
         )
-        // 默认 low：官方会缩到 512×512，更快更省。
+        // 默认 low：官方会缩到 512×512，更快更省（产品评审 N7）。
         assertEquals("low", imageUrl["detail"]!!.jsonPrimitive.content)
     }
 
@@ -137,7 +137,7 @@ class ImageContentPartsTest {
         val body = sendAndCapture(listOf(ChatMessage(role = "user", content = "在吗")))
 
         val message = body["messages"]!!.jsonArray[0].jsonObject
-        // 旧行为：content 是字符串，不是数组（字节语义与 一致）。
+        // 旧行为：content 是字符串，不是数组（字节语义与 v0.4 一致）。
         assertTrue("旧行为 content 必须是字符串，实际=$message", message["content"] !is JsonArray)
         assertEquals("在吗", message["content"]!!.jsonPrimitive.content)
     }

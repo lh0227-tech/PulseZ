@@ -60,10 +60,15 @@ class MigrationV8ToV9Test {
 
         val migrated = Room.databaseBuilder(context, PulsezDatabase::class.java, DB_NAME)
             .allowMainThreadQueries()
-            .addMigrations(PulsezDatabase.MIGRATION_8_9)
+            .addMigrations(
+                PulsezDatabase.MIGRATION_8_9,
+                PulsezDatabase.MIGRATION_9_10,
+                PulsezDatabase.MIGRATION_10_11,
+                PulsezDatabase.MIGRATION_11_12,
+            )
             .build()
         try {
-            assertEquals(9, migrated.openHelper.writableDatabase.version)
+            assertEquals(12, migrated.openHelper.writableDatabase.version)
             val row = migrated.attachmentDao().byId("old-attachment")!!
             assertEquals("old-remote-id", row.remoteFileId)
             assertNull("old rows have no verifiable local binding", row.remoteCredentialBindingId)
@@ -153,7 +158,12 @@ class MigrationV8ToV9Test {
 
         val migrated = Room.databaseBuilder(context, PulsezDatabase::class.java, DB_NAME)
             .allowMainThreadQueries()
-            .addMigrations(PulsezDatabase.MIGRATION_8_9)
+            .addMigrations(
+                PulsezDatabase.MIGRATION_8_9,
+                PulsezDatabase.MIGRATION_9_10,
+                PulsezDatabase.MIGRATION_10_11,
+                PulsezDatabase.MIGRATION_11_12,
+            )
             .build()
         try {
             val cleanup = RemoteFileCleanupRepository(migrated)
@@ -243,6 +253,98 @@ class MigrationV8ToV9Test {
                 raw.execSQL(
                     "UPDATE `room_master_table` SET `identity_hash` = '17c7caf5ab589d7e6a83dc9ba34648b4' WHERE `id` = 42",
                 )
+                raw.execSQL(
+                    """
+                    CREATE TABLE `thread_v9` (
+                        `id` TEXT NOT NULL,
+                        `characterId` TEXT,
+                        `title` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `lastMessageAt` INTEGER NOT NULL,
+                        `activeSegmentId` TEXT,
+                        `segmentOrdinal` INTEGER NOT NULL,
+                        `totalMessages` INTEGER NOT NULL,
+                        `totalTokens` INTEGER NOT NULL,
+                        `lastExtractAt` INTEGER NOT NULL,
+                        `archived` INTEGER NOT NULL,
+                        `kind` TEXT NOT NULL DEFAULT 'SINGLE',
+                        `lastSingleChatActivityAt` INTEGER,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`characterId`) REFERENCES `character`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                raw.execSQL(
+                    """
+                    INSERT INTO `thread_v9` (
+                        `id`, `characterId`, `title`, `createdAt`, `lastMessageAt`,
+                        `activeSegmentId`, `segmentOrdinal`, `totalMessages`, `totalTokens`,
+                        `lastExtractAt`, `archived`, `kind`, `lastSingleChatActivityAt`
+                    )
+                    SELECT
+                        `id`, `characterId`, `title`, `createdAt`, `lastMessageAt`,
+                        `activeSegmentId`, `segmentOrdinal`, `totalMessages`, `totalTokens`,
+                        `lastExtractAt`, `archived`, `kind`, `lastSingleChatActivityAt`
+                    FROM `thread`
+                    """.trimIndent(),
+                )
+                raw.execSQL("DROP TABLE `thread`")
+                raw.execSQL("ALTER TABLE `thread_v9` RENAME TO `thread`")
+                raw.execSQL("CREATE INDEX IF NOT EXISTS `index_thread_characterId` ON `thread` (`characterId`)")
+                raw.execSQL("CREATE INDEX IF NOT EXISTS `index_thread_lastMessageAt` ON `thread` (`lastMessageAt`)")
+                raw.execSQL("DROP INDEX IF EXISTS `index_chunk_term_threadId_term`")
+                raw.execSQL("DROP TRIGGER IF EXISTS `guard_live_script_doc_insert`")
+                raw.execSQL("DROP TRIGGER IF EXISTS `guard_unique_active_script_doc_insert`")
+                raw.execSQL("DROP TRIGGER IF EXISTS `guard_unique_active_script_doc_update`")
+                raw.execSQL("DROP TRIGGER IF EXISTS `guard_live_script_section_insert`")
+                raw.execSQL("DROP TRIGGER IF EXISTS `guard_live_script_chunk_insert`")
+                raw.execSQL("DROP TRIGGER IF EXISTS `cleanup_script_fts_after_doc_delete`")
+                raw.execSQL("DROP TRIGGER IF EXISTS `cleanup_script_fts_after_thread_delete`")
+                raw.execSQL("DROP TABLE IF EXISTS `script_fts`")
+                raw.execSQL("DROP TABLE IF EXISTS `script_section`")
+                raw.execSQL("DROP TABLE IF EXISTS `script_doc`")
+                raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_batchId`")
+                raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_targetCharacterId`")
+                raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_targetThreadId`")
+                raw.execSQL(
+                    "CREATE TABLE `import_batch_group_v8` (" +
+                        "`id` TEXT NOT NULL, `batchId` TEXT NOT NULL, `targetCharacterId` TEXT, `targetThreadId` TEXT, " +
+                        "`isNewCharacter` INTEGER NOT NULL, `name` TEXT NOT NULL, `persona` TEXT, `status` TEXT NOT NULL, " +
+                        "`memoryFingerprint` TEXT, `beforeLastMessageAt` INTEGER, `beforeLastExtractAt` INTEGER, " +
+                        "`beforeCharacterUpdatedAt` INTEGER, `importLastMessageAt` INTEGER, `importMessageCount` INTEGER NOT NULL, " +
+                        "`errorCode` TEXT, PRIMARY KEY(`id`))",
+                )
+                raw.execSQL(
+                    "INSERT INTO `import_batch_group_v8` (`id`,`batchId`,`targetCharacterId`,`targetThreadId`,`isNewCharacter`,`name`,`persona`,`status`,`memoryFingerprint`,`beforeLastMessageAt`,`beforeLastExtractAt`,`beforeCharacterUpdatedAt`,`importLastMessageAt`,`importMessageCount`,`errorCode`) " +
+                        "SELECT `id`,`batchId`,`targetCharacterId`,`targetThreadId`,`isNewCharacter`,`name`,`persona`,`status`,`memoryFingerprint`,`beforeLastMessageAt`,`beforeLastExtractAt`,`beforeCharacterUpdatedAt`,`importLastMessageAt`,`importMessageCount`,`errorCode` FROM `import_batch_group`",
+                )
+                raw.execSQL("DROP TABLE `import_batch_group`")
+                raw.execSQL("ALTER TABLE `import_batch_group_v8` RENAME TO `import_batch_group`")
+                raw.execSQL("CREATE INDEX `index_import_batch_group_batchId` ON `import_batch_group` (`batchId`)")
+                raw.execSQL("CREATE INDEX `index_import_batch_group_targetCharacterId` ON `import_batch_group` (`targetCharacterId`)")
+                raw.execSQL("CREATE INDEX `index_import_batch_group_targetThreadId` ON `import_batch_group` (`targetThreadId`)")
+                raw.execSQL("DROP INDEX IF EXISTS `index_chunk_threadId_createdAt`")
+                raw.execSQL("DROP INDEX IF EXISTS `index_chunk_threadId_lastMessageAt`")
+                raw.execSQL("DROP INDEX IF EXISTS `index_chunk_threadId_model`")
+                raw.execSQL("DROP INDEX IF EXISTS `index_chunk_threadId_sourceKind`")
+                raw.execSQL("DROP INDEX IF EXISTS `index_chunk_scriptSectionId`")
+                raw.execSQL(
+                    "CREATE TABLE `chunk_v8` (" +
+                        "`id` TEXT NOT NULL, `threadId` TEXT NOT NULL, `segmentId` TEXT NOT NULL, `text` TEXT NOT NULL, " +
+                        "`firstMessageAt` INTEGER NOT NULL, `lastMessageAt` INTEGER NOT NULL, `messageIds` TEXT NOT NULL, " +
+                        "`dim` INTEGER NOT NULL, `vec` BLOB NOT NULL, `scale` REAL NOT NULL, `model` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, `deletedAt` INTEGER, " +
+                        "`embeddingConfigFingerprint` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`id`))",
+                )
+                raw.execSQL(
+                    "INSERT INTO `chunk_v8` (`id`,`threadId`,`segmentId`,`text`,`firstMessageAt`,`lastMessageAt`,`messageIds`,`dim`,`vec`,`scale`,`model`,`createdAt`,`deletedAt`,`embeddingConfigFingerprint`) " +
+                        "SELECT `id`,`threadId`,`segmentId`,`text`,`firstMessageAt`,`lastMessageAt`,`messageIds`,`dim`,`vec`,`scale`,`model`,`createdAt`,`deletedAt`,`embeddingConfigFingerprint` FROM `chunk`",
+                )
+                raw.execSQL("DROP TABLE `chunk`")
+                raw.execSQL("ALTER TABLE `chunk_v8` RENAME TO `chunk`")
+                raw.execSQL("CREATE INDEX `index_chunk_threadId_createdAt` ON `chunk` (`threadId`, `createdAt`)")
+                raw.execSQL("CREATE INDEX `index_chunk_threadId_lastMessageAt` ON `chunk` (`threadId`, `lastMessageAt`)")
+                raw.execSQL("CREATE INDEX `index_chunk_threadId_model` ON `chunk` (`threadId`, `model`)")
                 raw.execSQL("PRAGMA user_version = 8")
                 raw.setTransactionSuccessful()
             } finally {

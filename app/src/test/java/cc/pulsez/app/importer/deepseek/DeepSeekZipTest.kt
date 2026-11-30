@@ -14,11 +14,11 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * `DeepSeekZip` 单测： 契约、 安全与限额、 项。
+ * `DeepSeekZip` 单测：`` §4.1 契约、§5 安全与限额、§8 WP1 验收项。
  *
  * 全部用 `ZipOutputStream` 现场造包（不提交二进制 fixture）、纯 JVM、不联网。
  * 断言只覆盖本项目自己的白名单/限额/CRC/编码，不断言平台 `ZipPathValidator` 行为
- * （Robolectric/JDK 与 libcore 不同）。
+ * （`` §8.3：Robolectric/JDK 与 libcore 不同）。
  */
 class DeepSeekZipTest {
 

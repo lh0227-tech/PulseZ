@@ -14,6 +14,7 @@ import cc.pulsez.app.data.repo.ImportBatchGroupPlan
 import cc.pulsez.app.data.repo.ImportBatchPlan
 import cc.pulsez.app.data.repo.ImportBatchResult
 import cc.pulsez.app.data.repo.ImportBatchWindowPlan
+import cc.pulsez.app.data.repo.ImportRepository
 import cc.pulsez.app.data.repo.ImportSummary
 import cc.pulsez.app.data.settings.LastImport
 import cc.pulsez.app.importer.deepseek.DeepSeekImporter
@@ -36,7 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** 确认屏「TA 叫什么」的预填值（` 名字必填、预填「TA」可改）。*/
+/** 确认屏「TA 叫什么」的预填值（名字必填，预填「TA」可改）。 */
 const val DEFAULT_IMPORT_NAME: String = "TA"
 
 data class ImportGroupOption(
@@ -47,22 +48,29 @@ data class ImportGroupOption(
     val status: String? = null,
     val userName: String? = null,
     val styleSamples: String? = null,
+    val importMode: String = ImportRepository.IMPORT_MODE_CHAT,
+    val importModeManuallySet: Boolean = false,
+    val existingScriptTitle: String? = null,
+    val routingTier: ImportGroupRoutingTier = ImportGroupRoutingTier.CHAT,
+    val totalChars: Long = 0L,
+    val windowCount: Int = 0,
+    val avgAssistantChars: Int = 0,
 )
 
 /**
- * 旧聊天导入页的表单状态（`「确认屏（一屏）」、§2 ）。
+ * 旧聊天导入页的表单状态（确认屏呈现费用与姓名供用户确认）。
  *
- * 只放「用户能改的东西」和派生提示；任务本身的进度在 [ImportTaskState]（ 的
- * `ImportTaskStore`）里，页面重进也不丢（`「重进页面从 state 恢复」）。
+ * 只放「用户能改的东西」和派生提示；任务本身的进度在 [ImportTaskState]（WP5a 的
+ * `ImportTaskStore`）里，页面重进也不丢。
  *
  * @property name TA 名字（预填「TA」，可改；空则提交时兜底为「TA」）
  * @property persona 一句「TA 是什么样的人」；空 = 中性
- * @property consolidate 是否整理成记忆（**默认不勾**，§2）
- * @property range 整理范围（**默认最近 90 天**，§2）
+ * @property consolidate 是否整理成记忆（**默认不勾**，§2 Q5）
+ * @property range 整理范围（**默认最近 90 天**，§2 Q5）
  * @property aiReady 当前是否已连上 AI（未连时复选框禁用 +「去连接」）
- * @property embedReady 当前是否配好了「找旧事」服务（v0.4.1 配好才显示「顺便……」行）
- * @property embedOnImport 是否顺便让 TA 以后能按意思找到这些旧事（**默认开、可关**；§15）
- * @property semanticIndexing 正在为导入的旧事建向量（导入页据此区分阶段文案，§15）
+ * @property embedReady 当前是否配好了「找旧事」服务（v0.4.1 WP10：配好才显示「顺便……」行）
+ * @property embedOnImport 是否顺便让 TA 以后能按意思找到这些旧事（**默认开、可关**；§15 V3）
+ * @property semanticIndexing 正在为导入的旧事建向量（导入页据此区分阶段文案，§15 V3）
  * @property resumeLast 选中的 ZIP 与上次成功导入的指纹一致时的上次记录（§6「续导」）
  * @property resumeCharacterName 上次那个 TA 现在的名字（只用于提示条；角色被删则整条提示不显示）
  * @property useResume true = 继续补完上次的 TA；false = 重新导入一份新 TA
@@ -99,12 +107,12 @@ data class DeepSeekImportUiState(
 )
 
 /**
- * 旧聊天（DeepSeek 导出 ZIP）导入页的 ViewModel。
+ * 旧聊天（DeepSeek 导出 ZIP）导入页的 ViewModel（WP5b）。
  *
  * ## 分层
  * - **不碰 Context / Compose / IO**：SAF 选包与拷进 cache 在 `AppRoot` 的回调里立刻做
- *   （SAF 临时授权只在回调期间可靠，` 阶段 1），这里只收 [File]；
- * - 预检/导入/整理的状态机全部委托给 [ImportTaskStore]（挂在 `appScope`）；
+ *   这里只收 [File]；
+ * - 预检/导入/整理的状态机全部委托给 [ImportTaskStore]（WP5a，挂在 `appScope`）；
  * - 本类只持有表单状态、任务参数（供「再试一次」）、以及「上次导入」匹配的提示。
  *
  * ## 「继续补完 / 重新导入一份」
@@ -119,7 +127,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
     /** 表单状态（Compose 侧 `collectAsState`）。 */
     val state: StateFlow<DeepSeekImportUiState> = _form
 
-    /** 导入任务状态（单例；页面重进不丢）。*/
+    /** 导入任务状态（WP5a 单例；页面重进不丢）。 */
     val taskState: StateFlow<ImportTaskState> = container.importTasks.state
 
     /**
@@ -164,7 +172,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
                 }
             }
         }
-        // 建向量阶段的信号：importer 不新增任务 phase（任务状态机不在 作用域），
+        // 建向量阶段的信号（WP10）：importer 不新增任务 phase（任务状态机不在 WP10 作用域），
         // 用这个窄信号把「正在整理」与「正在按意思找旧事」分开说，进度数字仍走 taskState。
         viewModelScope.launch {
             container.deepSeekImporter.semanticIndexing.collect { indexing ->
@@ -240,7 +248,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
     }
 
     /**
-     * 「顺便让 TA 以后能按意思找到这些旧事」开关（` 默认开、可关）。
+     * 「顺便让 TA 以后能按意思找到这些旧事」开关（WP10；默认开、可关）。
      *
      * 只有「找旧事」服务配置齐全时这一行才显示（没配置时 UI 直接不出现）；这里再兜一层：
      * 未配置时不允许打开，避免 UI 状态与真实能力不一致。关掉时导入照常进行，只是
@@ -312,17 +320,32 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
                         nextAssignments[noiseId] = null
                     }
                 }
-                val summaryText = if (result.roles.isNotEmpty()) {
-                    "已自动分成 ${result.roles.size} 个 TA 分组，暂跳过 ${result.noiseSessionIds.size} 段杂项，你可以随时手动调整。"
+                val validIds = ready.inspect.sourceWindows
+                    .asSequence()
+                    .filter { it.damageCode == null && it.sourceSessionId !in latest.alreadyImportedSourceIds }
+                    .map { it.sourceSessionId }
+                    .toSet()
+                val noiseValidIds = result.noiseSessionIds.toSet() intersect validIds
+                val unmatchedCount = validIds.count { nextAssignments[it] == null && it !in noiseValidIds }
+                val unmatchedNote = if (unmatchedCount > 0) {
+                    "另有 ${unmatchedCount} 段未归类，可手动分配。"
                 } else {
-                    "这批对话大多像是日常查资料或零散问答，暂时没有分出固定 TA，你可以手动勾选调整。"
+                    ""
                 }
-                _form.value = latest.copy(
-                    importGroups = existingGroups + newGroups,
-                    assignments = nextAssignments,
-                    autoClustering = false,
-                    autoClusterError = null,
-                    autoClusterSummary = summaryText,
+                val summaryText = if (result.roles.isNotEmpty()) {
+                    "已自动分成 ${result.roles.size} 个 TA 分组，暂跳过 ${noiseValidIds.size} 段杂项，你可以随时手动调整。$unmatchedNote"
+                } else {
+                    "这批对话大多像是日常查资料或零散问答，暂时没有分出固定 TA，你可以手动勾选调整。$unmatchedNote"
+                }
+                _form.value = recomputeGroupRouting(
+                    form = latest.copy(
+                        importGroups = existingGroups + newGroups,
+                        assignments = nextAssignments,
+                        autoClustering = false,
+                        autoClusterError = null,
+                        autoClusterSummary = summaryText,
+                    ),
+                    previews = ready.inspect.sourceWindows,
                 )
             } catch (cancel: CancellationException) {
                 _form.value = _form.value.copy(autoClustering = false)
@@ -340,6 +363,17 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
         autoClusterJob?.cancel()
         autoClusterJob = null
         _form.value = _form.value.copy(autoClustering = false)
+    }
+
+    fun mergeValidSessionsIntoNewScriptRole(defaultName: String = DEFAULT_SCRIPT_ROLE_NAME) {
+        val current = _form.value
+        if (current.savedBatchPlan != null || current.autoClustering) return
+        val ready = container.importTasks.state.value as? ImportTaskState.Ready ?: return
+        _form.value = mergeValidSessionsIntoNewScriptRole(
+            form = current,
+            previews = ready.inspect.sourceWindows,
+            defaultName = defaultName,
+        )
     }
 
     fun onRangeChange(range: ConsolidateRange) {
@@ -363,10 +397,11 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
     fun removeImportGroup(groupId: String) {
         val current = _form.value
         if (current.savedBatchPlan != null) return
-        _form.value = current.copy(
+        val updated = current.copy(
             importGroups = current.importGroups.filterNot { it.id == groupId },
             assignments = current.assignments.mapValues { (_, assigned) -> if (assigned == groupId) null else assigned },
         )
+        _form.value = recomputeGroupRouting(updated, currentSourceWindows())
     }
 
     fun changeImportGroupName(groupId: String, name: String) {
@@ -381,12 +416,40 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
         _form.value = current.copy(importGroups = current.importGroups.map { if (it.id == groupId && it.existingCharacterId == null) it.copy(persona = persona) else it })
     }
 
+    fun changeImportGroupMode(groupId: String, importMode: String) {
+        val current = _form.value
+        if (current.savedBatchPlan != null) return
+        val normalized = ImportRepository.normalizeImportMode(importMode)
+        _form.value = current.copy(
+            importGroups = current.importGroups.map { group ->
+                if (group.id == groupId) {
+                    group.copy(importMode = normalized, importModeManuallySet = true)
+                } else {
+                    group
+                }
+            },
+        )
+    }
+
     fun assignWindow(sourceSessionId: String, groupId: String?) {
         val current = _form.value
         if (current.savedBatchPlan != null) return
         val allowed = groupId == null || current.importGroups.any { it.id == groupId }
         if (!allowed) return
-        _form.value = current.copy(assignments = current.assignments + (sourceSessionId to groupId))
+        val updated = current.copy(assignments = current.assignments + (sourceSessionId to groupId))
+        _form.value = recomputeGroupRouting(updated, currentSourceWindows())
+    }
+
+    fun assignWindows(sourceSessionIds: Collection<String>, groupId: String?) {
+        if (sourceSessionIds.isEmpty()) return
+        val current = _form.value
+        if (current.savedBatchPlan != null) return
+        val allowed = groupId == null || current.importGroups.any { it.id == groupId }
+        if (!allowed) return
+        val nextAssignments = current.assignments.toMutableMap()
+        sourceSessionIds.forEach { id -> nextAssignments[id] = groupId }
+        val updated = current.copy(assignments = nextAssignments)
+        _form.value = recomputeGroupRouting(updated, currentSourceWindows())
     }
 
     /** 「继续补完（true）/ 重新导入一份（false）」的显式选择（§6）。 */
@@ -398,7 +461,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
     }
 
     /**
-     * 重新确认「当前有没有连上 AI」，并顺带刷新「找旧事」是否配好（v0.4.1）。
+     * 重新确认「当前有没有连上 AI」，并顺带刷新「找旧事」是否配好（v0.4.1 WP10）。
      *
      * 从「去连接」跳到配置页再返回时，页面会重新组合并调到这里；连上后复选框立刻可用，
      * 配好「找旧事」后确认屏才会出现「顺便让 TA 按意思找到这些旧事」那一行。
@@ -406,7 +469,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
     fun refreshAiReady() {
         viewModelScope.launch {
             val ready = runImportOperationCatchingFailure { container.llmClient() != null }.getOrDefault(false)
-            // 未配置时 `embeddingConfigured()` 为 false：不显示入口、不产生任何网络调用。
+            // 未配置时 `embeddingConfigured()` 为 false：不显示入口、不产生任何网络调用（§15 V3）。
             val embedReady = runImportOperationCatchingFailure { container.embeddingConfigured() }.getOrDefault(false)
             val form = _form.value
             _form.value = form.copy(
@@ -426,7 +489,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
 
     // ------------------------------------------------------------------ 任务动作
 
-    /** 「开始导入」：把一屏确认收成 [ImportStartParams]，交给 状态机。*/
+    /** 「开始导入」：把一屏确认收成 [ImportStartParams]，交给 WP5a 状态机。 */
     fun start() {
         val ready = container.importTasks.state.value as? ImportTaskState.Ready ?: return
         val file = zipFile ?: return
@@ -443,6 +506,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
                     persona = group.persona.trim().ifBlank { null },
                     userName = group.userName?.trim()?.ifBlank { null },
                     styleSamples = group.styleSamples?.trim()?.ifBlank { null },
+                    importMode = ImportRepository.normalizeImportMode(group.importMode),
                 )
             }
             // One source ID is one logical conversation. Repeated ZIP entries cannot be separately
@@ -472,7 +536,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
             batchPlan = plan,
         )
         lastParams = params
-        // 用户意愿交给 AppContainer → DeepSeekImporter：默认开、可关；未配置时为 false。
+        // 用户意愿交给 AppContainer → DeepSeekImporter（WP10）：默认开、可关；未配置时为 false。
         // 真正是否联网由 `ImportIndexer.embeddingReady()` 再判一次（没配好就一次都不调用）。
         container.importEmbedConsent = form.embedOnImport && form.embedReady
         _form.value = form.copy(undoError = null)
@@ -484,7 +548,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
         container.importTasks.confirmConsolidation(proceed)
     }
 
-    /** 用户点「停下」/确认停下：协作式取消，已提交的数据保留。*/
+    /** 用户点「停下」/确认停下：协作式取消，已提交的数据保留。 */
     fun cancel() {
         container.importTasks.cancel()
     }
@@ -571,7 +635,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
      * 指纹匹配「上次导入」。
      *
      * 只在「同一个 ZIP + 那个 TA 还在」时提示；名字查不到（角色被删）就整条不显示，
-     * 免得用户点了续导才报 `RESUME_TARGET_MISSING`（` 续导）。
+     * 免得用户点了续导才报 `RESUME_TARGET_MISSING`。
      */
     private suspend fun matchLastImport(fingerprint: String) {
         val last = runImportOperationCatchingFailure { container.importPrefs.lastImport.first() }.getOrNull()
@@ -601,6 +665,15 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
         } catch (failure: Exception) {
             Result.failure(failure)
         }
+        val existingScriptTitles = runImportOperationCatchingFailure {
+            val map = HashMap<String, String>(roles.size)
+            for (character in roles) {
+                val thread = container.database.threadDao().latestForCharacter(character.id) ?: continue
+                val script = container.scriptRepository.getScript(thread.id) ?: continue
+                if (script.title.isNotBlank()) map[character.id] = script.title
+            }
+            map
+        }.getOrDefault(emptyMap())
         val saved = runImportOperationCatchingFailure {
             container.importRepository.resumableBatch(inspect.contentFingerprint)
         }.getOrNull()
@@ -613,6 +686,9 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
                     persona = target.persona.orEmpty(),
                     existingCharacterId = target.targetCharacterId,
                     status = target.status,
+                    importMode = ImportRepository.normalizeImportMode(target.importMode),
+                    importModeManuallySet = true,
+                    existingScriptTitle = target.targetCharacterId?.let { existingScriptTitles[it] },
                 )
             }
         } else {
@@ -621,6 +697,7 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
                     id = "existing-${character.id}",
                     name = character.name,
                     existingCharacterId = character.id,
+                    existingScriptTitle = existingScriptTitles[character.id],
                 )
             }
         }
@@ -629,16 +706,22 @@ class DeepSeekImportViewModel(private val container: AppContainer) : ViewModel()
         val form = _form.value
         val duplicateIds = inspect.sourceWindows.groupingBy { it.sourceSessionId }
             .eachCount().filterValues { it > 1 }.keys
-        _form.value = form.copy(
-            importGroups = groups,
-            assignments = assignments,
-            savedBatchPlan = saved,
-            alreadyImportedSourceIds = dedupeCheck.getOrDefault(emptySet()),
-            duplicateSourceIdsInZip = duplicateIds,
-            sourceDedupeCheckComplete = true,
-            sourceDedupeCheckFailed = dedupeCheck.isFailure,
+        _form.value = recomputeGroupRouting(
+            form = form.copy(
+                importGroups = groups,
+                assignments = assignments,
+                savedBatchPlan = saved,
+                alreadyImportedSourceIds = dedupeCheck.getOrDefault(emptySet()),
+                duplicateSourceIdsInZip = duplicateIds,
+                sourceDedupeCheckComplete = true,
+                sourceDedupeCheckFailed = dedupeCheck.isFailure,
+            ),
+            previews = inspect.sourceWindows,
         )
     }
+
+    private fun currentSourceWindows(): List<DeepSeekSessionPreview> =
+        (container.importTasks.state.value as? ImportTaskState.Ready)?.inspect?.sourceWindows.orEmpty()
 
     /** 删掉 cache 里的临时 ZIP（成功/重置后调用；失败留着给「再试一次」）。 */
     private fun deleteCachedZip() {
@@ -678,7 +761,7 @@ internal fun undoUnavailableHint(summary: ImportSummary): String? = when {
 }
 
 /**
- * 结果页「整理」相关的提示（` 建议）。
+ * 结果页「整理」相关的提示。
  *
  * - [Done] 里 `consolidation == null` 且写入了新往事：用户没勾整理（或确认后放弃）→ 引导去记忆面板；
  * - `consolidation.shardsTotal == 0`：两个范围都没有可整理的往事 → 说「没有可整理的旧事」，
@@ -698,12 +781,12 @@ internal fun consolidationDoneHint(
 internal const val NOTHING_TO_CONSOLIDATE_TEXT: String = "没有可整理的旧事。"
 
 /**
- * 导入页费用确认正文（v0.4.1 文案修复，` 三·#8）。
+ * 导入页费用确认正文（v0.4.1 文案修复）。
  *
  * 去掉内部计量单位「片」：付费确认只回答「花多少钱、换什么」。
- * 与记忆面板同一句（`MemoryCopy.consentText`），两处都只说金额（` 数字口径）。
+ * 与记忆面板同一句（`MemoryCopy.consentText`），两处都只说金额。
  *
- * @param yuanText 已按 ` 格式化好的金额（如 `¥1.20`）
+ * @param yuanText 已格式化好的金额（如 `¥1.20`）
  */
 internal fun importConsentText(yuanText: String): String = "整理成记忆大概 $yuanText，继续吗？"
 
@@ -712,8 +795,15 @@ internal const val NOT_CONSOLIDATED_TEXT: String =
     "这些往事还没整理成记忆。想让它被记住，可以在 TA 的记忆面板里点「整理往事」。"
 
 /** Exact confirmation copy for legacy soft-hide and the source-scoped batch undo. */
-internal fun undoConfirmationText(summary: ImportSummary): String = when {
+internal fun undoConfirmationText(
+    summary: ImportSummary,
+    hasScriptImport: Boolean = false,
+): String = when {
     summary.batchId == null -> "这个 TA 会从首页隐藏，但已经写入的聊天会保留。"
+    hasScriptImport && summary.createdNewCharacter ->
+        "会删除本批导入的剧本和本批新加的尾声聊天。这次新建的 TA 若后来有聊天或新剧本也会保留，否则会一并删除。记忆有变化时，撤销会拒绝，不会删除任何内容。"
+    hasScriptImport ->
+        "会删除本批导入的剧本和本批新加的尾声聊天；已有日常聊天、记忆和之后新增的聊天都会保留（无法还原导入前被替换的旧剧本）。记忆有变化时，撤销会拒绝，不会删除任何内容。"
     summary.createdNewCharacter ->
         "会删除本批新加的聊天。已有聊天会保留；这次新建的 TA 若后来有聊天也会保留，否则会一并删除。记忆有变化时，撤销会拒绝，不会删除任何内容。"
     else ->
@@ -738,7 +828,7 @@ internal const val FAILED_GROUP_RETRY_HINT: String =
     "点“完成”后重新选择同一个压缩包，可以继续补完；已经完成的分组会跳过，失败的分组会重试。"
 
 /**
- * 导入错误码 → 人话（` 错误码表；文案纪律见 `说人话、给下一步、不出现技术词）。
+ * 导入错误码 → 人话：说人话、给下一步、不出现技术词。
  *
  * 集中一处，UI 只按码取文案；页面/结果页永远不展示异常栈或文件名。
  */
@@ -768,10 +858,12 @@ internal fun importErrorText(code: String): String = when (code) {
 
     ImportErrorCodes.NO_SESSIONS -> "压缩包里没有找到对话。"
 
+    ZipErrorCodes.ENTRY_TOO_LARGE ->
+        "这段对话内容太大（超过 32 MB），暂时没法一次读进来，请跳过这段或分批导出后再试。"
+
     ZipErrorCodes.TOO_LARGE,
     ZipErrorCodes.TOO_MANY_ENTRIES,
-    ZipErrorCodes.ENTRY_TOO_LARGE,
-    -> "文件有点大，先在电脑上解压删掉图片再导入？"
+    -> "这个压缩包太大或包含的对话太多，请分批导出后再试。"
 
     ZipErrorCodes.LOW_STORAGE -> "手机空间不够了。清一点再来？"
 
@@ -787,7 +879,7 @@ internal fun importErrorText(code: String): String = when (code) {
 }
 
 /**
- * 元 → 「¥X」（`「数字」：两位小数；大于 100 不带小数）。
+ * 元 → 「¥X」（两位小数；大于 100 不带小数）。
  *
  * 只用于**粗估**展示，不写进任何账单口径。
  */
@@ -803,8 +895,8 @@ internal fun estimatePhrase(yuan: Double?): String =
     if (yuan == null) "按实际用量算" else "大概 ${formatYuan(yuan)}"
 
 /**
- * 预检时间范围 → 「时间大概 2025年3月–2026年11月」/「时间未知」（` 阶段 1）。
- * [zone] 只给单测注入用；生产用系统时区（与 `MemTime` 口径一致）。
+ * 预检时间范围 → 「时间大概 2025年3月–2026年11月」/「时间未知」。
+ * [zone] 只给单测注入用；生产用系统时区（与 `MemTime` 口径一致，D7③）。
  */
 internal fun formatImportTimeRange(
     range: LongRange?,
@@ -828,17 +920,17 @@ internal fun formatImportSourceStartTime(
         .format(Instant.ofEpochMilli(at).atZone(zone))
 }
 
-// ------------------------------------------------------------------ 向量/按意思找旧事
+// ------------------------------------------------------------------ 向量/按意思找旧事（WP10）
 
 /**
- * 导入页「顺便让 TA 以后能按意思找到这些旧事」的文案（v0.4.1 `）。
+ * 导入页「顺便让 TA 以后能按意思找到这些旧事」的文案。
  *
- * 文案口径（说人话 ≠ 不解释清楚）：让用户能答出三件事——
+ * 文案口径（：说人话 ≠ 不解释清楚）：让用户能答出三件事——
  * 1. 这是什么：用**你填的「找旧事」服务**处理这些旧事，让 TA 以后能按意思找到；
  * 2. 谁收钱：费用由**你的服务商**收取（不是 app 收）；
  * 3. 不选会怎样：不勾也能导入，只是以后只能按原话找。
  *
- * 刻意不用「向量 / embedding / 语义索引 / 模型」这类机制词（` 禁用词）；
+ * 刻意不用「向量 / embedding / 语义索引 / 模型」这类机制词；
  * 用「按意思找旧事」复述能力本身（与设置页「找旧事」是同一个名字，用户能对上）。
  * 集中在这里是为了让 `DeepSeekImportViewModelTest` 逐字锁定 + 检查禁用词。
  */
@@ -862,6 +954,154 @@ internal object ImportAutoClusterCopy {
     const val HINT: String =
         "自动挑出属于同一个 TA 的多段对话，替每位 TA 起好名字、写好人设并筛除日常查资料杂项。这会调用你的对话服务，花费不多，具体以服务商账单为准。"
     const val NEED_AI_HINT: String = "先去连接对话服务，才能自动分角色并写好人设。"
+}
+
+internal const val DEFAULT_SCRIPT_ROLE_NAME: String = "新故事角色"
+
+internal object ImportQuickOrganizeCopy {
+    const val TITLE: String = "快速整理"
+    const val DESCRIPTION: String =
+        "已自动先筛出疑似查资料的杂项。你可以让 AI 自动区分角色扮演与查资料、按故事拆成多个角色；也可以不连 AI，直接把剩余续聊合并成一个新剧本角色。"
+    const val AI_BUTTON: String = "智能识别故事与角色"
+    const val MERGE_BUTTON_WITH_AI: String = "直接合为一个新剧本角色"
+    const val MERGE_BUTTON_NO_AI: String = "一键合为一个新剧本角色"
+    const val NO_AI_HINT: String = "配置 AI 接口后还可自动按不同故事拆分多个角色"
+    const val ALL_SKIPPED_HINT: String =
+        "剩下的对话多半是查资料杂项、已导入过或无法读取，暂时没有建新分组；你可以展开下方列表手动勾选。"
+}
+
+internal fun hasManualImportDraftWork(state: DeepSeekImportUiState): Boolean =
+    state.importGroups.any { it.existingCharacterId == null } ||
+        state.assignments.values.any { it != null }
+
+internal fun shouldShowQuickOrganizeCard(
+    form: DeepSeekImportUiState,
+    previews: List<DeepSeekSessionPreview>,
+): Boolean {
+    if (form.savedBatchPlan != null) return false
+    if (previews.none { it.damageCode == null }) return false
+    val hasNoExistingRoles = form.importGroups.none { it.existingCharacterId != null }
+    val assignedCount = form.assignments.values.count { it != null }
+    return hasNoExistingRoles && assignedCount == 0
+}
+
+internal fun mergeValidSessionsIntoNewScriptRole(
+    form: DeepSeekImportUiState,
+    previews: List<DeepSeekSessionPreview>,
+    defaultName: String = DEFAULT_SCRIPT_ROLE_NAME,
+    groupId: String = "new-${java.util.UUID.randomUUID()}",
+): DeepSeekImportUiState {
+    if (form.savedBatchPlan != null || form.autoClustering) return form
+    val distinctPreviews = previews.distinctBy { it.sourceSessionId }
+    if (distinctPreviews.isEmpty()) return form
+
+    val validSessions = distinctPreviews.filter { preview ->
+        preview.damageCode == null &&
+            !preview.looksLikeToolNoise &&
+            preview.sourceSessionId !in form.alreadyImportedSourceIds
+    }
+    if (validSessions.isEmpty()) {
+        return form.copy(
+            autoClusterError = null,
+            autoClusterSummary = ImportQuickOrganizeCopy.ALL_SKIPPED_HINT,
+        )
+    }
+
+    val cleanName = defaultName.trim().ifBlank { DEFAULT_SCRIPT_ROLE_NAME }
+    val newGroup = ImportGroupOption(
+        id = groupId,
+        name = cleanName,
+        importMode = ImportRepository.IMPORT_MODE_SCRIPT,
+        importModeManuallySet = true,
+    )
+    val nextAssignments = form.assignments.toMutableMap()
+    distinctPreviews.forEach { preview ->
+        if (preview.sourceSessionId !in nextAssignments) {
+            nextAssignments[preview.sourceSessionId] = null
+        }
+    }
+    validSessions.forEach { preview ->
+        nextAssignments[preview.sourceSessionId] = newGroup.id
+    }
+    val skippedNoiseCount = distinctPreviews.count { preview ->
+        preview.damageCode == null &&
+            preview.sourceSessionId !in form.alreadyImportedSourceIds &&
+            preview.looksLikeToolNoise
+    }
+    val skippedCount = distinctPreviews.size - validSessions.size
+    val summary = when {
+        skippedNoiseCount > 0 ->
+            "已将 ${validSessions.size} 段对话合并到「$cleanName」（剧本模式），先跳过 $skippedCount 段疑似查资料杂项或无法读取的记录，你可以随时改名或手动调整。"
+        skippedCount > 0 ->
+            "已将 ${validSessions.size} 段对话合并到「$cleanName」（剧本模式），先跳过 $skippedCount 段已导入或无法读取的记录，你可以随时改名或手动调整。"
+        else ->
+            "已将 ${validSessions.size} 段对话合并到「$cleanName」（剧本模式），你可以随时改名或手动调整。"
+    }
+    return recomputeGroupRouting(
+        form = form.copy(
+            importGroups = form.importGroups + newGroup,
+            assignments = nextAssignments,
+            autoClusterError = null,
+            autoClusterSummary = summary,
+        ),
+        previews = distinctPreviews,
+    )
+}
+
+internal fun recomputeGroupRouting(
+    form: DeepSeekImportUiState,
+    previews: List<DeepSeekSessionPreview>,
+): DeepSeekImportUiState {
+    if (form.importGroups.isEmpty()) return form
+    val distinctPreviews = previews.distinctBy { it.sourceSessionId }
+    val previewsByGroup = distinctPreviews.groupBy { preview -> form.assignments[preview.sourceSessionId] }
+    val updatedGroups = form.importGroups.map { group ->
+        val assigned = previewsByGroup[group.id].orEmpty()
+        val stats = evaluateImportGroupRouting(assigned)
+        val nextMode = if (group.importModeManuallySet || form.savedBatchPlan != null) {
+            ImportRepository.normalizeImportMode(group.importMode)
+        } else {
+            when (stats.tier) {
+                ImportGroupRoutingTier.DEFAULT_SCRIPT -> ImportRepository.IMPORT_MODE_SCRIPT
+                ImportGroupRoutingTier.RECOMMEND_SCRIPT,
+                ImportGroupRoutingTier.CHAT,
+                -> ImportRepository.IMPORT_MODE_CHAT
+            }
+        }
+        group.copy(
+            importMode = nextMode,
+            routingTier = stats.tier,
+            totalChars = stats.groupTotalChars,
+            windowCount = stats.groupWindowCount,
+            avgAssistantChars = stats.groupAvgAssistantChars,
+        )
+    }
+    return form.copy(importGroups = updatedGroups)
+}
+
+internal object ImportRoutingCopy {
+    const val MODE_LABEL: String = "导入方式"
+    const val MODE_CHAT: String = "按普通聊天导入"
+    const val MODE_SCRIPT: String = "按剧本模式导入"
+    const val RECOMMEND_TITLE: String = "这段记录比较长，建议按剧本模式导入"
+    const val RECOMMEND_COMPARE: String =
+        "普通聊天适合日常闲聊；记录很长时，按剧本模式导入会把前面的剧情收进剧本，只把最近几轮对话留在聊天里接着聊，翻起来更清楚，也能省下不少费用。"
+    const val DEFAULT_SCRIPT_HINT: String =
+        "这些记录很长，已为你默认选好「按剧本模式导入」，只把最近几轮对话留在聊天里接着聊；你也可以随时切回普通聊天。"
+    const val DONE_SCRIPT_HINT: String =
+        "已按剧本模式收好历史剧情，并保留最近几轮对话方便你接着聊。"
+
+    fun groupStatsSummary(windowCount: Int, totalChars: Long): String {
+        val charLabel = if (totalChars >= 10_000L) {
+            "约 ${totalChars / 10_000L} 万字"
+        } else {
+            "约 $totalChars 字"
+        }
+        return "已选 $windowCount 段对话 · $charLabel"
+    }
+
+    fun existingScriptOverwriteWarning(scriptTitle: String): String =
+        "TA 当前已有剧本《$scriptTitle》。按剧本模式导入会替换掉这本旧剧本，不会影响已有的日常聊天和记忆；之后撤销导入也不会还原被替换的旧剧本。"
 }
 
 internal object ImportAwakenCopy {

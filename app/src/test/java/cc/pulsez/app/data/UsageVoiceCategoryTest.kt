@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 语音分类记账，与图片分类方式一致。
+ * 语音分类记账（v0.5.1，`` §3.5 的分类口径；与图片同构）。
  *
  * 核心不变量：
  * - 消息条数只由聊天记账累加，语音**不加消息数**；

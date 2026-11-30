@@ -1,17 +1,17 @@
 package cc.pulsez.app.core
 
 /**
- * 一次「@ 点名」的解析结果。
+ * 一次「@ 点名」的解析结果（、§5.2）。
  *
  * @property addressedIds 被点到的成员 id，**按正文出现顺序**、去重、最多 [MentionParser.MAX_TARGETS] 个。
  *   `@所有人` / `@全体成员` 不广播，所以不会被放进来（见 [broadcast]）。
  * @property cleanedText 给模型看的正文。v0.3 仍返回原文：用户自己写的东西不能改写，模型也需要
- *   「TA 点了谁」这个上下文（「保留原文」）。字段保留是为了以后若 证明模型会
+ *   「TA 点了谁」这个上下文（「保留原文」）。字段保留是为了以后若 A/B 证明模型会
  *   模仿 `@名字` 时，可以只切到「只留名字、去掉 @」而不用改调用方。
  * @property unknownTokens 没匹配上任何成员、也没命中广播词的 `@token`（**不含** `@`，按出现顺序去重）。
- *   发送前不拦截，UI 只在输入框下方提示一句「没找到 @xxx，会当成普通文字」（规则 10）。
+ *   发送前不拦截，UI 只在输入框下方提示一句「没找到 @xxx，会当成普通文字」（ 规则 10）。
  * @property broadcast 是否出现 `@所有人` / `@全体` / `@全体成员`。按普通消息处理，不广播、不改概率
- *   。它不算 [unknownTokens]，UI 不该提示「没找到」。
+ *   （、§4.4）。它不算 [unknownTokens]，UI 不该提示「没找到」。
  */
 data class MentionResult(
     val addressedIds: List<String>,
@@ -33,16 +33,16 @@ data class MentionResult(
  *    `@小美，` / `@小美。` 也命中，因为前缀匹配天然成立。
  * 4. **广播词先于成员匹配**：`@所有人` / `@全体` / `@全体成员` 置 [MentionResult.broadcast]，
  *    不产生 addressedIds（绝不全员连发）。
- * 5. **多 @ 按出现顺序，去重，最多 2 个**；第 3 个起静默忽略。
- * 6. **同名**：取 `ordinal` 最小的那个（规则 5；建群时已禁止同名，这里只是兜底）。
+ * 5. **多 @ 按出现顺序，去重，最多 2 个**；第 3 个起静默忽略（、§4.3）。
+ * 6. **同名**：取 `ordinal` 最小的那个（ 规则 5；建群时已禁止同名，这里只是兜底）。
  * 7. **未匹配不阻断**：进 [MentionResult.unknownTokens]，正文照发。
  *
  * 解析发生在发送时（不落库、不加列），UI 高亮在渲染时用 [highlightRanges] 重算
- * （规则 9）。
+ * （ 规则 9）。
  */
 object MentionParser {
 
-    /** 一次最多认几个人（`mentionMaxTargets` = 2）。*/
+    /** 一次最多认几个人（ `mentionMaxTargets` = 2）。 */
     const val MAX_TARGETS: Int = 2
 
     private const val AT: Char = '@'
@@ -90,7 +90,7 @@ object MentionParser {
      *
      * 只返回**成员名**命中；`@所有人` 与未知 token 不高亮（前者不是具体的人，后者不是人）。
      * 输入框与用户气泡都用它在**渲染时**重算，所以改名/退群后旧消息只是不再高亮，
-     * 不需要任何 schema 变更（规则 9）。
+     * 不需要任何 schema 变更（ 规则 9）。
      */
     fun highlightRanges(text: String, members: List<GroupMember>): List<IntRange> {
         val ranges = ArrayList<IntRange>(2)
@@ -159,7 +159,7 @@ object MentionParser {
     /**
      * 从 [start] 开始的**最长**成员名前缀匹配。
      *
-     * 等长同名（历史脏数据）取 `ordinal` 最小的，保证结果稳定（规则 5）。
+     * 等长同名（历史脏数据）取 `ordinal` 最小的，保证结果稳定（ 规则 5）。
      */
     private fun longestCandidate(text: String, start: Int, members: List<GroupMember>): GroupMember? {
         var best: GroupMember? = null

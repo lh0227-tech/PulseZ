@@ -32,10 +32,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * 恢复结果的唯一表示（v0.5.2 后半）。
+ * 恢复结果的唯一表示（v0.5.2 W3b，评审 02 P1 后半）。
  *
  * 可见性：public —— `ImportUiState`（public）要持有 `RestoreUi.Done(RestoreResult.Restored)`，
- * public 类型不得暴露 internal 类型（同 `ExportResult` 的可见性口径，`）。
+ * public 类型不得暴露 internal 类型（同 W3a `ExportResult` 的可见性口径，`351`）。
  * 文案全部在 `ui/copy/BackupCopy`，这里只给计数。
  */
 sealed interface RestoreResult {
@@ -63,11 +63,11 @@ sealed interface RestoreResult {
         /** 关键词块写成功数。 */
         val chunks: Int,
         /**
-         * **块数**口径：逐会话累加 `ImportIndexer.Result.skipped`。
+         * **块数**口径：`ImportIndexer.Result.skipped` 逐会话累加（rev7 Lead 裁决）。
          * 不把「未索引会话数」折算进来，也不额外加会话数；结果页 `restoreIndexMissing(n)` 的 n 就是它。
          */
         val indexSkipped: Int,
-        /** 结果页留用（本版不自动跳转，避免与 `createdId` 导航冲突）。*/
+        /** 结果页留用（本版不自动跳转，避免与 W3a 的 `createdId` 导航冲突）。 */
         val firstCharacterId: String?,
     ) : RestoreResult
 
@@ -79,7 +79,7 @@ sealed interface RestoreResult {
 internal enum class RestoreStage { CHARACTER, THREAD, SEGMENT, MESSAGE, MEMORY, MEMBER, IMPORT_METADATA }
 
 /**
- * 将 `BackupDocument` 写回 Room。
+ * 把 `BackupDocument` 真正写回 Room（v0.5.2 W3b，brief §6.3 A–L）。
  *
  * ## 为什么单独一层、不复用 `ImportRepository`
  * `ImportRepository` 是 DeepSeek ZIP 语义（确定性 id 幂等、每会话一个 SEALED 段、`summary=null`、
@@ -87,7 +87,7 @@ internal enum class RestoreStage { CHARACTER, THREAD, SEGMENT, MESSAGE, MEMORY, 
  * 本仓库只借用它的**不变量模板**：先父行后子行、还原消息只进 SEALED、另建恰好 1 个空 OPEN、
  * ordinal 连续、收尾 `lastExtractAt` 隔离。
  *
- * ## 事务与失败语义
+ * ## 事务与失败语义（brief §6.3 A / §6.6 禁止项 1）
  * - **整包一个 Room 事务**（`db.withTransaction`），阶段顺序固定：
  *   character → thread → segment → message → memory_item → thread_member → import batch provenance；
  * - 事务内失败 → `RestoreResult.Failed`（Room 自动整包回滚，不留半份）；
@@ -95,10 +95,10 @@ internal enum class RestoreStage { CHARACTER, THREAD, SEGMENT, MESSAGE, MEMORY, 
  * - **事务提交之后**才建关键词索引（派生数据）；索引失败不回滚用户数据，
  *   异常在 [indexAll] 内收敛成 `indexSkipped`（块数口径）。
  *
- * ## ID 与归属
+ * ## ID 与归属（brief §6.3 A-2 / E / D）
  * - 所有主键用 `Ids.new()` 重新生成，源 id 只在本次恢复内做映射键、不写库；
  * - `""`/JSON null 已由 `BackupParser.parseBackup` 归一成 null，本层不再判空串；
- * - 对成员、发言人和记忆 owner 的归属缺失，按固定策略处理并计数。
+ * - 无外键三类归属（成员/发言人/记忆 owner）一律按 brief §6.3 E 的写死策略处理并计数。
  *
  * @param db 目标库
  * @param indexer 生产 = `AppContainer.importIndexer`；恢复固定 `embedEnabled = false`（零网络）
@@ -127,7 +127,7 @@ internal class BackupRestoreRepository(
             // 纯计算：映射/分组/跳过计数，不写库；id 全在这里生成一次（写入阶段不再生成）。
             val plan = buildPlan(document)
             db.withTransaction { writeAll(plan, onProgress) }
-            // 事务已提交，派生数据失败不回滚用户数据（A-4 / G-3）。
+            // 事务已提交，派生数据失败不回滚用户数据（brief §6.3 A-4 / G-3）。
             val index = indexAll(plan)
             RestoreResult.Restored(
                 characterCount = plan.characters.size,
@@ -437,7 +437,7 @@ internal class BackupRestoreRepository(
     }
 
     /**
-     * 角色写回规则：
+     * 角色写回规则（brief §6.4.2 步骤 1 + Lead 返修 B3）：
      * - `persona` = 导出值**原样**（`ExportService.kt:61` 原样写出；不 trim、不重算、不拼接）；
      * - `greeting/userName/styleSamples` 已被 parseBackup 归一（null 就写 null，非空原样写回）；
      * - `styleSamples` 的 `\u0001` 分隔串**原样整串**写入（`Repositories.kt:49-51`）。
@@ -458,7 +458,7 @@ internal class BackupRestoreRepository(
         rawImported = null,
         emoAssetDir = null,
         createdAt = source.createdAt.takeIf { it > 0 } ?: now,
-        // 保留导出 updatedAt（保真；首页按 updatedAt DESC 排序 已接受多副本排序取舍）。
+        // 保留导出 updatedAt（保真；首页按 updatedAt DESC 排序，R7 已接受多副本排序取舍）。
         updatedAt = source.updatedAt.takeIf { it > 0 } ?: now,
         deletedAt = null,
     )
@@ -655,7 +655,7 @@ internal class BackupRestoreRepository(
     )
 
     /**
-     * 两态判定（C，**每个会话独立判定**）：
+     * 两态判定（brief §6.3 C，**每个会话独立判定**）：
      * 1. 新备份 = 会话**所有**消息都有非空 `segmentId` → 按 `segmentId` 分组；
      *    只还原被至少一条消息引用的段（未被引用的源空 OPEN 不还原）；
      *    组顺序按导出 `ordinal` 升序，查不到的段排最后（组内首条 createdAt，再 sourceId），
@@ -664,7 +664,7 @@ internal class BackupRestoreRepository(
      *    summary = 导出非空 summary 按 ordinal 用 "\n" 拼接（全部为空则 null），
      *    其余源段不单独还原（避免空段/重复摘要），悬空段消息也归入它（绝不丢消息）。
      *
-     * 段头三列在两种格式中都按组内消息推导并钳制：导出值只能把区间和总量往大扩，
+     * 段头三列两态一律「按组内消息推导 + 钳制」（C-4）：导出值只能把区间/总量往大扩，
      * 绝不能把组内消息挡在段外；依据：普通段 `tokenSum` 恒 0、OPEN 段 `lastMessageAt` 停在
      * 建段时刻（`Repositories.kt:96-108`、`:149-162`、`:226-260`），导出值不可信。
      */
@@ -753,7 +753,7 @@ internal class BackupRestoreRepository(
                     tokenSum = maxOf(groupTokens, exported?.tokenSum ?: 0),
                     state = ImportRepository.SEGMENT_STATE_SEALED,
                     batonReason = ImportRepository.BATON_REASON_IMPORT,
-                    // 导出不含段 createdAt → 取 firstMessageAt（C-4）。
+                    // 导出不含段 createdAt → 取 firstMessageAt（brief §6.3 C-4）。
                     createdAt = firstMessageAt,
                 ),
                 messageIndexes = indexes.toList(),
@@ -808,7 +808,7 @@ internal class BackupRestoreRepository(
             validTo = memory.validTo,
             firstSeenAt = memory.firstSeenAt ?: validFrom,
             lastSeenAt = memory.lastSeenAt ?: validFrom,
-            // 导出不含来源关联（H）：记忆本身回来，但「删某句话→那条记忆降级」的联动失效。
+            // 导出不含来源关联（brief §6.3 H）：记忆本身回来，但「删某句话→那条记忆降级」的联动失效。
             sourceSegmentId = null,
             sourceMessageIds = null,
             status = MemoryStatus.normalize(memory.status),
@@ -883,16 +883,16 @@ internal class BackupRestoreRepository(
     // ------------------------------------------------------------------ indexAll（提交后）
 
     /**
-     * 事务提交后为每个有消息的还原会话建关键词块（G）。
+     * 事务提交后为每个有消息的还原会话建关键词块（brief §6.3 G）。
      *
      * - **硬编码 `embedEnabled = false`** → `ImportIndexer` 走 `dim=0 / vec 空 / model="none"`，
      *   结构上一次网络调用都不会发（`core/ImportIndexer.kt:157-164`、`:279-280`）；向量交用户在
      *   记忆面板手动补建（`ui/memory/MemoryViewModel.kt:773-783`）。
      * - `chunk.segmentId` = 新 SEALED 段 id、`messageIds` = 新消息 id（删消息可传播）。
-     * - **整段一个 try**：非取消异常一律计入 `indexSkipped`（不回滚已提交事务）；
+     * - **整段一个 try**：非取消异常一律收敛为 `indexSkipped`（不回滚已提交事务）；
      *   `CancellationException` 必须重抛（`ImportIndexer.index` 内部 `runCatching` 会吞掉取消，
-     *   取消可见性由本函数每轮的 `ensureActive()` 负责）。
-     * - `indexSkipped` 统计 `ImportIndexer.Result.skipped` 的**块数**，按会话累加。
+     *   取消可见性由本函数每轮的 `ensureActive()` 负责；**ImportIndexer 保持零改动**，Lead 裁决 B1）。
+     * - `indexSkipped` 口径 = `ImportIndexer.Result.skipped` 的**块数**逐会话累加（rev7 裁决）。
      */
     private suspend fun indexAll(plan: RestorePlan): IndexStats {
         var chunks = 0
@@ -929,7 +929,7 @@ internal class BackupRestoreRepository(
             throw ce
         } catch (t: Throwable) {
             // 任一会话抛出非取消异常：中止后续索引。未走到的会话**不**折算成 N——
-            // N 表示「ImportIndexer.Result.skipped 的块数」；
+            // N 的语义固定为「ImportIndexer.Result.skipped 的块数」（rev7 裁决）；
             // 数据已在库，用户可再恢复一次补上（restoreIndexMissing 文案）。
         }
         return IndexStats(chunks = chunks, indexSkipped = indexSkipped)

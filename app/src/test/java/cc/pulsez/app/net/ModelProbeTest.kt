@@ -51,7 +51,7 @@ class ModelProbeTest {
         assertNull(result.error)
         assertEquals(listOf("deepseek-chat", "bge-m3"), result.models)
 
-        // 不传开关时仍是旧行为：models → chat → embeddings 三步都探（的默认值回归）。
+        // 不传开关时仍是旧行为：models → chat → embeddings 三步都探（S3 的默认值回归）。
         assertEquals("/v1/models", server.takeRequest().path)
         val chat = server.takeRequest()
         assertEquals("/v1/chat/completions", chat.path)
@@ -107,7 +107,7 @@ class ModelProbeTest {
 
     @Test
     fun `embeddings only probe hits only embeddings endpoint`() {
-        // 找旧事「测一下」不能顺带探聊天端点，也不需要 /models 挑模型。
+        // 找旧事「测一下」不能顺带探聊天端点，也不需要 /models 挑模型（S3）。
         server.enqueue(jsonResponse("""{"data":[{"index":0,"embedding":[0.1,0.2,0.3]}]}"""))
         // 万一多发了 chat 请求，会取走这个响应并出现在记录里。
         server.enqueue(jsonResponse("""{"choices":[{"message":{"content":"在"}}]}"""))
@@ -132,7 +132,7 @@ class ModelProbeTest {
 
     @Test
     fun `embeddings only failure is not reported as a chat error`() {
-        // 找旧事端点失败由调用方只看 embeddingsOk；不产生聊天类 error。
+        // 找旧事端点失败由调用方只看 embeddingsOk；不产生聊天类 error（S3）。
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":{"message":"not found"}}"""))
 
         val result = runBlocking {

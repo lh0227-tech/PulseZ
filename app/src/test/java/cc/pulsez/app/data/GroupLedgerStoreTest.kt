@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import java.util.UUID
 
 /**
- * 缺陷 的 DataStore 层验收（Robolectric，离线，不依真机）。
+ * 缺陷 D4 的 DataStore 层验收（Robolectric，离线，不依真机）。
  *
  * 纯逻辑的 JSON 编解码与恢复规则在 `GroupLedgerPersistenceTest`；
  * 这里只补一条链路事实：真的写进 Preferences DataStore 之后，**换一个实例也能读回来**

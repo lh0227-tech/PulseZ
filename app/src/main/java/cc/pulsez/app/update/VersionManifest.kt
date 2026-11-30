@@ -12,24 +12,23 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /**
  * 发布方声明的版本清单（`version.json`，schema 1）。
  *
- * 字段与校验规则逐条对齐
+ * 字段与校验规则如下：
  * - `schema` 必须 == 1；`channel` 只接受 `stable`；
- * - `versionCode` 是**唯一比较依据**（`Long`，与 `PackageInfo.longVersionCode` 对齐，
- *   API 28+ 已是 `Long` 类型约定）；
+ * - `versionCode` 是**唯一比较依据**（`Long`，与 `PackageInfo.longVersionCode` 对齐）；
  * - `versionName` 只用于显示，格式 `^[0-9]+(\.[0-9]+){1,2}(-[a-z0-9]+)?$`；
  * - `minSdk` 必须 ≤ 本项目 minSdk（31），否则这份清单对该设备不可用；
  * - `apkUrl`/`apkMirrors` 必须 https + 域名白名单（**只校验清单里声明的 URL**，
- *   GitHub 资产 302 后的最终地址不参与校验，否则会误杀）；
+ *   GitHub 资产 302 后的最终地址不参与校验，避免误杀）；
  * - `sha256`/`apkCertSha256` 64 位小写 hex；`sizeBytes` > 0 且 < 20 MB；
- * - `mandatory` 只记录、**不做阻断**（不做强制更新）；
- * - `changelog` 兼容 的字符串数组，也兼容口径的单条字符串（两种都收）。
+ * - `mandatory` 只记录、**不做阻断**（本版不做强制更新）；
+ * - `changelog` 接受字符串数组或单条字符串。
  *
  * 任何一条不满足 → [parse] 返回 null，调用方把这一源当作「失败」并降级/静默
  * （解析失败/字段非法 ≠ App 异常）。
  *
- * 只做「检查 + 提示 + 跳浏览器」：清单里的 `sha256`/`sizeBytes`/`apkCertSha256`
+ * 本版只做「检查 + 提示 + 跳浏览器」：清单里的 `sha256`/`sizeBytes`/`apkCertSha256`
  * 本轮**不用于下载校验**（下载/安装在浏览器侧完成），但字段要能解析、类型要对，
- * 为将来 的校验流水线留好协议。
+ * 为后续下载校验保留字段解析能力。
  */
 data class VersionManifest(
     val schema: Int,
@@ -58,7 +57,7 @@ data class VersionManifest(
 
     companion object {
 
-        /** `versionName` 允许的格式（逐字）。*/
+        /** `versionName` 允许的格式。 */
         private val VERSION_NAME_PATTERN = Regex("^[0-9]+(\\.[0-9]+){1,2}(-[a-z0-9]+)?$")
 
         /** 64 位小写 hex（sha256 / 证书指纹）。 */
@@ -92,7 +91,7 @@ data class VersionManifest(
         }
 
         /**
-         * 清单原始 JSON 的类型检查（必填字段必须在、类型必须与 一致）。
+         * 清单原始 JSON 的类型检查（必填字段必须在、类型必须与  一致）。
          *
          * 只检查会影响安全/比较的字段；`changelog` 有意宽松（字符串或字符串数组都收，
          * 见 [changelogLines]），`notes`/`publishedAt` 只做展示，也允许缺省。
@@ -143,8 +142,7 @@ data class VersionManifest(
             if (versionCode <= 0L) return null
             if (!VERSION_NAME_PATTERN.matches(versionName)) return null
 
-            // minSdk 在 是必填，但列「至少字段」时没列它；缺省按本项目 minSdk 处理：
-            // 发布方不写 = 不做额外限制（保守，不会误杀清单）。
+            // minSdk 为可选字段；发布方不写时不施加额外限制。
             val declaresMinSdk = minSdk
             if (declaresMinSdk != null && declaresMinSdk > UpdateConfig.PROJECT_MIN_SDK) return null
 
@@ -184,7 +182,7 @@ data class VersionManifest(
          *
          * 用 OkHttp 的 `HttpUrl` 解析（不是字符串 `startsWith`）：能挡住
          * `https://github.com.evil.com/...`、`https://github.com@evil.com/...` 这类伪装。
-         * 依据 白名单口径。
+         * 依据： 白名单口径。
          */
         private fun isAllowedDownloadUrl(url: String): Boolean {
             val parsed = url.toHttpUrlOrNull() ?: return false
@@ -197,8 +195,8 @@ data class VersionManifest(
          * `changelog` 归一化成纯文本行。
          *
          * 兼容两种写法（不因为发布脚本形状不同就整份清单失败）：
-         * - 字符串数组（定稿形状）；
-         * - 单条字符串（「changelog（字符串，可空）」）。
+         * - 字符串数组；
+         * - 单条字符串。
          * 其它形状/空串一律当「没有更新说明」，不影响清单其余字段生效。
          */
         private fun changelogLines(element: JsonElement?): List<String> = when (element) {
@@ -217,7 +215,7 @@ data class VersionManifest(
 /**
  * `version.json` 的线上形状（反序列化用）。
  *
- * 必填字段刻意**不给默认值**：缺字段 → 反序列化失败 → 整份清单拒绝（必填列）。
+ * 必填字段刻意**不给默认值**：缺字段 → 反序列化失败 → 整份清单拒绝（ 必填列）。
  * 可选字段给 null 默认值，由 [VersionManifest.parse] 统一归一化（DataStore 无 null 类型的问题
  * 不存在，这里只是解析）。
  */

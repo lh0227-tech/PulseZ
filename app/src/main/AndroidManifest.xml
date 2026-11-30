@@ -4,13 +4,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!--
-        语音输入的麦克风权限（v0.5.1）。
+        语音输入的麦克风权限（v0.5.1；、）。
 
         用途只有一个：把用户按住说话录下的音频转成文字（音频会发给你填的那家 AI 服务商做识别，
         与「识图会发图给服务商」同一性质）。系统录音 API 必须声明 RECORD_AUDIO 才能用。
 
         - 这是**运行时权限**：只在用户点语音按钮时才请求，不在启动/进聊天页时索取
-          （用户拒绝不影响打字聊天与其它功能；官方 App 的麦克风说明同此口径）；
+          （用户拒绝不影响打字聊天与其它功能；官方 App 的麦克风说明同此口径，）；
         - 本清单只新增这一条权限，不新增相机/存储/通知等任何其它权限；
         - 拒绝后仍可在系统设置里重新授予，App 不记录、不上传任何音频到 pulsez 自己的服务器
           （pulsez 没有服务器，只直连用户自己填的服务商）。
@@ -18,7 +18,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!--
-        自动朗读（系统 TTS）的引擎可见性声明（v0.5）。
+        自动朗读（系统 TTS）的引擎可见性声明（，）。
         Android 11+（targetSdk 30+）官方要求：用 TextToSpeech 的 App 必须在 <queries> 里声明
         TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE，否则可能绑不上系统 TTS 引擎。
         依据：https://developer.android.com/reference/android/speech/tts/TextToSpeech
@@ -44,13 +44,13 @@
         android:theme="@style/Theme.Pulsez">
 
         <!--
-            拍照用的 FileProvider（v0.5 识图）。
+            拍照用的 FileProvider（ 识图，）。
             - 只把 cacheDir/camera/ 暴露给系统相机（res/xml/file_paths.xml），不共享附件目录/filesDir；
             - authority 用 ${applicationId}.fileprovider：debug 变体的 applicationId 带 .debug，
               与 release 同装不冲突；
             - **不声明 CAMERA 权限**：用系统相机的 ACTION_IMAGE_CAPTURE/TakePicture 时，
               manifest 不声明 CAMERA 就不需要运行时权限；一旦声明反而必须申请，且破坏
-              "App 只有网络和麦克风两个权限"的隐私基线。
+              "App 只有网络和麦克风两个权限"的隐私基线（产品评审 B7）。
             依据：https://developer.android.com/training/secure-file-sharing/setup-sharing
             -->
         <provider
@@ -80,6 +80,16 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+
+            <!-- 系统分享：从别的 App（微信/QQ/文件管理等）把角色卡、角色包或世界书分享进来；不注册全局 .zip ACTION_VIEW -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="image/png" />
+                <data android:mimeType="application/json" />
             </intent-filter>
 
             <!-- 选中文字 → 处理文字 -->

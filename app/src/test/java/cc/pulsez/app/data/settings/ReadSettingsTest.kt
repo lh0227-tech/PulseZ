@@ -14,10 +14,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 自动朗读设置的默认值 / 持久化 / 首用标记。
+ * 自动朗读设置的默认值 / 持久化 / 首用标记（v0.5 WP13）。
  *
- * （开关默认关、语速 0.8–1.5、音色、首次说明）；
- * （首用提示只弹一次用 DataStore 标记，直接断言 DataStore）。
+ * 覆盖默认开关、语速范围、音色及首次说明状态的持久化行为。
  *
  * Robolectric + Preferences DataStore，离线，不依真机。
  */

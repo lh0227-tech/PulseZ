@@ -1,6 +1,7 @@
 package cc.pulsez.app.ui.chat
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
@@ -9,6 +10,17 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cc.pulsez.app.AppContainer
+import cc.pulsez.app.data.CardExportInput
+import cc.pulsez.app.data.CardExportOutcome
+import cc.pulsez.app.data.attachments.AttachmentStore
+import cc.pulsez.app.data.db.CharacterEntity
+import cc.pulsez.app.importer.CardImportParser
+import cc.pulsez.app.importer.CardParseOutcome
+import cc.pulsez.app.importer.CardSourceTypes
+import cc.pulsez.app.importer.CharsetDetector
+import cc.pulsez.app.mem.TokenEstimator
+import cc.pulsez.app.ui.copy.CardPackCopy
+import java.io.ByteArrayOutputStream
 import cc.pulsez.app.audio.AsrAvailability
 import cc.pulsez.app.audio.ReadPolicy
 import cc.pulsez.app.audio.VoiceInputEffect
@@ -23,6 +35,7 @@ import cc.pulsez.app.audio.VoiceRecorderStatus
 import cc.pulsez.app.core.AwakeningCommitResult
 import cc.pulsez.app.core.AwakeningStatus
 import cc.pulsez.app.core.CharacterAwakeningManager
+import cc.pulsez.app.core.ChatEngine
 import cc.pulsez.app.core.LatestReminder
 import cc.pulsez.app.core.UsageLimits
 import cc.pulsez.app.data.attachments.AttachmentErrorCodes
@@ -31,6 +44,9 @@ import cc.pulsez.app.data.db.AttachmentKind
 import cc.pulsez.app.data.db.AttachmentStatus
 import cc.pulsez.app.data.db.ImportSourceSessionEntity
 import cc.pulsez.app.data.db.MessageEntity
+import cc.pulsez.app.data.db.ScriptAiRoleMode
+import cc.pulsez.app.data.db.ScriptRetrievalMode
+import cc.pulsez.app.data.db.ScriptSectionMeta
 import cc.pulsez.app.data.repo.UsageCategory
 import cc.pulsez.app.data.settings.ImageEntryState
 import cc.pulsez.app.data.settings.Settings
@@ -43,6 +59,7 @@ import cc.pulsez.app.media.ImageErrorCodes
 import cc.pulsez.app.media.ImageMath
 import cc.pulsez.app.media.ImagePipeline
 import cc.pulsez.app.media.ImageProcessingException
+import cc.pulsez.app.mem.BatonPolicy
 import cc.pulsez.app.net.ApiError
 import cc.pulsez.app.net.ChatMessage
 import cc.pulsez.app.net.ChatRequest
@@ -52,13 +69,25 @@ import cc.pulsez.app.net.LlmEvent
 import cc.pulsez.app.net.LlmClient
 import cc.pulsez.app.net.UploadedFile
 import cc.pulsez.app.net.isDeepSeekEndpoint
+import cc.pulsez.app.script.ProtagonistCandidate
+import cc.pulsez.app.script.ScriptDocumentParser
+import cc.pulsez.app.script.ScriptImportException
+import cc.pulsez.app.script.ScriptImportProgress
+import cc.pulsez.app.script.ScriptProtagonistProber
+import cc.pulsez.app.script.ScriptSampleSource
+import cc.pulsez.app.script.ScriptSectionDraft
+import cc.pulsez.app.script.ScriptSectionMatchSource
+import cc.pulsez.app.script.ScriptSourceFormat
+import cc.pulsez.app.script.ScriptSplitter
+import cc.pulsez.app.script.TurnAdvanceOutcome
 import cc.pulsez.app.ui.copy.ChatActionCopy
 import cc.pulsez.app.ui.copy.ImageCopy
+import cc.pulsez.app.ui.copy.RoleplayCopy
 import cc.pulsez.app.ui.copy.VoiceCopy
 import cc.pulsez.app.util.Ids
 import cc.pulsez.app.wire.ErrorCopy
 import cc.pulsez.app.wire.Pricing
-import cc.pulsez.app.wire.ProtocolTag
+import cc.pulsez.app.wire.StreamingSuffixFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +98,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -90,7 +120,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A remote ID is reusable only when both sides carry the same known local credential binding.
- * Local HMAC bindings are specific to an endpoint and credential; DeepSeek Files API IDs belong to an account:
+ * 依据：local HMAC binding is specific to endpoint + credential; official Files API files belong to the account:
  * https://api-docs.deepseek.com/guides/files_api/
  */
 internal fun canReuseRemoteFile(
@@ -129,15 +159,15 @@ internal class MessageActionFence {
 }
 
 /**
- * 聊天页状态机（基线）。
+ * 聊天页状态机（M2 基线）。
  *
- * 这一版先跑通"发出去 → 流式回来 → 落库"，记忆与上下文组装在 接 mem-core。
+ * 这一版先跑通"发出去 → 流式回来 → 落库"，记忆与上下文组装在 M4 接 mem-core。
  * 关键约定：
  * - 停止生成 = cancel 协程，已生成内容保留；
  * - 失败不重发（避免重复计费），只给一次重试入口；
- * - AI 标识首次展示，用户收起后本次进程内不再展开（不可移除，见）。
+ * - AI 标识首次展示，用户收起后本次进程内不再展开（不可移除，见 ）。
  *
- * v0.5.0 识图：
+ * v0.5.0 识图（WP14）：
  * - 草稿 ≤3 张、串行压缩（互斥锁），准备中禁止发送；失败态不阻塞打字；
  * - 首次带图发送前弹一次说明（逐字 `ImageCopy`，非阻断，DataStore 标记）；
  * - 发送时把草稿绑定到刚落库的用户消息，`ChatEngine.prepare` 从 DB 读出当轮图；
@@ -150,12 +180,14 @@ class ChatViewModel(
     private val characterId: String,
     private val beforeLoadPublishForTest: (suspend () -> Unit)? = null,
     private val beforeLoadOlderPublishForTest: (suspend () -> Unit)? = null,
+    private val afterUpdateScriptRoleAndModeForTest: (suspend () -> Unit)? = null,
 ) : ViewModel() {
 
     /** Narrow offline seams for credential-swap and upload/clear race tests; production leaves these null. */
     internal var endpointSessionResolverForTest: (suspend () -> AppContainer.ChatEndpointSession?)? = null
     internal var fileUploaderForTest: (suspend (File, String, String) -> UploadedFile)? = null
     internal var beforePersistUploadedFileForTest: (suspend (String) -> Unit)? = null
+    internal var beforeGreetingUpdateForTest: (suspend (String) -> Unit)? = null
 
     data class UiState(
         val name: String = "",
@@ -170,19 +202,19 @@ class ChatViewModel(
         /**
          * 轻提示（非错误）：例如"这次没能联网，先按普通回答"。
          *
-         * 来源是 400 降级：请求带了联网工具被服务端拒绝，客户端已自动去掉 tools 重试成功，
+         * 来源是 F2 的 400 降级：请求带了联网工具被服务端拒绝，客户端已自动去掉 tools 重试成功，
          * 用户需要知道"这轮不是联网回答"。用中性色小字展示，不占用 [error]（红色错误行）。
          */
         val notice: String? = null,
         /**
-         * 创作模式是否开着（v0.4）。
+ * 创作模式是否开着。
          *
          * 进页时由 [load] 读一次设置填入（**不**每轮发送都读）；开着时聊天页顶栏显示「出戏」，
          * 点它走 [exitCreativeMode]。设置页改了开关后回到本页时，由 AppRoot 调用
          * [syncCreativeMode] 事件驱动同步一次。
          */
         val creativeMode: Boolean = false,
-        /** 还有更早的消息可以翻（v0.4 「查看更早」）。首屏 `tail(80)` 取满一页就为真。*/
+        /** 还有更早的消息可以翻（v0.4 D7⑤「查看更早」）。首屏 `tail(80)` 取满一页就为真。 */
         val hasMoreOlder: Boolean = false,
         /** 正在加载更早的一页：入口文字变「正在找…」并禁用，避免连点重复翻页。 */
         val loadingOlder: Boolean = false,
@@ -205,7 +237,7 @@ class ChatViewModel(
         val uploadingFiles: Boolean = false,
         /** 底部「拍照 / 从相册选 / 发文件」面板是否打开。 */
         val showImageSource: Boolean = false,
-        /** 首次带图发送前的说明弹窗（只弹一次，非阻断）。*/
+        /** 首次带图发送前的说明弹窗（只弹一次，非阻断）。 */
         val showImageIntro: Boolean = false,
         /**
          * v0.5.1 语音输入的全部 UI 状态（模式 / 录音 / 转写 / 权限 / 首用说明 / 转写插入）。
@@ -215,9 +247,128 @@ class ChatViewModel(
          */
         val voice: VoiceUiState = VoiceUiState(),
         val awakening: AwakeningUiState = AwakeningUiState(),
+        /** 当前对话的记忆长度覆盖档位（null = 跟随全局默认）。 */
+        val threadWindowTierOverride: Int? = null,
+        /** 当前全局记忆长度档位（用于展示「跟随默认」副文案与有效阈值判断）。 */
+        val globalWindowTier: Int = Settings.TIER_128K,
+        /** 当前开放段累计估算用量（与 `ChatEngine.batonIfDue` 同口径，用于判断是否提示归档）。 */
+        val openSegmentEstimatedTokens: Int = 0,
+        /** 当前单聊激活的剧本摘要（未载入剧本时为 null）。 */
+        val script: ScriptUiSummary? = null,
+        /** 目录预览与总纲三合一设置状态（导入待确认时非空）。 */
+        val scriptImportPreview: ScriptImportPreview? = null,
+        /** 剧本读取/切段失败时的可读错误提示。 */
+        val scriptError: String? = null,
+        /** 正在解析或保存剧本。 */
+        val scriptBusy: Boolean = false,
+        /** 流式解析与落盘实时进度（仅导入中非空）。 */
+        val scriptImportProgress: ScriptImportProgress? = null,
+        /** 顶部 2.5 秒渐消翻页轻提示。 */
+        val sceneAdvanceBanner: SceneAdvanceBanner? = null,
+        /** v0.9.0 角色卡背景图相对路径（`attachments/card_<charId>.jpg`，null = 无背景）。 */
+        val backgroundPath: String? = null,
+        /** v0.9.0 角色卡背景图本地绝对路径（null = 文件不存在或无背景）。 */
+        val backgroundFilePath: String? = null,
+        /** v0.9.0 背景图明暗缓存键。 */
+        val backgroundCacheKey: String? = null,
+        /** v0.9.0 当前角色背景图是否开启展示（默认开启，支持按角色关闭）。 */
+        val backgroundVisible: Boolean = true,
+        /** v0.9.0 背景图是否为深色（null = 尚未采样）。 */
+        val backgroundIsDark: Boolean? = null,
+        /** v0.9.0 备用开场白总数（<= 1 时无需显示切换）。 */
+        val greetingCount: Int = 0,
+        /** v0.9.0 当前选中的开场白索引（0-based）。 */
+        val greetingIndex: Int = 0,
+        /** v0.9.0 是否允许在首轮未发送用户消息前原地切换开场白。 */
+        val canCycleGreeting: Boolean = false,
+        /** v0.9.0 是否可兼容导出酒馆 `.png` 角色卡（存在本地封面原图时为 true）。 */
+        val canExportPngCard: Boolean = false,
+        /** v0.9.0 是否可导出独立世界书 `.json`。 */
+        val canExportWorldbook: Boolean = false,
+        /** v0.9.0 正在执行导出。 */
+        val exportBusy: Boolean = false,
+        /** 屏幕正中间入戏/出戏/互斥拦截渐消浮窗。 */
+        val roleplayToast: RoleplayToast? = null,
     ) {
         val isAwakening: Boolean get() = awakening.isAwakening
     }
+
+    data class ScriptUiSectionSummary(
+        val id: String,
+        val orderIndex: Int,
+        val title: String,
+        val charCount: Int,
+        val isOutline: Boolean,
+    )
+
+    data class ScriptProtagonistProbeState(
+        val round: Int = 0,
+        val isProbing: Boolean = false,
+        val candidates: List<ProtagonistCandidate> = emptyList(),
+        val seenNames: List<String> = emptyList(),
+        val manualInputExpanded: Boolean = false,
+    )
+
+    data class ScriptUiSummary(
+        val scriptId: String,
+        val title: String,
+        val currentSectionIndex: Int,
+        val totalScenes: Int,
+        val currentSectionTitle: String,
+        val autoAdvance: Boolean,
+        val turnsSinceAdvance: Int,
+        val extraOutline: String,
+        val outlineCharCount: Int,
+        val sections: List<ScriptUiSectionSummary>,
+        val retrievalMode: String = ScriptRetrievalMode.SCENE,
+        val aiRoleMode: String = ScriptAiRoleMode.KEEP_SELF,
+        val aiRoleName: String = "",
+        val userRoleName: String = "",
+        val sectionSearchQuery: String = "",
+        val filteredSections: List<ScriptUiSectionSummary>? = null,
+        val searchIncludeFuture: Boolean = false,
+        val searchMatchSources: Map<String, ScriptSectionMatchSource> = emptyMap(),
+        val isSearching: Boolean = false,
+    )
+
+    data class ScriptPreviewSection(
+        val orderIndex: Int,
+        val title: String,
+        val content: String = "",
+        val charCount: Int,
+        val isOutline: Boolean,
+        val id: String? = null,
+    )
+
+    data class ScriptImportPreview(
+        val title: String,
+        val sourceFileName: String?,
+        val sourceFormat: String,
+        val sections: List<ScriptPreviewSection>,
+        val extraOutline: String = "",
+        val totalChars: Int,
+        val outlineCharCount: Int,
+        val stagingScriptId: String? = null,
+        val retrievalMode: String = ScriptRetrievalMode.SCENE,
+        val aiRoleMode: String = ScriptAiRoleMode.KEEP_SELF,
+        val aiRoleName: String = "",
+        val userRoleName: String = "",
+        val probeState: ScriptProtagonistProbeState = ScriptProtagonistProbeState(),
+        val sectionSearchQuery: String = "",
+        val filteredSections: List<ScriptPreviewSection>? = null,
+        val searchMatchSources: Map<String, ScriptSectionMatchSource> = emptyMap(),
+        val isSearching: Boolean = false,
+    )
+
+    data class SceneAdvanceBanner(
+        val token: Long,
+        val message: String,
+    )
+
+    data class RoleplayToast(
+        val token: Long,
+        val message: String,
+    )
 
     /** The identity captured synchronously when the user starts one send. */
     private data class SendAttempt(
@@ -249,12 +400,18 @@ class ChatViewModel(
 
     private var threadId: String = ""
     private var segmentId: String = ""
+    private var loadedCharacter: CharacterEntity? = null
+    private var cardGreetings: List<String> = emptyList()
+    private var hasExplicitRoleplayOverride: Boolean = false
+    private var lastThinkingActive: Boolean = false
+    private var nextRoleplayToastToken: Long = 0L
+    private var loadJob: Job? = null
     private var streamJob: Job? = null
     private var awakeningJob: Job? = null
     private var reunionInProgress: Boolean = false
 
     /**
-     * 本 ViewModel 创建时的清空代际（v0.5.4 `）。
+     * 本 ViewModel 创建时的清空代际。
      *
      * `AppContainer.wipeEpoch` 一旦变大 = 用户在本 VM 存活期间**开始执行**清空所有数据
      * （代际在进入 clearAll 前自增，所以 clearAll 执行期间的迟到写入也会被挡住）：
@@ -272,7 +429,7 @@ class ChatViewModel(
     private var oldestId: String? = null
 
     /**
-     * 图片导入串行锁：最多 3 张也要一张一张压缩，避免峰值内存 ×3（研究 §2.3.3）。
+     * 图片导入串行锁：最多 3 张也要一张一张压缩，避免峰值内存 ×3（技术评审 B9、研究 §2.3.3）。
      * 用户连点相册「＋」时后一张排队，不会并发解码。
      */
     private val importMutex = Mutex()
@@ -287,6 +444,7 @@ class ChatViewModel(
     private var filePickerGeneration: Long = 0L
     private var nextOlderLoadId: Long = 0L
     private var activeOlderLoadId: Long? = null
+    private var nextSceneBannerToken: Long = 0L
     /** Accepted send identity is read by Room transaction callbacks running on IO. */
     private val activeSendTurnAttempt = AtomicReference<SendAttempt?>(null)
     /** Main-thread owner for Stop; callbacks only touch its atomic fence and stop bit. */
@@ -299,6 +457,12 @@ class ChatViewModel(
     private var messageActionJob: Job? = null
     private var regenerationRecovery: RegenerationRecovery? = null
     private var activeMessageFence: ActiveMessageFence? = null
+    private var scriptImportJob: Job? = null
+    private var scriptProbeJob: Job? = null
+    private var scriptPreviewSearchJob: Job? = null
+    private var scriptManageSearchJob: Job? = null
+    private var scriptManageSearchGeneration: Long = 0L
+    private val consumedScriptDraftPaths = mutableSetOf<String>()
 
     // ---------------------------------------------------------- v0.5.1 语音输入运行时
 
@@ -324,8 +488,7 @@ class ChatViewModel(
      * 用户此刻是否真的按着「按住说话」（按下 = true，松手/取消 = false）。
      *
      * 用途：录音启动是异步的（要读设置、算额度），若用户在这段间隙已经松手，就不能再开录音——
-     * 否则会变成「没按住却在录」，到 60 秒自停还会转写计费（` 同类风险，
-     * v0.5.1 送检前修复）。
+     * 否则会变成「没按住却在录」，到 60 秒自停还会转写计费。
      */
     private var voiceHoldActive: Boolean = false
 
@@ -339,8 +502,8 @@ class ChatViewModel(
     private var voiceHasMicrophone: Boolean = false
 
     init {
-        viewModelScope.launch { load() }
-        // v0.5.4 清空代际一变就取消在途生成（清空前发起的回复不得在清空后落库）。
+        loadJob = viewModelScope.launch { load() }
+        // v0.5.4 F02：清空代际一变就取消在途生成（清空前发起的回复不得在清空后落库）。
         // 本 VM 是 Activity 级、按角色缓存，清空后不一定立刻 onCleared —— 这一层是「主动停」，
         // 第二层是 `runTurn` 里的代际比对（应对「取消信号到写库之间」的窗口）。
         viewModelScope.launch {
@@ -361,17 +524,25 @@ class ChatViewModel(
     }
 
     /**
-     * 清空**开始执行**后收口本 VM 的在途生成（v0.5.4 代际在清空进入执行时自增，
+     * 清空**开始执行**后收口本 VM 的在途生成（v0.5.4 F02；代际在清空进入执行时自增，
      * 见 `AppContainer.notifyUserDataWiped` 与 `AppRoot.runClear`）。
      *
      * 只取消生成本身：清空会删库，正在跑的回复已经没有可写的父会话；已显示的旧消息由
-     * `AppRoot` 用清空 token 换全新 VM 负责。语音/图片等本机动作不在 范围（不写旧会话）。
+     * `AppRoot` 用清空 token 换全新 VM 负责。语音/图片等本机动作不在 F02 范围（不写旧会话）。
      */
     private fun cancelStreamForWipe() {
         regenerationRecovery = null
         activeMessageStreamActionId = null
         streamJob?.cancel()
         streamJob = null
+        scriptImportJob?.cancel()
+        scriptImportJob = null
+        scriptProbeJob?.cancel()
+        scriptProbeJob = null
+        scriptPreviewSearchJob?.cancel()
+        scriptPreviewSearchJob = null
+        scriptManageSearchJob?.cancel()
+        scriptManageSearchJob = null
         awakeningJob?.cancel()
         awakeningJob = null
         reunionInProgress = false
@@ -539,12 +710,12 @@ class ChatViewModel(
         return true
     }
 
-    /** 清空代际是否已不同于 [startEpoch]（v0.5.4 迟到写入判定）。*/
+    /** 清空代际是否已不同于 [startEpoch]（v0.5.4 F02 迟到写入判定）。 */
     private fun wipeChangedSince(startEpoch: Long): Boolean =
         container.wipeEpoch.value != startEpoch
 
     private suspend fun load() {
-        // v0.5.4 进页加载也可能与清空并发（先取到角色 → 清空删库 → 这里再 ensureThread
+        // v0.5.4 F02：进页加载也可能与清空并发（先取到角色 → 清空删库 → 这里再 ensureThread
         // 会给已删角色建一个孤儿会话）。写库前按代际收口；正常路径（没清空）恒为 false。
         val loadWipeEpoch = container.wipeEpoch.value
         val character = container.characters.get(characterId) ?: return
@@ -561,8 +732,12 @@ class ChatViewModel(
             .associateBy { it.segmentId }
         if (wipeChangedSince(loadWipeEpoch)) return
         // 创作模式：进页读一次当前开关；**不**在每轮发送时轮询设置。
-        // 设置通过 `Settings.creativeMode` 读取，并由 `SettingsStore` 保存。
+        // 依赖 WP9a 契约：`Settings.creativeMode` / `SettingsStore.setCreativeMode(...)`。
         val settings = container.settings.flow.first()
+        if (wipeChangedSince(loadWipeEpoch)) return
+        val openSegmentTokens = container.chat.openSegmentEstimatedTokens(thread.id)
+        if (wipeChangedSince(loadWipeEpoch)) return
+        val scriptSummary = withContext(Dispatchers.IO) { loadScriptUiSummary(thread.id) }
         if (wipeChangedSince(loadWipeEpoch)) return
         val attachments = liveMessageAttachments()
         beforeLoadPublishForTest?.invoke()
@@ -577,6 +752,42 @@ class ChatViewModel(
         oldestId = history.firstOrNull()?.message?.id
         val entry = settings.imageEntryState()
         val isDeepSeek = settings.isDeepSeekProvider()
+        loadedCharacter = character
+        lastThinkingActive = ChatEngine.isSessionThinkingActive(settings)
+        val effectiveRoleplay = ChatEngine.effectiveRoleplayEnabled(settings, characterId)
+        hasExplicitRoleplayOverride =
+            characterId in settings.roleplayEnabledIds || characterId in settings.roleplayDisabledIds
+        val bgPath = character.avatarUri?.trim()?.takeIf { it.isNotEmpty() && !it.contains("://") }
+        val bgFile = bgPath?.let { rel ->
+            AttachmentStore.installedOrNull()?.let { store ->
+                runCatching { store.path(rel) }.getOrNull()?.takeIf { f -> f.isFile && f.length() > 0L }
+            }
+        }
+        val bgCacheKey = bgPath?.let { "$characterId|$it" }
+        val bgVisible = bgFile != null && settings.isBackgroundVisibleFor(characterId)
+        val bgIsDark = bgCacheKey?.let { settings.backgroundLuminanceCache[it] }
+        val greetings = CardImportParser.extractGreetingsFromRawImported(
+            rawImported = character.rawImported,
+            charName = character.name,
+            userName = character.userName,
+        )
+        cardGreetings = greetings
+        val hasUserMessage = history.any { it.message.role == "user" }
+        val assistantMessages = history.filter { it.message.role == "assistant" && it.message.status == "OK" }
+        val greetingIdx = if (!hasUserMessage && greetings.size > 1 && assistantMessages.size == 1) {
+            greetings.indexOf(assistantMessages.first().message.content).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val canCycleGreeting = !hasUserMessage && greetings.size > 1 && assistantMessages.size <= 1
+        val decodedCard = if (character.sourceType in CardSourceTypes.ALL) {
+            CardImportParser.decodeStoredCardOrNull(character.rawImported)
+        } else {
+            null
+        }
+        val canExportWorldbook = (decodedCard?.characterBook?.entries?.isNotEmpty() == true) ||
+            (scriptSummary != null && scriptSummary.retrievalMode == ScriptRetrievalMode.LIBRARY)
+
         _state.value = _state.value.copy(
             name = character.name,
             messages = history.map {
@@ -587,7 +798,7 @@ class ChatViewModel(
                 )
             },
             ready = true,
-            creativeMode = settings.creativeMode,
+            creativeMode = effectiveRoleplay,
             imageInputVisible = entry != ImageEntryState.HIDDEN_OTHER_PROVIDER,
             imageInputEnabled = entry == ImageEntryState.ENABLED,
             fileInputEnabled = isDeepSeek,
@@ -595,6 +806,20 @@ class ChatViewModel(
             // 真正为空时 loadOlder 会立即把 hasMoreOlder 置 false（不重不漏由游标保证）。
             hasMoreOlder = history.size >= INITIAL_PAGE_SIZE,
             showAiBadge = !container.aiBadgeDismissed,
+            threadWindowTierOverride = thread.windowTierOverride,
+            globalWindowTier = settings.windowTier,
+            openSegmentEstimatedTokens = openSegmentTokens,
+            script = scriptSummary,
+            backgroundPath = bgPath,
+            backgroundFilePath = bgFile?.absolutePath,
+            backgroundCacheKey = bgCacheKey,
+            backgroundVisible = bgVisible,
+            backgroundIsDark = bgIsDark,
+            greetingCount = greetings.size,
+            greetingIndex = greetingIdx,
+            canCycleGreeting = canCycleGreeting,
+            canExportPngCard = bgFile != null,
+            canExportWorldbook = canExportWorldbook,
         )
         observeAwakening()
         // 一次性引导**不在进页时**出现：只有用户自己第一次操作「深度思考」开关时，
@@ -730,7 +955,7 @@ class ChatViewModel(
     }
 
     /**
-     * 「看看更早的」（v0.4）。
+     * 「看看更早的」（v0.4 D7⑤）。
      *
      * 用已加载的最早一条 `(segment ordinal, createdAt, id)` 做游标，向 DB 取更早的一页（60 条）并**前插**到
      * 消息列表头部；返回空表示到头了，`hasMoreOlder` 置 false（入口消失）。
@@ -766,7 +991,7 @@ class ChatViewModel(
                     .importSourcesForThread(loadThreadId)
                     .associateBy { it.segmentId }
                 beforeLoadOlderPublishForTest?.invoke()
-                // AppContainer.notifyUserDataWiped 在清空入口递增代际；分页、附件、导入来源是
+                // 依据：AppContainer.notifyUserDataWiped 在清空入口递增代际；分页、附件、导入来源是
                 // 分开的挂起读取，最终校验拒绝清空开始后读到的旧页写回 UI。
                 if (activeOlderLoadId != loadId) return@launch
                 if (threadId != loadThreadId) {
@@ -845,9 +1070,16 @@ class ChatViewModel(
         if (_state.value.isAwakening) return
         viewModelScope.launch {
             container.settings.setThinkingEnabled(enabled)
-            if (container.settings.consumeThinkingHint()) {
-                _state.value = _state.value.copy(thinkingHint = true)
-            }
+            val updated = container.settings.flow.first()
+            lastThinkingActive = ChatEngine.isSessionThinkingActive(updated)
+            hasExplicitRoleplayOverride =
+                characterId in updated.roleplayEnabledIds || characterId in updated.roleplayDisabledIds
+            val effectiveRoleplay = ChatEngine.effectiveRoleplayEnabled(updated, characterId)
+            val showHint = container.settings.consumeThinkingHint()
+            _state.value = _state.value.copy(
+                creativeMode = effectiveRoleplay,
+                thinkingHint = if (showHint) true else _state.value.thinkingHint,
+            )
         }
     }
 
@@ -864,35 +1096,94 @@ class ChatViewModel(
     /**
      * 「入戏」：一键开启创作模式（v0.6.9 WP-D）。
      *
-     * 顺序：**先落设置、再改内存状态**（与 [exitCreativeMode] 对称，兼容 AppRoot 的 `syncCreativeMode`）。
+     * 深度思考开启期间拒绝开启，不抹除底层入戏覆盖设置，并在屏幕正中间触发渐消提示。
+     * 顺序：**先落设置、再改内存状态**（与 [exitCreativeMode] 对称，兼容 AppRoot 的 `syncRoleplaySettings`）。
      * 依据：app/src/main/java/cc/pulsez/app/ui/chat/ChatViewModel.kt:585
      */
     fun enterCreativeMode() {
         viewModelScope.launch {
-            container.settings.setCreativeMode(true)
+            val settings = container.settings.flow.first()
+            lastThinkingActive = ChatEngine.isSessionThinkingActive(settings)
+            if (lastThinkingActive) {
+                _state.value = _state.value.copy(
+                    creativeMode = false,
+                    roleplayToast = RoleplayToast(
+                        token = nextRoleplayToastId(),
+                        message = RoleplayCopy.THINKING_BLOCKED,
+                    ),
+                )
+                return@launch
+            }
+            val character = loadedCharacter ?: withContext(Dispatchers.IO) {
+                container.characters.get(characterId)
+            }
+            if (isCardCharacter(character, settings)) {
+                container.settings.setRoleplayOverride(characterId, true)
+                hasExplicitRoleplayOverride = true
+            } else {
+                container.settings.setCreativeMode(true)
+            }
             _state.value = _state.value.copy(
                 creativeMode = true,
-                notice = ENTER_CREATIVE_MODE_NOTICE,
+                notice = clearLegacyCreativeNotice(_state.value.notice),
+                roleplayToast = RoleplayToast(
+                    token = nextRoleplayToastId(),
+                    message = RoleplayCopy.enteredToast(CREATIVE_TEMPERATURE),
+                ),
             )
         }
     }
 
     /**
-     * 「出戏」：一键关掉创作模式（v0.4）。
+ * 「出戏」：一键关掉创作模式。
      *
      * 顺序：**先落设置、再改内存状态**。反过来的话，用户出戏后马上杀掉 App 再进来，
-     * 设置里还是旧的 `true`，会又回到创作模式。落盘成功后给一条轻提示（中性色，
-     * 走既有 `notice` 通道，不作错误）；用户开始写下一句时 [onInputChange] 会照旧清掉它。
+     * 设置里还是旧的 `true`，会又回到创作模式。落盘成功后在屏幕正中间触发温度渐消浮窗。
      */
     fun exitCreativeMode() {
         viewModelScope.launch {
-            container.settings.setCreativeMode(false)
+            val settings = container.settings.flow.first()
+            lastThinkingActive = ChatEngine.isSessionThinkingActive(settings)
+            val character = loadedCharacter ?: withContext(Dispatchers.IO) {
+                container.characters.get(characterId)
+            }
+            if (isCardCharacter(character, settings)) {
+                container.settings.setRoleplayOverride(characterId, false)
+                hasExplicitRoleplayOverride = true
+            } else {
+                container.settings.setCreativeMode(false)
+            }
             _state.value = _state.value.copy(
                 creativeMode = false,
-                notice = EXIT_CREATIVE_MODE_NOTICE,
+                notice = clearLegacyCreativeNotice(_state.value.notice),
+                roleplayToast = if (lastThinkingActive) {
+                    _state.value.roleplayToast
+                } else {
+                    RoleplayToast(
+                        token = nextRoleplayToastId(),
+                        message = RoleplayCopy.exitedToast(DEFAULT_TEMPERATURE),
+                    )
+                },
             )
         }
     }
+
+    fun dismissRoleplayToast() {
+        if (_state.value.roleplayToast == null) return
+        _state.value = _state.value.copy(roleplayToast = null)
+    }
+
+    private fun nextRoleplayToastId(): Long {
+        nextRoleplayToastToken += 1L
+        return nextRoleplayToastToken
+    }
+
+    private fun clearLegacyCreativeNotice(current: String?): String? =
+        if (current == ENTER_CREATIVE_MODE_NOTICE || current == EXIT_CREATIVE_MODE_NOTICE) {
+            null
+        } else {
+            current
+        }
 
     /**
      * 设置页改了「创作模式」后回到本页：把页内状态同步成设置里的值。
@@ -902,8 +1193,1250 @@ class ChatViewModel(
      * 它是事件驱动的（由 AppRoot 观察设置流后调用），**不是**每轮发送都去读设置。
      */
     fun syncCreativeMode(enabled: Boolean) {
+        if (lastThinkingActive) {
+            if (_state.value.creativeMode) {
+                _state.value = _state.value.copy(creativeMode = false)
+            }
+            return
+        }
+        if (hasExplicitRoleplayOverride) return
         if (_state.value.creativeMode == enabled) return
         _state.value = _state.value.copy(creativeMode = enabled)
+    }
+
+    /**
+     * 同步全局设置变化（深度思考开关、端点、角色级/全局入戏覆盖）：
+     * 深度思考开启时强制生效态为 false（不抹除底层覆盖）；关闭深度思考后自动恢复原入戏覆盖。
+     */
+    fun syncRoleplaySettings(settings: Settings) {
+        lastThinkingActive = ChatEngine.isSessionThinkingActive(settings)
+        hasExplicitRoleplayOverride =
+            characterId in settings.roleplayEnabledIds || characterId in settings.roleplayDisabledIds
+        val effective = ChatEngine.effectiveRoleplayEnabled(settings, characterId)
+        if (_state.value.creativeMode == effective) return
+        _state.value = _state.value.copy(creativeMode = effective)
+    }
+
+    private fun isCardCharacter(character: CharacterEntity?, settings: Settings): Boolean =
+        (character?.sourceType in CardSourceTypes.ALL) ||
+            (characterId in settings.roleplayEnabledIds) ||
+            (characterId in settings.roleplayDisabledIds)
+
+    /** 全局记忆长度设置变化后同步到当前聊天页状态，避免切页回来显示过期默认档位。 */
+    fun syncGlobalWindowTier(tier: Int) {
+        if (_state.value.globalWindowTier == tier) return
+        _state.value = _state.value.copy(globalWindowTier = tier)
+    }
+
+    /** 打开「当前对话记忆长度」弹层前刷新当前开放段估算用量与最新设置。 */
+    fun refreshWindowTierSheet() {
+        val currentThreadId = threadId
+        val launchEpoch = wipeEpochAtCreation
+        viewModelScope.launch {
+            val settings = container.settings.flow.first()
+            if (wipeChangedSince(launchEpoch)) return@launch
+            val estimated = if (currentThreadId.isNotBlank()) {
+                container.chat.openSegmentEstimatedTokens(currentThreadId)
+            } else {
+                0
+            }
+            val threadOverride = if (currentThreadId.isNotBlank()) {
+                container.database.threadDao().byId(currentThreadId)?.windowTierOverride
+            } else {
+                _state.value.threadWindowTierOverride
+            }
+            if (wipeChangedSince(launchEpoch)) return@launch
+            _state.value = _state.value.copy(
+                globalWindowTier = settings.windowTier,
+                threadWindowTierOverride = threadOverride,
+                openSegmentEstimatedTokens = estimated,
+            )
+        }
+    }
+
+    /** 仅更新当前单聊对话的记忆长度覆盖值（`null` 表示跟随全局默认），不改动全局设置。 */
+    fun setThreadWindowTierOverride(tier: Int?) {
+        val currentThreadId = threadId
+        if (currentThreadId.isBlank()) return
+        val launchEpoch = wipeEpochAtCreation
+        viewModelScope.launch {
+            container.chat.setThreadWindowTierOverride(currentThreadId, tier)
+            if (wipeChangedSince(launchEpoch)) return@launch
+            _state.value = _state.value.copy(threadWindowTierOverride = tier)
+        }
+    }
+
+    // ---------------------------------------------------------------- 单聊专属剧本（v0.7.0）
+
+    fun parseScriptFile(
+        contentResolver: ContentResolver,
+        uri: Uri,
+        displayName: String? = null,
+    ) {
+        if (_state.value.scriptBusy) return
+        if (threadId.isBlank()) {
+            _state.value = _state.value.copy(scriptError = SCRIPT_SAVE_FAILED_ERROR)
+            return
+        }
+        val lowerName = displayName?.trim()?.lowercase().orEmpty()
+        val mime = runCatching { contentResolver.getType(uri)?.lowercase() }.getOrNull().orEmpty()
+        if (lowerName.endsWith(".json") || mime == "application/json") {
+            val actionWipeEpoch = container.wipeEpoch.value
+            scriptProbeJob?.cancel()
+            scriptProbeJob = null
+            scriptPreviewSearchJob?.cancel()
+            scriptPreviewSearchJob = null
+            _state.value = _state.value.copy(scriptBusy = true, scriptError = null, scriptImportProgress = null)
+            viewModelScope.launch {
+                val parsedWorldbook = withContext(Dispatchers.IO) {
+                    val resolvedName = displayName?.takeIf { it.isNotBlank() }
+                        ?: ScriptDocumentParser().queryDisplayName(contentResolver, uri)
+                    val bytes = runCatching {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                if (total + read > CardImportParser.MAX_JSON_FILE_BYTES) return@use null
+                                out.write(buf, 0, read)
+                                total += read
+                            }
+                            out.toByteArray()
+                        }
+                    }.getOrNull()
+                    if (bytes == null) {
+                        null to ScriptDocumentParser.MSG_READ_FAILED
+                    } else {
+                        val decoded = CharsetDetector.decode(bytes).text
+                        when (val outcome = CardImportParser.parseJsonTextOrNull(decoded)) {
+                            is CardParseOutcome.StandaloneWorldbook -> {
+                                buildWorldbookScriptPreview(outcome, resolvedName) to null
+                            }
+                            is CardParseOutcome.Error -> null to outcome.message
+                            else -> null to CardPackCopy.WORLDBOOK_EMPTY_ERROR
+                        }
+                    }
+                }
+                if (wipeChangedSince(actionWipeEpoch)) return@launch
+                val (preview, errorMsg) = parsedWorldbook
+                if (preview != null) {
+                    _state.value = _state.value.copy(
+                        scriptBusy = false,
+                        scriptError = null,
+                        scriptImportPreview = preview,
+                    )
+                } else {
+                    _state.value = _state.value.copy(
+                        scriptBusy = false,
+                        scriptError = errorMsg ?: CardPackCopy.WORLDBOOK_EMPTY_ERROR,
+                    )
+                }
+            }
+            return
+        }
+        launchStreamingScriptImport(
+            waitForReady = false,
+            resolveMeta = { parser ->
+                val resolvedFileName = withContext(Dispatchers.IO) {
+                    displayName?.takeIf { it.isNotBlank() } ?: parser.queryDisplayName(contentResolver, uri)
+                }
+                val declaredSize = withContext(Dispatchers.IO) {
+                    parser.queryDeclaredSize(contentResolver, uri)
+                } ?: -1L
+                resolvedFileName to declaredSize
+            },
+            openInputStream = {
+                contentResolver.openInputStream(uri)
+                    ?: throw ScriptImportException(
+                        cc.pulsez.app.script.ScriptParseErrorCode.READ_FAILED,
+                        ScriptDocumentParser.MSG_READ_FAILED,
+                    )
+            },
+        )
+    }
+
+    fun parseScriptDraftFile(
+        draftFile: File,
+        displayName: String? = null,
+    ) {
+        val pathKey = draftFile.absolutePath
+        val firstConsume = synchronized(consumedScriptDraftPaths) {
+            consumedScriptDraftPaths.add(pathKey)
+        }
+        if (!firstConsume) return
+        if (_state.value.scriptBusy) {
+            synchronized(consumedScriptDraftPaths) {
+                consumedScriptDraftPaths.remove(pathKey)
+            }
+            return
+        }
+        launchStreamingScriptImport(
+            waitForReady = true,
+            resolveMeta = {
+                val resolvedFileName = displayName?.takeIf { it.isNotBlank() } ?: draftFile.name
+                val declaredSize = withContext(Dispatchers.IO) {
+                    if (draftFile.isFile) draftFile.length() else -1L
+                }
+                resolvedFileName to declaredSize
+            },
+            openInputStream = {
+                if (!draftFile.isFile) {
+                    throw ScriptImportException(
+                        cc.pulsez.app.script.ScriptParseErrorCode.READ_FAILED,
+                        ScriptDocumentParser.MSG_READ_FAILED,
+                    )
+                }
+                draftFile.inputStream()
+            },
+            onCleanupDraft = {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { draftFile.delete() }
+                }
+            },
+        )
+    }
+
+    private fun launchStreamingScriptImport(
+        waitForReady: Boolean,
+        resolveMeta: suspend (ScriptDocumentParser) -> Pair<String?, Long>,
+        openInputStream: () -> java.io.InputStream,
+        onCleanupDraft: (suspend () -> Unit)? = null,
+    ) {
+        val actionWipeEpoch = container.wipeEpoch.value
+        scriptProbeJob?.cancel()
+        scriptProbeJob = null
+        scriptPreviewSearchJob?.cancel()
+        scriptPreviewSearchJob = null
+        _state.value = _state.value.copy(
+            scriptBusy = true,
+            scriptError = null,
+            scriptImportProgress = null,
+        )
+        scriptImportJob = viewModelScope.launch {
+            try {
+                if (waitForReady && threadId.isBlank()) {
+                    loadJob?.join()
+                }
+                if (wipeChangedSince(actionWipeEpoch)) return@launch
+                val currentThreadId = threadId
+                if (currentThreadId.isBlank()) {
+                    onCleanupDraft?.invoke()
+                    _state.value = _state.value.copy(
+                        scriptBusy = false,
+                        scriptImportProgress = null,
+                        scriptError = SCRIPT_SAVE_FAILED_ERROR,
+                    )
+                    return@launch
+                }
+                val parser = ScriptDocumentParser()
+                val (resolvedFileName, declaredSize) = resolveMeta(parser)
+                importScriptFromSource(
+                    currentThreadId = currentThreadId,
+                    actionWipeEpoch = actionWipeEpoch,
+                    resolvedFileName = resolvedFileName,
+                    declaredSize = declaredSize,
+                    parser = parser,
+                    openInputStream = openInputStream,
+                    onBeforePublishPreview = onCleanupDraft,
+                )
+            } catch (cancelled: CancellationException) {
+                if (!wipeChangedSince(actionWipeEpoch)) {
+                    _state.value = _state.value.copy(
+                        scriptBusy = false,
+                        scriptImportProgress = null,
+                    )
+                }
+                throw cancelled
+            } catch (e: ScriptImportException) {
+                onCleanupDraft?.invoke()
+                if (!wipeChangedSince(actionWipeEpoch)) {
+                    _state.value = _state.value.copy(
+                        scriptBusy = false,
+                        scriptImportProgress = null,
+                        scriptError = e.userMessage,
+                    )
+                }
+            } catch (_: OutOfMemoryError) {
+                onCleanupDraft?.invoke()
+                if (!wipeChangedSince(actionWipeEpoch)) {
+                    _state.value = _state.value.copy(
+                        scriptBusy = false,
+                        scriptImportProgress = null,
+                        scriptError = ScriptDocumentParser.MSG_CONTENT_TOO_LARGE,
+                    )
+                }
+            } catch (_: Throwable) {
+                onCleanupDraft?.invoke()
+                if (!wipeChangedSince(actionWipeEpoch)) {
+                    _state.value = _state.value.copy(
+                        scriptBusy = false,
+                        scriptImportProgress = null,
+                        scriptError = ScriptDocumentParser.MSG_READ_FAILED,
+                    )
+                }
+            } finally {
+                scriptImportJob = null
+                onCleanupDraft?.invoke()
+            }
+        }
+    }
+
+    private suspend fun importScriptFromSource(
+        currentThreadId: String,
+        actionWipeEpoch: Long,
+        resolvedFileName: String?,
+        declaredSize: Long,
+        parser: ScriptDocumentParser,
+        openInputStream: () -> java.io.InputStream,
+        onBeforePublishPreview: (suspend () -> Unit)? = null,
+    ) {
+        val importResult = container.scriptRepository.importScriptStreaming(
+            threadId = currentThreadId,
+            sourceFileName = resolvedFileName,
+            titleHint = resolvedFileName,
+            totalBytes = declaredSize,
+            declaredSizeBytes = declaredSize.takeIf { it >= 0L },
+            parser = parser,
+            openInputStream = openInputStream,
+            onProgress = { progress ->
+                _state.update { it.copy(scriptImportProgress = progress) }
+            },
+        )
+        if (wipeChangedSince(actionWipeEpoch)) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { container.scriptRepository.discardStagingScript(importResult.stagingScriptId) }
+            }
+            return
+        }
+        val metas = withContext(Dispatchers.IO) {
+            container.scriptRepository.getSectionMetas(importResult.stagingScriptId)
+        }
+        if (wipeChangedSince(actionWipeEpoch)) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { container.scriptRepository.discardStagingScript(importResult.stagingScriptId) }
+            }
+            return
+        }
+        onBeforePublishPreview?.invoke()
+        val outlineChars = metas.filter { it.isOutline }.sumOf { it.charCount }
+        val preview = ScriptImportPreview(
+            title = importResult.title,
+            sourceFileName = resolvedFileName,
+            sourceFormat = importResult.sourceFormat,
+            sections = metas.map { meta ->
+                ScriptPreviewSection(
+                    orderIndex = meta.orderIndex,
+                    title = meta.title,
+                    content = "",
+                    charCount = meta.charCount,
+                    isOutline = meta.isOutline,
+                    id = meta.id,
+                )
+            },
+            extraOutline = "",
+            totalChars = importResult.totalChars.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            outlineCharCount = outlineChars,
+            stagingScriptId = importResult.stagingScriptId,
+        )
+        _state.value = _state.value.copy(
+            scriptBusy = false,
+            scriptImportProgress = null,
+            scriptImportPreview = preview,
+            scriptError = null,
+        )
+        startProtagonistProbe(
+            preview = preview,
+            round = 1,
+            excludedNames = emptyList(),
+            actionWipeEpoch = actionWipeEpoch,
+        )
+    }
+
+    fun cancelScriptImport() {
+        scriptImportJob?.cancel()
+        scriptImportJob = null
+        scriptProbeJob?.cancel()
+        scriptProbeJob = null
+        scriptPreviewSearchJob?.cancel()
+        scriptPreviewSearchJob = null
+        scriptManageSearchJob?.cancel()
+        scriptManageSearchJob = null
+        _state.value = _state.value.copy(
+            scriptBusy = false,
+            scriptImportProgress = null,
+        )
+    }
+
+    fun parseScriptPastedText(title: String, rawText: String) {
+        if (_state.value.scriptBusy) return
+        if (rawText.isBlank()) {
+            _state.value = _state.value.copy(scriptError = SCRIPT_PASTE_EMPTY_ERROR)
+            return
+        }
+        if (rawText.length > ScriptDocumentParser.MAX_PASTE_CHARS) {
+            _state.value = _state.value.copy(scriptError = ScriptDocumentParser.MSG_CONTENT_TOO_LARGE)
+            return
+        }
+        val actionWipeEpoch = container.wipeEpoch.value
+        scriptProbeJob?.cancel()
+        scriptProbeJob = null
+        scriptPreviewSearchJob?.cancel()
+        scriptPreviewSearchJob = null
+        _state.value = _state.value.copy(scriptBusy = true, scriptError = null)
+        viewModelScope.launch {
+            var worldbookError: String? = null
+            val preview = withContext(Dispatchers.IO) {
+                if (rawText.trimStart().startsWith("{")) {
+                    when (val outcome = CardImportParser.parseJsonTextOrNull(rawText)) {
+                        is CardParseOutcome.StandaloneWorldbook -> {
+                            return@withContext buildWorldbookScriptPreview(
+                                outcome = outcome,
+                                sourceFileName = null,
+                                titleOverride = title.trim().takeIf { it.isNotEmpty() },
+                            )
+                        }
+                        is CardParseOutcome.Error -> {
+                            worldbookError = outcome.message
+                            return@withContext null
+                        }
+                        else -> Unit
+                    }
+                }
+                val normalized = ScriptDocumentParser.normalizeText(rawText)
+                val split = ScriptSplitter.split(
+                    rawText = normalized,
+                    titleHint = title.trim().takeIf { it.isNotEmpty() },
+                )
+                if (split.sections.isEmpty()) {
+                    null
+                } else {
+                    ScriptImportPreview(
+                        title = split.title,
+                        sourceFileName = null,
+                        sourceFormat = ScriptSourceFormat.PASTE.name,
+                        sections = split.sections.map { sec ->
+                            ScriptPreviewSection(
+                                orderIndex = sec.orderIndex,
+                                title = sec.title,
+                                content = sec.content,
+                                charCount = sec.charCount,
+                                isOutline = sec.isOutline,
+                            )
+                        },
+                        extraOutline = "",
+                        totalChars = split.totalChars,
+                        outlineCharCount = split.outlineChars,
+                    )
+                }
+            }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            if (preview == null) {
+                _state.value = _state.value.copy(
+                    scriptBusy = false,
+                    scriptError = worldbookError ?: ScriptDocumentParser.MSG_EMPTY,
+                )
+            } else {
+                _state.value = _state.value.copy(
+                    scriptBusy = false,
+                    scriptError = null,
+                    scriptImportPreview = preview,
+                )
+                if (preview.sourceFormat != "WORLDBOOK") {
+                    startProtagonistProbe(
+                        preview = preview,
+                        round = 1,
+                        excludedNames = emptyList(),
+                        actionWipeEpoch = actionWipeEpoch,
+                    )
+                }
+            }
+        }
+    }
+
+    fun togglePreviewOutline(index: Int) {
+        val preview = _state.value.scriptImportPreview ?: return
+        val updatedSections = preview.sections.map { sec ->
+            if (sec.orderIndex == index) sec.copy(isOutline = !sec.isOutline) else sec
+        }
+        val updatedFiltered = preview.filteredSections?.map { sec ->
+            if (sec.orderIndex == index) sec.copy(isOutline = !sec.isOutline) else sec
+        }
+        val outlineChars = updatedSections.filter { it.isOutline }.sumOf { it.charCount } +
+            preview.extraOutline.trim().length
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(
+                sections = updatedSections,
+                filteredSections = updatedFiltered,
+                outlineCharCount = outlineChars,
+            ),
+        )
+    }
+
+    fun updatePreviewExtraOutline(text: String) {
+        val preview = _state.value.scriptImportPreview ?: return
+        val outlineChars = preview.sections.filter { it.isOutline }.sumOf { it.charCount } +
+            text.trim().length
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(
+                extraOutline = text,
+                outlineCharCount = outlineChars,
+            ),
+        )
+    }
+
+    fun updatePreviewRetrievalMode(mode: String) {
+        val preview = _state.value.scriptImportPreview ?: return
+        val normalized = if (mode == ScriptRetrievalMode.LIBRARY) {
+            ScriptRetrievalMode.LIBRARY
+        } else {
+            ScriptRetrievalMode.SCENE
+        }
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(retrievalMode = normalized),
+        )
+    }
+
+    fun updatePreviewAiRoleMode(mode: String) {
+        val preview = _state.value.scriptImportPreview ?: return
+        val normalized = when (mode) {
+            ScriptAiRoleMode.PLAY_CHARACTER -> ScriptAiRoleMode.PLAY_CHARACTER
+            ScriptAiRoleMode.DIRECTOR -> ScriptAiRoleMode.DIRECTOR
+            else -> ScriptAiRoleMode.KEEP_SELF
+        }
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(aiRoleMode = normalized),
+        )
+    }
+
+    fun updatePreviewAiRoleName(name: String) {
+        val preview = _state.value.scriptImportPreview ?: return
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(aiRoleName = name),
+        )
+    }
+
+    fun updatePreviewUserRoleName(name: String) {
+        val preview = _state.value.scriptImportPreview ?: return
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(userRoleName = name),
+        )
+    }
+
+    fun selectProbedUserRole(name: String) {
+        val preview = _state.value.scriptImportPreview ?: return
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(userRoleName = name.trim()),
+        )
+    }
+
+    fun expandManualUserRoleInput() {
+        val preview = _state.value.scriptImportPreview ?: return
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(
+                probeState = preview.probeState.copy(manualInputExpanded = true),
+            ),
+        )
+    }
+
+    fun probeMoreProtagonists() {
+        val preview = _state.value.scriptImportPreview ?: return
+        val probe = preview.probeState
+        if (probe.isProbing || probe.round >= ScriptProtagonistProber.MAX_PROBE_ROUNDS) return
+        val nextRound = (probe.round + 1).coerceAtLeast(1)
+        val excluded = (probe.seenNames + probe.candidates.map { it.name })
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        startProtagonistProbe(
+            preview = preview,
+            round = nextRound,
+            excludedNames = excluded,
+            actionWipeEpoch = container.wipeEpoch.value,
+        )
+    }
+
+    fun searchPreviewSections(query: String) {
+        val preview = _state.value.scriptImportPreview ?: return
+        scriptPreviewSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _state.value = _state.value.copy(
+                scriptImportPreview = preview.copy(
+                    sectionSearchQuery = query,
+                    filteredSections = null,
+                    searchMatchSources = emptyMap(),
+                    isSearching = false,
+                ),
+            )
+            return
+        }
+        _state.value = _state.value.copy(
+            scriptImportPreview = preview.copy(
+                sectionSearchQuery = query,
+                isSearching = true,
+            ),
+        )
+        val stagingId = preview.stagingScriptId
+        val actionWipeEpoch = container.wipeEpoch.value
+        scriptPreviewSearchJob = viewModelScope.launch {
+            val (matched, sources) = if (!stagingId.isNullOrBlank()) {
+                val hits = withContext(Dispatchers.IO) {
+                    container.scriptRepository.searchSectionsByTitleAndContent(
+                        scriptId = stagingId,
+                        query = trimmed,
+                        maxOrderExclusive = null,
+                        limit = SECTION_SEARCH_LIMIT,
+                    )
+                }
+                val latestOutlineByOrder = _state.value.scriptImportPreview
+                    ?.sections
+                    ?.associate { it.orderIndex to it.isOutline }
+                    .orEmpty()
+                val sections = hits.map { hit ->
+                    val meta = hit.meta
+                    ScriptPreviewSection(
+                        orderIndex = meta.orderIndex,
+                        title = meta.title,
+                        content = "",
+                        charCount = meta.charCount,
+                        isOutline = latestOutlineByOrder[meta.orderIndex] ?: meta.isOutline,
+                        id = meta.id,
+                    )
+                }
+                val sourceMap = hits.associate { it.meta.id to it.matchSource }
+                sections to sourceMap
+            } else {
+                val fallback = _state.value.scriptImportPreview
+                    ?.sections
+                    ?.filter { it.title.contains(trimmed, ignoreCase = true) }
+                    ?.take(SECTION_SEARCH_LIMIT)
+                    .orEmpty()
+                fallback to emptyMap()
+            }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            val current = _state.value.scriptImportPreview ?: return@launch
+            if (current.stagingScriptId != stagingId || current.sectionSearchQuery.trim() != trimmed) {
+                return@launch
+            }
+            _state.value = _state.value.copy(
+                scriptImportPreview = current.copy(
+                    filteredSections = matched,
+                    searchMatchSources = sources,
+                    isSearching = false,
+                ),
+            )
+        }
+    }
+
+    private fun startProtagonistProbe(
+        preview: ScriptImportPreview,
+        round: Int,
+        excludedNames: List<String>,
+        actionWipeEpoch: Long,
+    ) {
+        if (round !in 1..ScriptProtagonistProber.MAX_PROBE_ROUNDS) return
+        scriptProbeJob?.cancel()
+        val targetStagingId = preview.stagingScriptId
+        val targetTitle = preview.title
+        val targetTotalChars = preview.totalChars
+        scriptProbeJob = viewModelScope.launch {
+            val client = runCatching { container.llmClient() }.getOrNull() ?: return@launch
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            val latestPreview = _state.value.scriptImportPreview ?: return@launch
+            if (latestPreview.stagingScriptId != targetStagingId ||
+                latestPreview.title != targetTitle ||
+                latestPreview.totalChars != targetTotalChars
+            ) {
+                return@launch
+            }
+            _state.value = _state.value.copy(
+                scriptImportPreview = latestPreview.copy(
+                    probeState = latestPreview.probeState.copy(isProbing = true),
+                ),
+            )
+            val settings = container.settings.flow.first()
+            val sampleSource = if (!targetStagingId.isNullOrBlank()) {
+                ScriptSampleSource.forRepository(container.scriptRepository, targetStagingId)
+            } else {
+                ScriptSampleSource.forInMemorySections(
+                    latestPreview.sections.map { sec ->
+                        ScriptSectionMeta(
+                            id = sec.id ?: "paste-${sec.orderIndex}",
+                            scriptId = "paste",
+                            orderIndex = sec.orderIndex,
+                            title = sec.title,
+                            charCount = sec.charCount,
+                            isOutline = sec.isOutline,
+                        ) to sec.content
+                    },
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                ScriptProtagonistProber
+                    .forClient(
+                        client = client,
+                        model = settings.chatModel,
+                        baseUrl = settings.chatBaseUrl,
+                    )
+                    .probe(
+                        source = sampleSource,
+                        round = round,
+                        excludedNames = excludedNames,
+                    )
+            }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            val currentPreview = _state.value.scriptImportPreview ?: return@launch
+            if (currentPreview.stagingScriptId != targetStagingId ||
+                currentPreview.title != targetTitle ||
+                currentPreview.totalChars != targetTotalChars
+            ) {
+                return@launch
+            }
+            val currentProbe = currentPreview.probeState
+            val updatedSeen = (currentProbe.seenNames + result.candidates.map { it.name })
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            val shouldExpandManual = currentProbe.manualInputExpanded ||
+                (result.round >= ScriptProtagonistProber.MAX_PROBE_ROUNDS && result.candidates.isEmpty())
+            _state.value = _state.value.copy(
+                scriptImportPreview = currentPreview.copy(
+                    probeState = currentProbe.copy(
+                        round = result.round,
+                        isProbing = false,
+                        candidates = result.candidates,
+                        seenNames = updatedSeen,
+                        manualInputExpanded = shouldExpandManual,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun dismissScriptPreview() {
+        scriptProbeJob?.cancel()
+        scriptProbeJob = null
+        scriptPreviewSearchJob?.cancel()
+        scriptPreviewSearchJob = null
+        val stagingId = _state.value.scriptImportPreview?.stagingScriptId
+        _state.value = _state.value.copy(
+            scriptImportPreview = null,
+            scriptError = null,
+        )
+        if (!stagingId.isNullOrBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { container.scriptRepository.discardStagingScript(stagingId) }
+            }
+        }
+    }
+
+    fun clearScriptError() {
+        if (_state.value.scriptError == null) return
+        _state.value = _state.value.copy(scriptError = null)
+    }
+
+    fun confirmImportScript() {
+        val preview = _state.value.scriptImportPreview ?: return
+        val currentThreadId = threadId
+        if (currentThreadId.isBlank() || preview.sections.isEmpty() || _state.value.scriptBusy) return
+        scriptProbeJob?.cancel()
+        scriptProbeJob = null
+        scriptPreviewSearchJob?.cancel()
+        scriptPreviewSearchJob = null
+        val actionWipeEpoch = container.wipeEpoch.value
+        _state.value = _state.value.copy(scriptBusy = true, scriptError = null)
+        viewModelScope.launch {
+            try {
+                val outlineSectionsChars = preview.sections.filter { it.isOutline }.sumOf { it.charCount }
+                val trimmedExtra = preview.extraOutline.trim()
+                val remainingBudget = (ScriptSplitter.OUTLINE_HARD_LIMIT_CHARS - outlineSectionsChars).coerceAtLeast(0)
+                val outlineOverflow = preview.outlineCharCount > ScriptSplitter.OUTLINE_HARD_LIMIT_CHARS
+                val finalExtraOutline = when {
+                    trimmedExtra.isEmpty() -> null
+                    trimmedExtra.length > remainingBudget ->
+                        truncateScriptTextSafe(trimmedExtra, remainingBudget).takeIf { it.isNotEmpty() }
+                    else -> trimmedExtra
+                }
+                val stagingId = preview.stagingScriptId
+                withContext(Dispatchers.IO) {
+                    if (!stagingId.isNullOrBlank()) {
+                        val outlineIds = preview.sections
+                            .filter { it.isOutline }
+                            .mapNotNull { it.id }
+                            .toSet()
+                        val activated = container.scriptRepository.activateStagingScript(
+                            threadId = currentThreadId,
+                            stagingScriptId = stagingId,
+                            title = preview.title,
+                            extraOutline = finalExtraOutline,
+                            retrievalMode = preview.retrievalMode,
+                            aiRoleMode = preview.aiRoleMode,
+                            aiRoleName = preview.aiRoleName,
+                            userRoleName = preview.userRoleName,
+                            outlineSectionIds = outlineIds,
+                            now = System.currentTimeMillis(),
+                        )
+                        checkNotNull(activated) { "staging script missing or invalid: $stagingId" }
+                    } else {
+                        container.scriptRepository.replaceScript(
+                            threadId = currentThreadId,
+                            title = preview.title,
+                            sourceFileName = preview.sourceFileName,
+                            sourceFormat = preview.sourceFormat,
+                            sections = preview.sections.map { sec ->
+                                ScriptSectionDraft(
+                                    title = sec.title,
+                                    content = sec.content,
+                                    isOutline = sec.isOutline,
+                                )
+                            },
+                            extraOutline = finalExtraOutline,
+                            autoAdvance = preview.retrievalMode != ScriptRetrievalMode.LIBRARY,
+                            retrievalMode = preview.retrievalMode,
+                            aiRoleMode = preview.aiRoleMode,
+                            aiRoleName = preview.aiRoleName,
+                            userRoleName = preview.userRoleName,
+                            now = System.currentTimeMillis(),
+                        )
+                    }
+                }
+                if (wipeChangedSince(actionWipeEpoch)) return@launch
+
+                val settings = container.settings.flow.first()
+                if (wipeChangedSince(actionWipeEpoch)) return@launch
+                val cardRole = isCardCharacter(loadedCharacter, settings)
+                val wasCreativeMode = if (cardRole) {
+                    settings.isRoleplayEnabledFor(characterId)
+                } else {
+                    settings.creativeMode
+                }
+                if (!wasCreativeMode) {
+                    if (cardRole) {
+                        container.settings.setRoleplayOverride(characterId, true)
+                        hasExplicitRoleplayOverride = true
+                    } else {
+                        container.settings.setCreativeMode(true)
+                    }
+                }
+                if (wipeChangedSince(actionWipeEpoch)) return@launch
+                val summary = withContext(Dispatchers.IO) { loadScriptUiSummary(currentThreadId) }
+                if (wipeChangedSince(actionWipeEpoch)) return@launch
+
+                val baseNotice = when {
+                    preview.sourceFormat == "WORLDBOOK" -> CardPackCopy.WORLDBOOK_STANDALONE_IMPORTED
+                    !wasCreativeMode -> SCRIPT_LOADED_AUTO_CREATIVE_NOTICE
+                    else -> SCRIPT_LOADED_ALREADY_CREATIVE_NOTICE
+                }
+                val finalNotice = if (outlineOverflow) {
+                    "$baseNotice$SCRIPT_OUTLINE_TRUNCATED_SUFFIX"
+                } else {
+                    baseNotice
+                }
+                val canExportWorldbook = _state.value.canExportWorldbook ||
+                    (summary?.retrievalMode == ScriptRetrievalMode.LIBRARY)
+                val thinkingActive = ChatEngine.isSessionThinkingActive(settings)
+                lastThinkingActive = thinkingActive
+                _state.value = _state.value.copy(
+                    script = summary,
+                    scriptImportPreview = null,
+                    scriptError = null,
+                    scriptBusy = false,
+                    creativeMode = !thinkingActive,
+                    canExportWorldbook = canExportWorldbook,
+                    notice = finalNotice,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                if (!wipeChangedSince(actionWipeEpoch)) {
+                    _state.value = _state.value.copy(
+                        scriptBusy = false,
+                        scriptError = SCRIPT_SAVE_FAILED_ERROR,
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleAutoAdvance(enabled: Boolean) {
+        val currentScript = _state.value.script ?: return
+        val currentThreadId = threadId.takeIf { it.isNotBlank() } ?: return
+        val actionWipeEpoch = container.wipeEpoch.value
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                container.scriptRepository.setAutoAdvance(currentScript.scriptId, enabled)
+            }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            val refreshed = withContext(Dispatchers.IO) { loadScriptUiSummary(currentThreadId) }
+                ?.let { preserveActiveManageSearch(it) }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            _state.value = _state.value.copy(script = refreshed)
+        }
+    }
+
+    fun jumpToSection(index: Int) {
+        val currentScript = _state.value.script ?: return
+        val currentThreadId = threadId.takeIf { it.isNotBlank() } ?: return
+        if (index !in 0 until currentScript.totalScenes) return
+        scriptManageSearchGeneration += 1L
+        scriptManageSearchJob?.cancel()
+        scriptManageSearchJob = null
+        val includeFuture = currentScript.searchIncludeFuture
+        val actionWipeEpoch = container.wipeEpoch.value
+        viewModelScope.launch {
+            val updatedDoc = withContext(Dispatchers.IO) {
+                container.scriptRepository.jumpToSection(currentScript.scriptId, index)
+            } ?: return@launch
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            // 跳幕后自动清空搜索词与过滤结果，让目录恢复完整状态并定位到目标幕。
+            val refreshed = withContext(Dispatchers.IO) { loadScriptUiSummary(currentThreadId) }
+                ?.copy(
+                    searchIncludeFuture = includeFuture,
+                    sectionSearchQuery = "",
+                    filteredSections = null,
+                    searchMatchSources = emptyMap(),
+                    isSearching = false,
+                )
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            val bannerMessage = formatManualJumpBannerMessage(
+                sectionTitle = refreshed?.currentSectionTitle,
+                ordinalOneBased = updatedDoc.currentSectionIndex + 1,
+                totalScenes = refreshed?.totalScenes ?: currentScript.totalScenes,
+            )
+            _state.value = _state.value.copy(
+                script = refreshed,
+                sceneAdvanceBanner = SceneAdvanceBanner(
+                    token = nextBannerToken(),
+                    message = bannerMessage,
+                ),
+            )
+        }
+    }
+
+    fun goToPreviousSection() {
+        val current = _state.value.script ?: return
+        if (current.currentSectionIndex > 0) {
+            jumpToSection(current.currentSectionIndex - 1)
+        }
+    }
+
+    fun goToNextSection() {
+        val current = _state.value.script ?: return
+        if (current.currentSectionIndex + 1 < current.totalScenes) {
+            jumpToSection(current.currentSectionIndex + 1)
+        }
+    }
+
+    fun toggleSectionOutline(sectionId: String) {
+        val currentScript = _state.value.script ?: return
+        val currentThreadId = threadId.takeIf { it.isNotBlank() } ?: return
+        val target = currentScript.sections.firstOrNull { it.id == sectionId } ?: return
+        val nextOutline = !target.isOutline
+        val actionWipeEpoch = container.wipeEpoch.value
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                container.scriptRepository.setSectionOutline(sectionId, nextOutline)
+            }
+            if (!updated || wipeChangedSince(actionWipeEpoch)) return@launch
+            val refreshed = withContext(Dispatchers.IO) { loadScriptUiSummary(currentThreadId) }
+                ?.let { summary ->
+                    preserveActiveManageSearch(summary, toggledSectionId = sectionId, nextOutline = nextOutline)
+                }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            _state.value = _state.value.copy(script = refreshed)
+        }
+    }
+
+    fun updateExtraOutline(text: String) {
+        val currentScript = _state.value.script ?: return
+        val currentThreadId = threadId.takeIf { it.isNotBlank() } ?: return
+        val actionWipeEpoch = container.wipeEpoch.value
+        viewModelScope.launch {
+            val outlineSectionsChars = currentScript.sections.filter { it.isOutline }.sumOf { it.charCount }
+            val trimmed = text.trim()
+            val remainingBudget = (ScriptSplitter.OUTLINE_HARD_LIMIT_CHARS - outlineSectionsChars).coerceAtLeast(0)
+            val truncated = trimmed.length > remainingBudget
+            val finalExtra = when {
+                trimmed.isEmpty() -> null
+                truncated -> truncateScriptTextSafe(trimmed, remainingBudget).takeIf { it.isNotEmpty() }
+                else -> trimmed
+            }
+            withContext(Dispatchers.IO) {
+                container.scriptRepository.updateExtraOutline(currentScript.scriptId, finalExtra)
+            }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            val refreshed = withContext(Dispatchers.IO) { loadScriptUiSummary(currentThreadId) }
+                ?.let { preserveActiveManageSearch(it) }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            _state.value = _state.value.copy(
+                script = refreshed,
+                notice = if (truncated) SCRIPT_EXTRA_OUTLINE_TRUNCATED_NOTICE else SCRIPT_EXTRA_OUTLINE_SAVED_NOTICE,
+            )
+        }
+    }
+
+    fun updateScriptRoleAndMode(
+        retrievalMode: String,
+        aiRoleMode: String,
+        aiRoleName: String,
+        userRoleName: String,
+    ) {
+        val currentScript = _state.value.script ?: return
+        val currentThreadId = threadId.takeIf { it.isNotBlank() } ?: return
+        val actionWipeEpoch = container.wipeEpoch.value
+        scriptManageSearchJob?.cancel()
+        scriptManageSearchJob = null
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                container.scriptRepository.updateScriptRoleAndMode(
+                    scriptId = currentScript.scriptId,
+                    retrievalMode = retrievalMode,
+                    aiRoleMode = aiRoleMode,
+                    aiRoleName = aiRoleName,
+                    userRoleName = userRoleName,
+                )
+            }
+            afterUpdateScriptRoleAndModeForTest?.invoke()
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            val summary = withContext(Dispatchers.IO) { loadScriptUiSummary(currentThreadId) }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            val refreshed = if (summary == null) {
+                null
+            } else {
+                val latestBeforeSearch = _state.value.script
+                val latestQuery = latestBeforeSearch?.sectionSearchQuery.orEmpty()
+                val latestIncludeFuture = latestBeforeSearch?.searchIncludeFuture ?: false
+                if (latestQuery.isBlank()) {
+                    summary.copy(
+                        sectionSearchQuery = latestQuery,
+                        filteredSections = null,
+                        searchIncludeFuture = latestIncludeFuture,
+                        searchMatchSources = emptyMap(),
+                        isSearching = false,
+                    )
+                } else {
+                    val gen = scriptManageSearchGeneration
+                    val maxOrderExclusive = resolveManageSearchMaxOrderExclusive(summary, latestIncludeFuture)
+                    val (filtered, sources) = withContext(Dispatchers.IO) {
+                        searchScriptUiSections(summary.scriptId, latestQuery.trim(), maxOrderExclusive)
+                    }
+                    if (wipeChangedSince(actionWipeEpoch)) return@launch
+                    val latestAfterSearch = _state.value.script
+                    if (scriptManageSearchGeneration == gen &&
+                        latestAfterSearch?.scriptId == summary.scriptId &&
+                        latestAfterSearch.sectionSearchQuery == latestQuery &&
+                        latestAfterSearch.searchIncludeFuture == latestIncludeFuture
+                    ) {
+                        scriptManageSearchJob?.cancel()
+                        scriptManageSearchJob = null
+                        summary.copy(
+                            sectionSearchQuery = latestQuery,
+                            filteredSections = filtered,
+                            searchIncludeFuture = latestIncludeFuture,
+                            searchMatchSources = sources,
+                            isSearching = false,
+                        )
+                    } else {
+                        preserveActiveManageSearch(summary)
+                    }
+                }
+            }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            _state.value = _state.value.copy(
+                script = refreshed,
+                notice = SCRIPT_ROLE_MODE_SAVED_NOTICE,
+            )
+        }
+    }
+
+    fun setManageSearchIncludeFuture(includeFuture: Boolean) {
+        val currentScript = _state.value.script ?: return
+        if (currentScript.searchIncludeFuture == includeFuture) return
+        if (currentScript.sectionSearchQuery.isBlank()) {
+            scriptManageSearchGeneration += 1L
+            scriptManageSearchJob?.cancel()
+            scriptManageSearchJob = null
+            _state.value = _state.value.copy(
+                script = currentScript.copy(searchIncludeFuture = includeFuture),
+            )
+            return
+        }
+        searchManageSections(currentScript.sectionSearchQuery, includeFuture = includeFuture)
+    }
+
+    fun searchManageSections(
+        query: String,
+        includeFuture: Boolean = _state.value.script?.searchIncludeFuture ?: false,
+    ) {
+        val currentScript = _state.value.script ?: return
+        val expectedGen = ++scriptManageSearchGeneration
+        scriptManageSearchJob?.cancel()
+        scriptManageSearchJob = null
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _state.value = _state.value.copy(
+                script = currentScript.copy(
+                    sectionSearchQuery = query,
+                    filteredSections = null,
+                    searchIncludeFuture = includeFuture,
+                    searchMatchSources = emptyMap(),
+                    isSearching = false,
+                ),
+            )
+            return
+        }
+        _state.value = _state.value.copy(
+            script = currentScript.copy(
+                sectionSearchQuery = query,
+                searchIncludeFuture = includeFuture,
+                isSearching = true,
+            ),
+        )
+        val scriptId = currentScript.scriptId
+        val maxOrderExclusive = resolveManageSearchMaxOrderExclusive(currentScript, includeFuture)
+        val actionWipeEpoch = container.wipeEpoch.value
+        scriptManageSearchJob = viewModelScope.launch {
+            val (matched, sources) = withContext(Dispatchers.IO) {
+                searchScriptUiSections(scriptId, trimmed, maxOrderExclusive)
+            }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            if (scriptManageSearchGeneration != expectedGen) return@launch
+            val latestScript = _state.value.script ?: return@launch
+            if (latestScript.scriptId != scriptId ||
+                latestScript.sectionSearchQuery.trim() != trimmed ||
+                latestScript.searchIncludeFuture != includeFuture
+            ) {
+                return@launch
+            }
+            _state.value = _state.value.copy(
+                script = latestScript.copy(
+                    filteredSections = matched,
+                    searchMatchSources = sources,
+                    isSearching = false,
+                ),
+            )
+        }
+    }
+
+    private fun resolveManageSearchMaxOrderExclusive(
+        summary: ScriptUiSummary,
+        includeFuture: Boolean,
+    ): Int? {
+        val isLibrary = summary.retrievalMode == ScriptRetrievalMode.LIBRARY
+        return if (isLibrary || includeFuture) null else summary.currentSectionIndex + 1
+    }
+
+    private fun preserveActiveManageSearch(
+        summary: ScriptUiSummary,
+        toggledSectionId: String? = null,
+        nextOutline: Boolean? = null,
+    ): ScriptUiSummary {
+        val latest = _state.value.script ?: return summary
+        if (latest.scriptId != summary.scriptId) return summary
+        val updatedFiltered = if (toggledSectionId != null && nextOutline != null) {
+            latest.filteredSections?.map { sec ->
+                if (sec.id == toggledSectionId) sec.copy(isOutline = nextOutline) else sec
+            }
+        } else {
+            latest.filteredSections
+        }
+        return summary.copy(
+            sectionSearchQuery = latest.sectionSearchQuery,
+            filteredSections = updatedFiltered,
+            searchIncludeFuture = latest.searchIncludeFuture,
+            searchMatchSources = latest.searchMatchSources,
+            isSearching = latest.isSearching,
+        )
+    }
+
+    private suspend fun searchScriptUiSections(
+        scriptId: String,
+        trimmedQuery: String,
+        maxOrderExclusive: Int?,
+    ): Pair<List<ScriptUiSectionSummary>, Map<String, ScriptSectionMatchSource>> {
+        val hits = container.scriptRepository.searchSectionsByTitleAndContent(
+            scriptId = scriptId,
+            query = trimmedQuery,
+            maxOrderExclusive = maxOrderExclusive,
+            limit = SECTION_SEARCH_LIMIT,
+        )
+        val sections = hits.map { hit ->
+            val sec = hit.meta
+            ScriptUiSectionSummary(
+                id = sec.id,
+                orderIndex = sec.orderIndex,
+                title = sec.title,
+                charCount = sec.charCount,
+                isOutline = sec.isOutline,
+            )
+        }
+        val sources = hits.associate { it.meta.id to it.matchSource }
+        return sections to sources
+    }
+
+    fun deleteScript() {
+        val currentThreadId = threadId.takeIf { it.isNotBlank() } ?: return
+        scriptManageSearchJob?.cancel()
+        scriptManageSearchJob = null
+        val actionWipeEpoch = container.wipeEpoch.value
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                container.scriptRepository.deleteScript(currentThreadId)
+            }
+            if (wipeChangedSince(actionWipeEpoch)) return@launch
+            _state.value = _state.value.copy(
+                script = null,
+                sceneAdvanceBanner = null,
+                notice = SCRIPT_DELETED_NOTICE,
+            )
+        }
+    }
+
+    fun dismissSceneAdvanceBanner() {
+        if (_state.value.sceneAdvanceBanner == null) return
+        _state.value = _state.value.copy(sceneAdvanceBanner = null)
+    }
+
+    private fun nextBannerToken(): Long {
+        nextSceneBannerToken += 1L
+        return nextSceneBannerToken
+    }
+
+    private suspend fun loadScriptUiSummary(targetThreadId: String): ScriptUiSummary? {
+        val doc = container.scriptRepository.getScript(targetThreadId) ?: return null
+        val metas = container.scriptRepository.getSectionMetas(doc.id)
+        if (metas.isEmpty()) return null
+        val clampedIndex = doc.currentSectionIndex.coerceIn(0, metas.lastIndex)
+        val currentSection = metas.firstOrNull { it.orderIndex == clampedIndex } ?: metas[clampedIndex]
+        val extra = doc.extraOutline.orEmpty()
+        val outlineChars = metas.filter { it.isOutline }.sumOf { it.charCount } + extra.trim().length
+        return ScriptUiSummary(
+            scriptId = doc.id,
+            title = doc.title,
+            currentSectionIndex = clampedIndex,
+            totalScenes = metas.size,
+            currentSectionTitle = currentSection.title,
+            autoAdvance = doc.autoAdvance,
+            turnsSinceAdvance = doc.turnsSinceAdvance,
+            extraOutline = extra,
+            outlineCharCount = outlineChars,
+            sections = metas.map { sec ->
+                ScriptUiSectionSummary(
+                    id = sec.id,
+                    orderIndex = sec.orderIndex,
+                    title = sec.title,
+                    charCount = sec.charCount,
+                    isOutline = sec.isOutline,
+                )
+            },
+            retrievalMode = doc.retrievalMode,
+            aiRoleMode = doc.aiRoleMode,
+            aiRoleName = doc.aiRoleName.orEmpty(),
+            userRoleName = doc.userRoleName.orEmpty(),
+        )
     }
 
     /**
@@ -1014,7 +2547,7 @@ class ChatViewModel(
                     resolvedFileName = fileName
                     resolvedMime = mime
                     resolvedPurpose = purpose
-                    // FilesClient.maxBytesForFile follows the official per-file category limits.
+                    // 依据：FilesClient.maxBytesForFile follows the official per-file category limits.
                     val maxBytes = FilesClient.maxBytesForFile(fileName, mime)
                     val declaredSize = metadata.sizeBytes
                     if (declaredSize != null && declaredSize > maxBytes) {
@@ -1275,7 +2808,7 @@ class ChatViewModel(
      * 把草稿列表里 [id] 的那一项替换成 [transform] 的结果。
      *
      * @return false = 列表里已经没有这个 id（用户在处理过程中删掉了占位）；调用方据此决定
-     *   是否回收刚导入的附件（` 不能静默丢弃结果留下孤儿）。
+     *   是否回收刚导入的附件（不能静默丢弃结果留下孤儿）。
      */
     private fun replaceDraft(id: String, transform: (DraftImage) -> DraftImage): Boolean {
         val snapshot = _state.value
@@ -1290,11 +2823,11 @@ class ChatViewModel(
      * 删掉一张草稿。
      *
      * 已落盘（READY / FAILED）的要同时软删 DB 行 + 删文件，否则会留下永不被引用的活附件
-     * （只能等启动孤儿清理，白占空间；启动清理的 keep 集合包含活行，见）。
+     * （只能等启动孤儿清理，白占空间；启动清理的 keep 集合包含活行，见 S1）。
      * 准备中的没有 DB 行，从列表移除即可；导入完成时 [replaceDraft] 返回 false，那里会
      * 把刚落的行/文件回收（[startImport]）。
      *
-     * 依据：` （草稿/失败态附件永久孤儿）。
+     * 草稿/失败态附件不能留下永久孤儿。
      */
     fun removeDraft(id: String) {
         val target = _state.value.drafts.firstOrNull { it.id == id } ?: return
@@ -1363,7 +2896,7 @@ class ChatViewModel(
                     val applied = replaceDraft(placeholderId) {
                         DraftImage(id = ready.id, localPath = ready.localPath, status = DraftStatus.READY)
                     }
-                    // 处理期间用户删掉了占位：刚建的行/文件没人接收，回滚掉（同 [startImport]）。
+                    // 处理期间用户删掉了占位：刚建的行/文件没人接收，回滚掉（同 [startImport]，S1）。
                     if (!applied) {
                         withContext(Dispatchers.IO) {
                             runCatching {
@@ -1441,7 +2974,7 @@ class ChatViewModel(
         if (snapshot.isAwakening) return
         if (!snapshot.voice.visible) return
         if (snapshot.voice.mode == ComposerMode.VOICE) return
-        // 开始语音交互前先停掉自动朗读（停止条件：TTS 与麦克风不抢音频焦点）。
+        // 开始语音交互前先停掉自动朗读（ 停止条件：TTS 与麦克风不抢音频焦点）。
         container.reader.stop()
         _state.value = snapshot.copy(
             notice = null,
@@ -1527,12 +3060,12 @@ class ChatViewModel(
     }
 
     /**
-     * 上滑「松手取消」状态上报（v0.5.2）。
+     * 上滑「松手取消」状态上报。
      *
      * `ChatComponents` 的手势事件循环**同步**调用（按下起逐帧上报，松手时回 false）；
      * ViewModel 是权威状态，[finishVoiceRecording] 收尾时按它判定丢弃（[VoiceFinishPolicy]）。
      * 不做 phase 过滤：录音启动是异步的，按下后「启动窗口内快速上滑」也必须被记住，
-     * 否则会显示「松手取消」却仍上传（` B）。
+     * 否则会显示「松手取消」却仍上传。
      */
     fun onVoiceSlideCancelArmedChange(armed: Boolean) {
         val snapshot = _state.value
@@ -1544,7 +3077,7 @@ class ChatViewModel(
     private fun resetVoiceSlideCancelArmed() = onVoiceSlideCancelArmedChange(false)
 
     /**
-     * TalkBack / 开关控制的替代路径：点按开始、再点结束（` 的无障碍要求）。
+     * TalkBack / 开关控制的替代路径：点按开始、再点结束。
      *
      * 触摸屏主路径仍是「按住说话」；这里只服务无法按住的无障碍操作。它是唯一允许「点一下就开始录音」
      * 的入口——因为读屏用户没法同时按住和操作按钮，所以做成显式的开始/结束两个动作；
@@ -1564,8 +3097,8 @@ class ChatViewModel(
      * 失败行「再试一次」：清掉错误、回到「按住说话」就绪态，**由用户重新按住**才开始录音。
      *
      * 不在点击时直接开录音：点一下不等于按住（用户没有可松手的目标，也没法松开结束录音），
-     * 会重演「没按住却在录 + 60 秒自停后转写计费」（与 是同一类问题，
-     * v0.5.1 送检前统一按「必须用户再次按住」处理）。不自动重试的既定口径不变：
+     * 会重演「没按住却在录 + 60 秒自停后转写计费」（与  是同一类问题，
+ * 按「必须用户再次按住」处理。不自动重试的既定口径不变：
      * 这里不发任何转写请求，只有下一次按住才会有新的一次录音。
      */
     fun onVoiceRetry(permissionGranted: Boolean) {
@@ -1585,7 +3118,6 @@ class ChatViewModel(
      *
      * **不自动录音**：用户点按钮时已经松手，自动录会变成「没按住却在录」，60 秒自停后还会转写计费。
      * 说明/授权流程结束后只回到「按住说话」就绪态并给一条轻提示，等用户自己再按住
-     * （依据 v0.5.1 送检前修复）。
      */
     fun onVoiceIntroConfirm(permissionGranted: Boolean) {
         if (!_state.value.voice.showIntro) return
@@ -1624,7 +3156,6 @@ class ChatViewModel(
      *
      * 允许：记住已授权，状态机回 Idle（**不开始录音**），给一条轻提示等用户自己按住。
      * 授权弹窗期间用户早就松手了，自动开录音会变成「没按住却在录」，60 秒自停后还会转写计费
-     * （依据 v0.5.1 送检前修复）。
      *
      * 拒绝：不崩、不重复弹系统框，只保留「去系统设置 / 先打字」两条出路。
      */
@@ -1715,7 +3246,7 @@ class ChatViewModel(
      * 已授权 → 回「按住说话」就绪态并提示；未请求 → 弹 App 内权限说明；被拒 → 给出路。
      *
      * 判定本身收在纯函数 [VoiceEntryFlowPolicy]（JVM 可测，且它的返回值里根本没有「开始录音」这一支）。
-     * 依据 （用户点「开始/允许」时已松手，自动录音会变成没按住却在录）。
+     * 依据：（用户点「开始/允许」时已松手，自动录音会变成没按住却在录）。
      */
     private fun finishVoiceEntryFlow(permissionGranted: Boolean) {
         when (VoiceEntryFlowPolicy.next(permissionGranted, voicePermissionState)) {
@@ -1763,7 +3294,7 @@ class ChatViewModel(
     /**
      * 开始录音：再用**最新设置**复算一次门禁 + 额度（说明弹窗停留期间用户可能去改了上限）。
      *
-     * v0.5.2 门禁必须与 `asrClient()` 同一口径（DeepSeek + 绑定成立 + 密文可读），
+     * v0.5.2 W1b：门禁必须与 `asrClient()` 同一口径（DeepSeek + 绑定成立 + 密文可读），
      * 不能只看 `hasChatKey`；脏绑定/密文丢失时在**开始录音前**拦住，不等到转写才落
      * `SERVICE_UNSUPPORTED`。可用性由 [AppContainer.voiceAvailability] 现读（比本函数拿到的
      * 设置快照更新）；`settings` 形参保留给额度判定。
@@ -1788,7 +3319,7 @@ class ChatViewModel(
                 return@launch
             }
             // 异步启动期间用户可能已经松手/取消：这时不能再开录音，否则会变成「没按住却在录」，
-            // 到 60 秒自停还会转写计费（同类风险）。回到就绪态等用户再按。
+            // 到 60 秒自停还会转写计费（ 同类风险）。回到就绪态等用户再按。
             if (!voiceHoldActive) {
                 showReadyForHold(VoiceCopy.READY_TO_HOLD)
                 return@launch
@@ -1847,7 +3378,6 @@ class ChatViewModel(
     private suspend fun startVoiceRecording() {
         // 松手/取消可能排在 START_RECORDING 副作用之前处理：状态机已离开录音态或手指已抬起时，
         // 不要真的去开麦克风（否则会留下一个没人停的录音，到 60 秒自停）。
-        // 依据 同类风险，v0.5.1 送检前修复。
         if (voiceMachine.state.value != VoiceInputState.Recording || !voiceHoldActive) {
             // 状态机可能已经被「收尾/取消」改了，这里不再改状态，只确保麦克风没开。
             return
@@ -1904,7 +3434,7 @@ class ChatViewModel(
         if (voiceFinishStarted) return
         if (voiceMachine.state.value != VoiceInputState.Recording) return
         voiceFinishStarted = true
-        // 05 收尾判定（` A）：界面已显示「松手取消」时，60 秒自停 /
+        // 界面已显示「松手取消」时，60 秒自停 /
         // 松手收尾一律丢弃——不上传、不计费、删临时音频；先判 armed 再考虑「到最长了」提示。
         // 无条件按 armed 判定（不只 autoStopped），让松手路径与自停路径同一口径。
         if (VoiceFinishPolicy.shouldDiscard(_state.value.voice.slideCancelArmed)) {
@@ -1943,12 +3473,12 @@ class ChatViewModel(
     }
 
     /**
-     * 已 armed（界面显示「松手取消」）时丢弃本次录音（v0.5.2）。
+     * 已 armed（界面显示「松手取消」）时丢弃本次录音。
      *
      * 删除依赖 `dispatchVoice(Cancel)` 派生的 `CANCEL_RECORDING_DISCARD` 效果：
      * `VoiceRecorder.cancel()` 会停麦克风并删掉已写的临时 WAV（60 秒自停时文件已在录音器手里，
      * 调 `stop()` 取结果再删反而多一次「取到结果」的窗口）。此刻 `voicePendingFile` 还是 null，
-     * **不要**在这里误调 `deletePendingVoiceFile()`（` A）。
+     * **不要**在这里误调 `deletePendingVoiceFile()`。
      */
     private fun discardArmedVoiceRecording() {
         cancelVoiceWatcher()
@@ -1966,8 +3496,8 @@ class ChatViewModel(
      *
      * 隐私：音频只是临时文件，转写结束（无论成败）立刻删；本方法不打日志、不打印转写文本。
      * 记账：优先用服务端返回的 `duration_ms`，缺失/非法时回退**函数开头保存的局部**录音时长
-     * `durationMs`（v0.5.2禁止读已清零的 `voicePendingDurationMs`）；只加钱、不加消息条数
-     *（`UsageCategory.VOICE`，` 同口径）。
+     * `durationMs`（禁止读已清零的 `voicePendingDurationMs`）；只加钱、不加消息条数
+     *（`UsageCategory.VOICE`）。
      */
     private suspend fun transcribeVoiceRecording() {
         val file = voicePendingFile
@@ -1984,7 +3514,7 @@ class ChatViewModel(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             // 06 修正：`runCatching` 会把 `settings.flow.first()` 的取消信号一起吞掉，
             // 页面离开就被误报成 SERVICE_UNSUPPORTED 失败。取消必须原样上抛、音频照删
-            //（` C「取消不弹失败」）。
+            // 取消不应显示成服务失败。
             VoiceRecorderFiles.deleteQuietly(file)
             throw cancelled
         } catch (_: Throwable) {
@@ -1999,7 +3529,7 @@ class ChatViewModel(
             )
             return
         }
-        // v0.5.5 转写是网络请求，本身可能跨「清空所有数据」。记账代际必须在**请求发起前**
+        // v0.5.5 Q54-06：转写是网络请求，本身可能跨「清空所有数据」。记账代际必须在**请求发起前**
         // 捕获（而不是记账函数入口/协程内部现取），否则「清空前发起的转写、清空后才返回」或
         // 「记账任务排队期间清空」都会把清空前的预估费用写回已清的账本。
         val transcribeWipeEpoch = container.wipeEpoch.value
@@ -2045,8 +3575,8 @@ class ChatViewModel(
      *
      * 用 App 级作用域：即使转写刚完成页面就被销毁，这一笔也要落下去（会不会重复记：一次转写只调一次）。
      *
-     * **v0.5.5 **：这条 App 级写入可能在「清空所有数据」（含 `UsageStore.clear()`）之后才真正
-     * 执行，把清空前的预估费用重新写回统计（证据）。因此块内**写库前**用
+     * **v0.5.5 Q54-06**：这条 App 级写入可能在「清空所有数据」（含 `UsageStore.clear()`）之后才真正
+     * 执行，把清空前的预估费用重新写回统计（第三方报告 Q54-06；证据 E07）。因此块内**写库前**用
      * 发起转写时的代际复核，变了就整笔丢弃。不能在这里现取当前代际——现取永远等于自己。
      *
      * @param startWipeEpoch 发起这次转写时的清空代际（默认当前值，仅为兼容非转写调用）。
@@ -2057,7 +3587,7 @@ class ChatViewModel(
     ) {
         val cost = Pricing.asrEstimateYuan(durationMs)
         container.appScope.launch {
-            // v0.5.5 调度窗口内可能出现清空；命中就不写，避免旧费用在已清账本里复活。
+            // v0.5.5 Q54-06：调度窗口内可能出现清空；命中就不写，避免旧费用在已清账本里复活。
             if (wipeChangedSince(startWipeEpoch)) return@launch
             runCatching { container.usage.record(cost, 0.0, UsageCategory.VOICE) }
         }
@@ -2194,7 +3724,7 @@ class ChatViewModel(
                 notice = null,
             )
         }
-        // 发送新消息会停止上一轮仍在读取的回复。
+         // 发送新消息 = 停掉上一轮还在读的回复（停止条件）。
         // 放在最前面：即使这轮被花费上限拦住、没真正发出去，也已经不需要继续读了。
         container.reader.stop()
 
@@ -2257,8 +3787,7 @@ class ChatViewModel(
             return
         }
 
-        // 0) 花费上限（缺陷）：无图也查；带图再查一次
-        //    （`「图片附件发送前再检一次」——带图更贵，别在最后一步漏）。
+        // 0) 花费上限：无图也查；带图再查一次（带图更贵，别在最后一步漏）。
         val firstUsageLimitMessage = usageLimitMessage(current)
         if (!isCurrentSendAttempt(attempt)) {
             invalidateSendAttempt(attempt)
@@ -2280,7 +3809,7 @@ class ChatViewModel(
                 invalidateSendAttempt(attempt)
                 return
             }
-            // 体积上限 的可触发口径（单图 >2MB / 合计 >8MB），不再用永不触发的 48MiB。
+            // 体积上限：B9 的可触发口径（单图 >2MB / 合计 >8MB），不再用永不触发的 48MiB。
             // 文件大小要读盘：切 IO，别在发送主线程上做文件 IO。
             val sizes = withContext(Dispatchers.IO) {
                 readyDrafts.map { container.attachmentStore.sizeOf(it.localPath) }
@@ -2752,25 +4281,25 @@ class ChatViewModel(
         }
         val deepSeek = isDeepSeekEndpoint(session.baseUrl)
         val thinking = deepSeek && turnSettings.thinkingEnabled
+        val roleplayEnabled = !thinking && turnSettings.isRoleplayEnabledFor(characterId)
         val request = ChatRequest(
             model = prepared.model,
             messages = prepared.messages,
-            temperature = if (turnSettings.creativeMode) CREATIVE_TEMPERATURE else DEFAULT_TEMPERATURE,
+            temperature = if (roleplayEnabled) CREATIVE_TEMPERATURE else DEFAULT_TEMPERATURE,
             topP = DEFAULT_TOP_P,
             stream = true,
             // 思考开着要给足输出空间：默认 800 会被思考内容吃光、正文变空；
             // 创作模式非思考放宽到 8,192，让角色能把画面感和剧情展开。
             maxTokens = when {
                 thinking -> THINKING_MAX_TOKENS
-                turnSettings.creativeMode -> CREATIVE_MAX_TOKENS
+                roleplayEnabled -> CREATIVE_MAX_TOKENS
                 else -> DEFAULT_MAX_TOKENS
             },
-            // 思考 / 联网搜索是 DeepSeek 私有能力：只有 DeepSeek 端点才发这些字段，
-            // 其它服务商保持"不传"的原行为，避免 400 或假开关。
+            // 思考与联网搜索字段按当前 deepSeek 条件和设置状态传递。
             thinking = if (deepSeek) thinking else null,
             // 思考强度用设置页的值（低/高/极高，默认低）；只在 thinking=enabled 时下发。
             reasoningEffort = turnSettings.reasoningEffort,
-            // 联网搜索与图片**不互斥**；服务端若 400，
+            // D9：联网搜索与图片**不互斥**（plan v2「不阻断」）；服务端若 400，
             // 失败分支会用 ImageCopy.SEARCH_CONFLICT 提示"可以先把搜索关掉再试"。
             webSearch = deepSeek && turnSettings.webSearchEnabled,
             // DeepSeek 网页阅读：`readUrl = deepSeek && (webSearchEnabled || 消息含 http/https URL)`。
@@ -2783,15 +4312,14 @@ class ChatViewModel(
             (acceptedSendAttempt != null && !isCurrentAcceptedSend(acceptedSendAttempt))
         ) return
 
-        val buffer = StringBuilder()
+        val filter = StreamingSuffixFilter()
         // 思考增量单独累积：不进正文。
         val reasoningBuffer = StringBuilder()
         var finished = false
         client.stream(request).collect { event ->
             when (event) {
                 is LlmEvent.Delta -> {
-                    buffer.append(event.text)
-                    updateAssistant(assistantId, ProtocolTag.stripPartial(buffer.toString()))
+                    updateAssistant(assistantId, filter.onDelta(event.text))
                 }
                 is LlmEvent.Reasoning -> {
                     reasoningBuffer.append(event.text)
@@ -2802,15 +4330,15 @@ class ChatViewModel(
                 }
                 is LlmEvent.Finished -> {
                     finished = true
-                    // v0.5.4 第一层收口：流结束时清空已发生 → 这条回复一律丢弃。
+                    // v0.5.4 F02 第一层收口：流结束时清空已发生 → 这条回复一律丢弃。
                     // 不 append（不往已删 thread 写孤儿行）、不记 usage、不写索引、不朗读、
                     // 不跑后台维护；连 UI 状态也不必再改（AppRoot 已用 wipeToken 换新 VM）。
                     if (wipeChangedSince(wipeEpoch)) {
                         _state.value = _state.value.copy(streaming = false)
                         return@collect
                     }
-                    val parsed = ProtocolTag.parse(buffer.toString())
-                    var finalText = parsed.text.trim()
+                    val filterResult = filter.finish()
+                    var finalText = filterResult.cleanText
                     // 本地危机兜底：不阻断对话，但该轮必须出现"找个人聊聊/专业帮助"
                     val recentUser = _state.value.messages
                         .filter { it.role == "user" }
@@ -2822,7 +4350,7 @@ class ChatViewModel(
                     // 再给现实资源；CONCERN 句不受影响；依然**不阻断**（不锁输入、不停服务）。
                     cc.pulsez.app.compliance.CrisisDetector.fallbackLine(
                         level = level,
-                        creativeMode = _state.value.creativeMode,
+                        creativeMode = roleplayEnabled,
                     )?.let { line ->
                         if (!finalText.contains("找个人聊聊") &&
                             !finalText.contains("联系人") &&
@@ -2833,7 +4361,7 @@ class ChatViewModel(
                     }
                     val citationsJson = CitationCodec.encode(event.citations)
                     // 正文为空（只有思考/协议标签）时不落库，也就不索引：
-                    // 没有 assistant 消息就没有可写的 messageId。
+                    // 没有 assistant 消息就没有可写的 messageId（v0.4）。
                     if (preservedAssistant != null && finalText.isEmpty()) {
                         restoreRegeneratedAssistant(
                             assistantId,
@@ -2851,7 +4379,7 @@ class ChatViewModel(
                         // NonCancellable protects only this transaction/result handoff; the callbacks
                         // still abort on stop/wipe before commit. Keep it as the sole context element
                         // and switch to IO inside, per Kotlin coroutine guidance.
-                        // Coroutine context documentation: https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-context.html
+                        // 依据：https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-context.html
                         withContext(NonCancellable) {
                             val committed = withContext(Dispatchers.IO) {
                                 container.chat.replaceAssistantReplyWithPropagation(
@@ -2860,7 +4388,7 @@ class ChatViewModel(
                                     oldMessageId = replaceAssistantDbId,
                                     text = finalText,
                                     tokens = finalText.length / 2 + 4,
-                                    emotion = parsed.emotion,
+                                    emotion = filterResult.emotion,
                                     usageIn = event.usage?.promptTokens,
                                     usageOut = event.usage?.completionTokens,
                                     reasoningContent = event.reasoningContent,
@@ -2898,28 +4426,9 @@ class ChatViewModel(
                         )
                         return@collect
                     }
-                    if (replacement != null) {
-                        messageActionId?.let(::clearMessageFence)
-                        updateAssistant(assistantId, finalText)
-                        finishAssistantUi(
-                            assistantId = assistantId,
-                            dbId = replacement.message.id,
-                            citations = event.citations,
-                            combinedReasoning = ReasoningRestore.combine(
-                                event.reasoningContent,
-                                event.serverToolCallsJson,
-                            ),
-                        )
-                        _state.value = _state.value.copy(
-                            streaming = false,
-                            error = if (event.truncated) "回答到一半断了。已经写出来的还在这里。" else null,
-                            notice = if (event.webSearchDropped) WEB_SEARCH_FALLBACK_NOTICE else null,
-                        )
-                        clearRegenerationRecovery(messageActionId)
-                        clearActiveMessageStream(messageActionId)
-                    }
                     val assistantRow = if (finalText.isNotEmpty()) {
                         if (replacement != null) {
+                            updateAssistant(assistantId, finalText)
                             replacement.message
                         } else {
                             updateAssistant(assistantId, finalText)
@@ -2930,7 +4439,7 @@ class ChatViewModel(
                                         segmentId = segmentId,
                                         text = finalText,
                                         tokens = finalText.length / 2 + 4,
-                                        emotion = parsed.emotion,
+                                        emotion = filterResult.emotion,
                                         usageIn = event.usage?.promptTokens,
                                         usageOut = event.usage?.completionTokens,
                                         reasoningContent = event.reasoningContent,
@@ -2952,7 +4461,7 @@ class ChatViewModel(
                             // ordinary sends remain cancellable. The in-transaction epoch gate
                             // decides whether either path may write. NonCancellable is the only
                             // outer context element, with IO switched inside as Kotlin documents.
-                            // Coroutine context documentation: https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-context.html
+                            // 依据：https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-context.html
                             val appended = if (messageActionFence != null) {
                                 withContext(NonCancellable) {
                                     appendAssistantRow().also { messageActionFence.complete() }
@@ -2968,31 +4477,70 @@ class ChatViewModel(
                     } else {
                         null
                     }
-                    if (replacement == null) {
-                        finishAssistantUi(
-                            assistantId = assistantId,
-                            dbId = assistantRow?.id,
-                            citations = event.citations,
-                            combinedReasoning = ReasoningRestore.combine(
-                                event.reasoningContent,
-                                event.serverToolCallsJson,
-                            ),
-                        )
-                        _state.value = _state.value.copy(
-                            streaming = false,
-                            error = if (event.truncated) "回答到一半断了。已经写出来的还在这里。" else null,
-                            // F2 降级成功的轻提示：这轮本来想联网，服务端不接受，已按普通回答重发成功。
-                            notice = if (event.webSearchDropped) WEB_SEARCH_FALLBACK_NOTICE else null,
-                        )
-                        clearRegenerationRecovery(messageActionId)
-                        clearActiveMessageStream(messageActionId)
+                    var refreshedScript = _state.value.script
+                    var newSceneBanner: SceneAdvanceBanner? = null
+                    if (finalText.isNotBlank() &&
+                        assistantRow != null &&
+                        !wipeChangedSince(wipeEpoch) &&
+                        prepared.scriptId != null &&
+                        prepared.scriptSectionIndex != null
+                    ) {
+                        val outcome = withContext(NonCancellable) {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    container.scriptRepository.recordTurnResult(
+                                        scriptId = prepared.scriptId,
+                                        expectedSectionIndex = prepared.scriptSectionIndex,
+                                        assistantMessageId = assistantRow.id,
+                                        sceneAdvanceTriggered = filterResult.sceneAdvanceTriggered,
+                                        isRegenerate = (replaceAssistantDbId != null),
+                                        now = System.currentTimeMillis(),
+                                    )
+                                }.getOrNull()
+                            }
+                        }
+                        if (!wipeChangedSince(wipeEpoch)) {
+                            runCatching {
+                                withContext(Dispatchers.IO) { loadScriptUiSummary(threadId) }
+                            }.onSuccess { refreshedScript = it }
+                            if (outcome is TurnAdvanceOutcome.Advanced) {
+                                newSceneBanner = SceneAdvanceBanner(
+                                    token = nextBannerToken(),
+                                    message = formatSceneAdvanceBannerMessage(
+                                        sectionTitle = outcome.newSection.title,
+                                        ordinalOneBased = outcome.newSection.orderIndex + 1,
+                                        totalScenes = outcome.totalSections,
+                                    ),
+                                )
+                            }
+                        }
                     }
-                    // 自动朗读只读「刚完成的这条」最终回复，流式过程中不朗读。
+                    if (wipeChangedSince(wipeEpoch)) return@collect
+                    finishAssistantUi(
+                        assistantId = assistantId,
+                        dbId = assistantRow?.id,
+                        citations = event.citations,
+                        combinedReasoning = ReasoningRestore.combine(
+                            event.reasoningContent,
+                            event.serverToolCallsJson,
+                        ),
+                    )
+                    _state.value = _state.value.copy(
+                        streaming = false,
+                        error = if (event.truncated) "回答到一半断了。已经写出来的还在这里。" else null,
+                        // F2 降级成功的轻提示：这轮本来想联网，服务端不接受，已按普通回答重发成功。
+                        notice = if (event.webSearchDropped) WEB_SEARCH_FALLBACK_NOTICE else null,
+                        script = refreshedScript,
+                        sceneAdvanceBanner = newSceneBanner ?: _state.value.sceneAdvanceBanner,
+                    )
+                    clearRegenerationRecovery(messageActionId)
+                    clearActiveMessageStream(messageActionId)
+                    // 自动朗读：只读「刚完成的这条」最终回复，流式过程中绝不读。
                     // 放在正文定稿、危机兜底句追加之后：读到的就是用户看到的全文。
                     maybeAutoRead(finalText)
                     // 记账与后台维护：不阻塞 UI
                     container.appScope.launch {
-                        // v0.5.4 第二层收口：从「Finished 处理完」到「本协程真正开始」之间还有
+                        // v0.5.4 F02 第二层收口：从「Finished 处理完」到「本协程真正开始」之间还有
                         // 调度窗口，可能刚好被清空；这里再比对一次代际，命中就整块丢弃
                         // （不记 usage、不写索引、不跑维护——否则用量页会重新出现清空前的花费）。
                         if (wipeChangedSince(wipeEpoch)) return@launch
@@ -3000,13 +4548,13 @@ class ChatViewModel(
                         // 用 `prepared.imageCount`：当轮 + 最近 1 个带图轮的图**每轮都会重新计费**
                         // ，只按当轮 draft 数会低估图片花费。
                         runCatching { container.engine.recordUsage(prepared.model, event.usage, prepared.imageCount) }
-                        // v0.5.5 recordUsage 是挂起点（DataStore 写），期间可能完成清空；
+                        // v0.5.5 Q54-03：recordUsage 是挂起点（DataStore 写），期间可能完成清空；
                         // 挂起返回后必须用**同一份**代际再复核一次，命中就整块丢弃。
                         // 修复前这里没有复核，且下面的 indexTurn 在 ChatEngine 内部重新取样当前代际
                         // （清空后的新代际），于是清空前的旧正文仍被写成 chunk/chunk_term
-                        //（证据）。
+                        //（第三方报告 Q54-03；证据 E07）。
                         if (wipeChangedSince(wipeEpoch)) return@launch
-                        // 索引一轮对话：chunk.messageIds 写两条消息 id，供删除传播用。
+                        // 索引一轮对话：chunk.messageIds 写两条消息 id，供删除传播（D7①）用。
                         // 没有 assistant 消息（正文为空未落库）就跳过索引，避免写出空的 messageIds；
                         // 记账与维护保持原样，不受这轮是否落库影响。
                         assistantRow?.let { aiRow ->
@@ -3018,13 +4566,13 @@ class ChatViewModel(
                                     assistantText = finalText,
                                     userMessageId = userRow.id,
                                     assistantMessageId = aiRow.id,
-                                    // v0.5.5 把本轮开始时的代际贯穿进引擎，内部所有代际
+                                    // v0.5.5 Q54-03：把本轮开始时的代际贯穿进引擎，内部所有代际
                                     // 判定都用这一代——不得在引擎里重新取样（否则窗口重新打开）。
                                     expectedWipeEpoch = wipeEpoch,
                                 )
                             }
                         }
-                        // v0.5.5 maintenance 的两段网络请求（抽取/交接）同样要用本轮代际
+                        // v0.5.5 Q54-03：maintenance 的两段网络请求（抽取/交接）同样要用本轮代际
                         // 判定；引擎内不重新取样，否则清空后才返回的内容会写回已清空的库。
                         runCatching {
                             container.engine.maintenance(
@@ -3038,7 +4586,7 @@ class ChatViewModel(
                 is LlmEvent.Failed -> {
                     finished = true
                     // DeepSeek 可在检查完整输出后才拒绝；终态到达时撤下此前显示的内容。
-                    // DeepSeek refusal handling: https://api-docs.deepseek.com/guides/safety/.
+                    // 依据：https://api-docs.deepseek.com/guides/safety/（Handle Refusals）。
                     val refusedByDeepSeek = deepSeek && event.error.kind == ApiError.Kind.FILTERED
                     // v0.5 识图：内容被服务商拦下 / 带图+联网搜索 400 → 专属人话；
                     // 其余错误保持 `ErrorCopy` 原来的口径。
@@ -3374,6 +4922,26 @@ class ChatViewModel(
                     return@launchMessageAction
                 }
             }
+            if (oldAssistantDbId != null) {
+                val rolledBack = withContext(Dispatchers.IO) {
+                    val activeScript = container.scriptRepository.getScript(threadId)
+                    if (activeScript != null && activeScript.lastAdvanceAssistantMessageId == oldAssistantDbId) {
+                        container.scriptRepository.rollbackAdvanceIfMatches(
+                            scriptId = activeScript.id,
+                            assistantMessageId = oldAssistantDbId,
+                            now = System.currentTimeMillis(),
+                        )
+                    } else {
+                        false
+                    }
+                }
+                if (!ownsMessageAction(actionId) || wipeChangedSince(wipeEpoch)) return@launchMessageAction
+                if (rolledBack) {
+                    val refreshed = withContext(Dispatchers.IO) { loadScriptUiSummary(threadId) }
+                    if (!ownsMessageAction(actionId) || wipeChangedSince(wipeEpoch)) return@launchMessageAction
+                    _state.value = _state.value.copy(script = refreshed)
+                }
+            }
             startMessageActionStream(
                 actionId = actionId,
                 settings = settings,
@@ -3440,12 +5008,16 @@ class ChatViewModel(
                     _state.value = _state.value.copy(error = ChatActionCopy.DELETE_FAILED)
                     return@launchMessageAction
                 }
+                val remainingMessages = _state.value.messages.filterNot {
+                    it.id == target.id || (it.dbId != null && it.dbId == dbId)
+                }.map {
+                    if (it.targetUserDbId == dbId) it.copy(targetUserDbId = null) else it
+                }
                 _state.value = _state.value.copy(
-                    messages = _state.value.messages.filterNot {
-                        it.id == target.id || (it.dbId != null && it.dbId == dbId)
-                    }.map {
-                        if (it.targetUserDbId == dbId) it.copy(targetUserDbId = null) else it
-                    },
+                    messages = remainingMessages,
+                    canCycleGreeting = _state.value.canCycleGreeting &&
+                        remainingMessages.any { it.role == "assistant" } &&
+                        remainingMessages.none { it.role == "user" },
                     error = null,
                     notice = null,
                 )
@@ -3483,6 +5055,7 @@ class ChatViewModel(
         assistantId: String,
     ) {
         _state.value = _state.value.copy(
+            canCycleGreeting = false,
             messages = _state.value.messages.map {
                 when (it.id) {
                     userLocalId -> it.copy(dbId = userDbId)
@@ -3539,7 +5112,7 @@ class ChatViewModel(
                 },
             )
         }
-        // 停止生成时停止朗读。
+        // 停止生成 → 停读（ 停止条件）。
         container.reader.stop()
     }
 
@@ -3584,7 +5157,7 @@ class ChatViewModel(
      * 开始录音前的接入点（v0.5.1 语音输入用）：录音前必须停读，避免 TTS 和麦克风抢音频焦点。
      *
      * v0.5.0 没有录音入口（语音输入后置），先留这个明确的调用点，别让 v0.5.1 忘掉
-     * 的「开始录音 → stop()」。
+     *  的「开始录音 → stop」。
      */
     fun beforeStartRecording() {
         container.reader.stop()
@@ -3641,13 +5214,13 @@ class ChatViewModel(
     )
 
     /**
-     * 自动朗读一条刚完成的回复（v0.5）。
+ * 自动朗读一条刚完成的回复。
      *
      * 只在 `LlmEvent.Finished` 里调；「开关关 / 群聊 / 流式未完成 / 空正文」的判定收在
      * [ReadPolicy]（纯函数，可单测）。这里每次重新读一次设置：用户中途进设置改了语速/音色/开关，
      * 下一句立即生效，不缓存。
      *
-     * 本 ViewModel 按角色缓存，离开页面/退后台/切到另一个角色后
+     * B1：本 ViewModel 按角色缓存，离开页面/退后台/切到另一个角色后
      * 流仍会跑完并到这里，所以必须过「可见性门」：
      * 1. 先查 [AppContainer.readVisibility] 的快速门——不满足就连设置都不读（离开页面/后台/
      *    切角色后到达的回复直接作废）；
@@ -3679,7 +5252,7 @@ class ChatViewModel(
 
     /**
      * 思考增量：只更新消息的 reasoning 字段，绝不进正文
-     * UI 显示为可折叠内容，并在生成完成时与正文一起保存。
+     * （UI 折叠展示，Finished 时随正文一起落库）。
      */
     private fun updateAssistantReasoning(id: String, reasoning: String) {
         _state.value = _state.value.copy(
@@ -3747,7 +5320,7 @@ class ChatViewModel(
     }
 
     /**
-     * 发送前的日/月上限检查（缺陷）。
+     * 发送前的日/月上限检查（缺陷 D5）。
      *
      * 读 `settings.flow` / `usage.flow` 的**当前值**，不缓存：调高上限后下一句立刻能发。
      *
@@ -3762,40 +5335,320 @@ class ChatViewModel(
         )
     }
 
+    /** 切换当前单聊背景图显隐（持久化到 DataStore，不影响其它角色）。 */
+    fun toggleBackgroundVisible() {
+        val current = _state.value
+        if (current.backgroundFilePath.isNullOrBlank()) return
+        val nextVisible = !current.backgroundVisible
+        viewModelScope.launch {
+            container.settings.setBackgroundHidden(characterId, hidden = !nextVisible)
+            _state.value = _state.value.copy(backgroundVisible = nextVisible)
+        }
+    }
+
+    /** 持久化背景图明暗采样结果（`isDark = true` 表示深色背景，UI 据此适配对比度）。 */
+    fun cacheBackgroundLuminance(isDark: Boolean) {
+        val cacheKey = _state.value.backgroundCacheKey?.takeIf { it.isNotBlank() } ?: return
+        if (_state.value.backgroundIsDark == isDark) return
+        _state.value = _state.value.copy(backgroundIsDark = isDark)
+        viewModelScope.launch {
+            container.settings.setBackgroundLuminance(cacheKey, isDark)
+        }
+    }
+
+    /** 在首轮未发送用户消息前，循环切换角色卡自带的备用开场白并原地替换首条助手消息。 */
+    fun cycleGreeting() {
+        val total = cardGreetings.size
+        if (total <= 1) return
+        val nextIndex = (_state.value.greetingIndex + 1) % total
+        selectGreeting(nextIndex)
+    }
+
+    /** 在首轮未发送用户消息前，按索引选中备用开场白并原地替换首条助手消息。 */
+    fun selectGreeting(index: Int) {
+        val total = cardGreetings.size
+        if (total <= 1 || index !in 0 until total) return
+        val snapshot = _state.value
+        if (!snapshot.canCycleGreeting) return
+        if (snapshot.messages.any { it.role == "user" }) {
+            _state.value = snapshot.copy(canCycleGreeting = false)
+            return
+        }
+        val currentThreadId = threadId.takeIf { it.isNotBlank() } ?: return
+        // 与发送/删除共用互斥护栏，防止并发删除和快速重复点击造成状态竞态。
+        val actionId = reserveMessageAction(snapshot) ?: return
+        val nextText = cardGreetings[index]
+        val launchEpoch = container.wipeEpoch.value
+        container.reader.stop()
+
+        launchMessageAction(actionId, onFailure = {}) {
+            if (!ownsMessageAction(actionId) || wipeChangedSince(launchEpoch)) return@launchMessageAction
+            val outcome = withContext(Dispatchers.IO) {
+                val tail = container.chat.tail(currentThreadId, 20)
+                if (tail.any { it.role == "user" }) {
+                    return@withContext GreetingUpdateOutcome.HasUserMessage
+                }
+                val firstAssistant = tail.firstOrNull { it.role == "assistant" && it.status == "OK" }
+                    ?: return@withContext GreetingUpdateOutcome.MissingAssistant
+                beforeGreetingUpdateForTest?.invoke(firstAssistant.id)
+                val nextTokens = TokenEstimator.estimate(nextText)
+                val updatedRows = container.database.messageDao().updateReply(
+                    id = firstAssistant.id,
+                    content = nextText,
+                    tokens = nextTokens,
+                    emotion = firstAssistant.emotion,
+                    status = firstAssistant.status,
+                    usageIn = firstAssistant.usageIn,
+                    usageOut = firstAssistant.usageOut,
+                    reasoningContent = firstAssistant.reasoningContent,
+                    serverToolCallsJson = firstAssistant.serverToolCallsJson,
+                    citationsJson = firstAssistant.citationsJson,
+                )
+                if (updatedRows != 1) {
+                    GreetingUpdateOutcome.NotUpdated(deletedId = firstAssistant.id)
+                } else {
+                    GreetingUpdateOutcome.Updated(
+                        row = firstAssistant.copy(
+                            content = nextText,
+                            tokens = nextTokens,
+                        ),
+                    )
+                }
+            }
+            if (!ownsMessageAction(actionId) || wipeChangedSince(launchEpoch)) return@launchMessageAction
+            when (outcome) {
+                GreetingUpdateOutcome.HasUserMessage -> {
+                    _state.value = _state.value.copy(canCycleGreeting = false)
+                }
+
+                GreetingUpdateOutcome.MissingAssistant -> {
+                    _state.value = _state.value.copy(
+                        messages = _state.value.messages.filterNot { it.role == "assistant" },
+                        canCycleGreeting = false,
+                    )
+                }
+
+                is GreetingUpdateOutcome.NotUpdated -> {
+                    _state.value = _state.value.copy(
+                        messages = _state.value.messages.filterNot {
+                            it.id == outcome.deletedId || it.dbId == outcome.deletedId
+                        },
+                        canCycleGreeting = false,
+                    )
+                }
+
+                is GreetingUpdateOutcome.Updated -> {
+                    val currentMessages = _state.value.messages
+                    val existingIdx = currentMessages.indexOfFirst {
+                        it.role == "assistant" && (it.dbId == outcome.row.id || it.id == outcome.row.id)
+                    }
+                    if (existingIdx < 0) {
+                        _state.value = _state.value.copy(canCycleGreeting = false)
+                        return@launchMessageAction
+                    }
+                    val nextMessages = currentMessages.mapIndexed { i, msg ->
+                        if (i == existingIdx) msg.copy(text = nextText) else msg
+                    }
+                    _state.value = _state.value.copy(
+                        messages = nextMessages,
+                        greetingIndex = index,
+                        canCycleGreeting = true,
+                    )
+                }
+            }
+        }
+    }
+
+    private sealed interface GreetingUpdateOutcome {
+        data object HasUserMessage : GreetingUpdateOutcome
+        data object MissingAssistant : GreetingUpdateOutcome
+        data class NotUpdated(val deletedId: String) : GreetingUpdateOutcome
+        data class Updated(val row: MessageEntity) : GreetingUpdateOutcome
+    }
+
+    fun defaultExportZipName(): String =
+        container.cardExportService.defaultZipFileName(_state.value.name)
+
+    fun defaultExportPngName(): String =
+        container.cardExportService.defaultPngFileName(_state.value.name)
+
+    fun defaultExportWorldbookName(): String =
+        container.cardExportService.defaultWorldbookFileName(_state.value.name)
+
+    suspend fun exportRoleZipToUri(resolver: ContentResolver, uri: Uri): CardExportOutcome =
+        runExportToUri(resolver, uri) { input, out ->
+            container.cardExportService.exportOpenRoleZip(input, out)
+        }
+
+    suspend fun exportRoleZipForShare(
+        context: Context,
+        customFileName: String? = null,
+    ): CardExportOutcome = runExportForShare { input ->
+        container.cardExportService.exportOpenRoleZipToShareCache(context, input, customFileName)
+    }
+
+    suspend fun exportTavernPngToUri(resolver: ContentResolver, uri: Uri): CardExportOutcome =
+        runExportToUri(resolver, uri) { input, out ->
+            container.cardExportService.exportTavernPng(input, out)
+        }
+
+    suspend fun exportTavernPngForShare(
+        context: Context,
+        customFileName: String? = null,
+    ): CardExportOutcome = runExportForShare { input ->
+        container.cardExportService.exportTavernPngToShareCache(context, input, customFileName)
+    }
+
+    suspend fun exportWorldbookJsonToUri(resolver: ContentResolver, uri: Uri): CardExportOutcome =
+        runExportToUri(resolver, uri) { input, out ->
+            container.cardExportService.exportWorldbookJson(input, out)
+        }
+
+    suspend fun exportWorldbookJsonForShare(
+        context: Context,
+        customFileName: String? = null,
+    ): CardExportOutcome = runExportForShare { input ->
+        container.cardExportService.exportWorldbookJsonToShareCache(context, input, customFileName)
+    }
+
+    private suspend fun runExportToUri(
+        resolver: ContentResolver,
+        uri: Uri,
+        writer: (CardExportInput, java.io.OutputStream) -> CardExportOutcome,
+    ): CardExportOutcome {
+        if (_state.value.exportBusy) return CardExportOutcome.Error(CardPackCopy.EXPORT_FAILED)
+        _state.value = _state.value.copy(exportBusy = true)
+        return try {
+            val input = buildCardExportInput() ?: return CardExportOutcome.Error(CardPackCopy.EXPORT_FAILED)
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        writer(input, out)
+                    } ?: CardExportOutcome.Error(CardPackCopy.EXPORT_FAILED)
+                }.getOrElse {
+                    CardExportOutcome.Error(CardPackCopy.EXPORT_FAILED)
+                }
+            }
+        } finally {
+            _state.value = _state.value.copy(exportBusy = false)
+        }
+    }
+
+    private suspend fun runExportForShare(
+        exporter: (CardExportInput) -> CardExportOutcome,
+    ): CardExportOutcome {
+        if (_state.value.exportBusy) return CardExportOutcome.Error(CardPackCopy.EXPORT_FAILED)
+        _state.value = _state.value.copy(exportBusy = true)
+        return try {
+            val input = buildCardExportInput() ?: return CardExportOutcome.Error(CardPackCopy.EXPORT_FAILED)
+            withContext(Dispatchers.IO) {
+                exporter(input)
+            }
+        } finally {
+            _state.value = _state.value.copy(exportBusy = false)
+        }
+    }
+
+    private suspend fun buildCardExportInput(): CardExportInput? {
+        val character = withContext(Dispatchers.IO) {
+            container.characters.get(characterId)
+        } ?: return null
+        loadedCharacter = character
+        val currentThreadId = threadId.takeIf { it.isNotBlank() }
+        val (scriptDoc, scriptSections) = if (currentThreadId != null) {
+            withContext(Dispatchers.IO) {
+                val doc = container.scriptRepository.getScript(currentThreadId)
+                val drafts = if (doc != null) {
+                    val metas = container.scriptRepository.getSectionMetas(doc.id)
+                    metas.mapNotNull { meta ->
+                        val content = container.scriptRepository.readSectionContent(meta.id) ?: return@mapNotNull null
+                        ScriptSectionDraft(
+                            title = meta.title,
+                            content = content,
+                            isOutline = meta.isOutline,
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+                doc to drafts
+            }
+        } else {
+            null to emptyList()
+        }
+        return CardExportInput(
+            characterName = character.name,
+            persona = character.persona,
+            greeting = character.greeting,
+            sourceType = character.sourceType,
+            rawImported = character.rawImported,
+            avatarUri = character.avatarUri,
+            scriptDoc = scriptDoc,
+            scriptSections = scriptSections,
+        )
+    }
+
+    private fun buildWorldbookScriptPreview(
+        outcome: CardParseOutcome.StandaloneWorldbook,
+        sourceFileName: String?,
+        titleOverride: String? = null,
+    ): ScriptImportPreview {
+        val totalChars = outcome.sections.sumOf { it.content.length }
+        return ScriptImportPreview(
+            title = titleOverride?.takeIf { it.isNotBlank() } ?: outcome.title,
+            sourceFileName = sourceFileName,
+            sourceFormat = "WORLDBOOK",
+            sections = outcome.sections.mapIndexed { idx, sec ->
+                ScriptPreviewSection(
+                    orderIndex = idx,
+                    title = sec.title,
+                    content = sec.content,
+                    charCount = sec.content.length,
+                    isOutline = false,
+                )
+            },
+            extraOutline = "",
+            totalChars = totalChars,
+            outlineCharCount = 0,
+            retrievalMode = ScriptRetrievalMode.LIBRARY,
+            aiRoleMode = ScriptAiRoleMode.KEEP_SELF,
+        )
+    }
+
     companion object {
         /** 首屏加载条数：与旧实现 `tail(80)` 一致，只是抽成常量供分页判断。 */
         private const val INITIAL_PAGE_SIZE = 80
 
-        /** 「查看更早」每页条数（加载 60 条）。*/
+        /** 「查看更早」每页条数（加载 60 条）。 */
         private const val OLDER_PAGE_SIZE = 60
 
         /** 默认输出上限（与 [ChatRequest] 默认值一致）。 */
         private const val DEFAULT_MAX_TOKENS = 4_096
 
-        /** 日常非思考模式采样温度（对齐 DeepSeek 官方 General Conversation 推荐值 1.3）。 */
-        internal const val DEFAULT_TEMPERATURE = 1.3
+        /** 日常非思考模式采样温度（实测 1.0 + top_p 0.95 在 DeepSeek 全系及轻量模型上稳定无退化乱码）。 */
+        internal const val DEFAULT_TEMPERATURE = 1.0
 
-        /** 创作非思考模式采样温度（对齐 DeepSeek 官方 Creative Writing / Roleplay 推荐值 1.5）。 */
-        internal const val CREATIVE_TEMPERATURE = 1.5
+        /** 创作非思考模式采样温度（实测 DeepSeek Flash / 对话模型 1.05 + top_p 0.95 流畅自然无乱码）。 */
+        internal const val CREATIVE_TEMPERATURE = 1.05
 
         private val PLACEHOLDER_NAMES = setOf("", "TA", "未命名", "新对话", "未命名角色")
 
-        /** 非思考模式采样 top_p（对齐 DeepSeek 官方默认值）。 */
-        private const val DEFAULT_TOP_P = 1.0
+        /** 非思考模式采样 top_p（0.95 截断长尾低概率 token，防止高温采样退化）。 */
+        private const val DEFAULT_TOP_P = 0.95
 
         /** 创作模式非思考输出上限：放宽篇幅让角色能充分展开画面感。 */
         private const val CREATIVE_MAX_TOKENS = 8_192
 
-        /** 思考开时的输出上限：800 会被思考内容吃光、正文变空（建议 ≥4000）。*/
+        /** 思考开时的输出上限：800 会被思考内容吃光、正文变空（ 建议 ≥4000）。 */
         private const val THINKING_MAX_TOKENS = 8_192
 
         /** 录音计时刷新间隔（只更新文字，不触发 IO；100ms 对秒级计时足够）。 */
         private const val VOICE_TICK_MILLIS = 100L
 
         /**
-         * 联网降级成功的轻提示（给的例句）。
+         * 联网降级成功的轻提示（F2，任务书给的例句）。
          *
-         * 说人话、不出现"工具/参数/字段"，只告诉用户这一轮发生了什么（文案纪律）。
+         * 说人话、不出现"工具/参数/字段"，只告诉用户这一轮发生了什么（ 文案纪律）。
          */
         internal const val WEB_SEARCH_FALLBACK_NOTICE = "这次没能联网，先按普通回答。"
 
@@ -3803,7 +5656,7 @@ class ChatViewModel(
          * 回复失败时替掉 TA 那条消息正文的占位文案（v0.4.1 文案修复）。
          *
          * 原句「没发出去。」与事实不符：用户自己的消息**已经落库**，失败的是 TA 的回复
-         * （` 第 4 条）。改成只说「TA 没回上来」，不让人以为自己的话丢了。
+         * （`res/copy-audit-warmth.md` §1 第 4 条）。改成只说「TA 没回上来」，不让人以为自己的话丢了。
          */
         internal const val REPLY_FAILED_PLACEHOLDER = "TA 没回上来。"
 
@@ -3824,12 +5677,27 @@ class ChatViewModel(
         internal const val ENTER_CREATIVE_MODE_NOTICE = "进入创作模式了。"
 
         /**
-         * 「出戏」后的轻提示（v0.4 定稿文案）。
+         * 「出戏」后的轻提示（定稿文案）。
          *
          * 说人话、不用"已退出创作模式"这类系统腔；走 `notice` 通道意味着
          * 中性色小字、不挡消息、不弹窗，用户下一句输入时自动清掉。
          */
         internal const val EXIT_CREATIVE_MODE_NOTICE = "回到平常聊天了。"
+
+        internal const val SCRIPT_LOADED_AUTO_CREATIVE_NOTICE =
+            "剧本已放好，并已打开创作模式；右上角点「出戏」可以随时关掉。"
+        internal const val SCRIPT_LOADED_ALREADY_CREATIVE_NOTICE =
+            "剧本已放好，可以直接和 TA 接着演了。"
+        internal const val SCRIPT_OUTLINE_TRUNCATED_SUFFIX =
+            "（总纲超过 100,000 字，超出部分已自动截断。）"
+        internal const val SCRIPT_PASTE_EMPTY_ERROR = "先贴一段剧本正文进来吧。"
+        internal const val SCRIPT_SAVE_FAILED_ERROR = "剧本没能放好，再试一次？"
+        internal const val SCRIPT_EXTRA_OUTLINE_SAVED_NOTICE = "补充总纲已保存。"
+        internal const val SCRIPT_EXTRA_OUTLINE_TRUNCATED_NOTICE =
+            "补充总纲已保存（总纲超过 100,000 字，超出部分已自动截断）。"
+        internal const val SCRIPT_ROLE_MODE_SAVED_NOTICE = "剧本角色与使用方式已更新。"
+        internal const val SCRIPT_DELETED_NOTICE = "剧本已移除，之前的聊天记录都还在。"
+        private const val SECTION_SEARCH_LIMIT: Int = 100
 
         private val URL_REGEX = Regex("https?://", RegexOption.IGNORE_CASE)
 
@@ -3922,4 +5790,70 @@ internal object ReasoningRestore {
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
     }
+}
+
+/**
+ * 计算当前对话生效的记忆长度预算，与 `ChatEngine.resolveWindowBudget` 同口径。
+ * 依据：`app/src/main/java/cc/pulsez/app/core/ChatEngine.kt:1221`
+ */
+internal fun effectiveWindowBudget(threadOverride: Int?, globalTier: Int): Int =
+    threadOverride?.takeIf { it > 0 }
+        ?: globalTier.takeIf { it > 0 }
+        ?: Settings.TIER_128K
+
+/**
+ * 判断切换后的档位是否已使当前开放段达到交接阈值，用于展示归档安抚提示。
+ * 依据：`app/src/main/java/cc/pulsez/app/mem/BatonPolicy.kt:51`
+ */
+internal fun shouldShowWindowTierArchiveHint(
+    openSegmentEstimatedTokens: Int,
+    threadOverride: Int?,
+    globalTier: Int,
+): Boolean = BatonPolicy.shouldBaton(
+    segmentTokens = openSegmentEstimatedTokens,
+    contextBudget = effectiveWindowBudget(threadOverride, globalTier),
+)
+
+internal fun shouldWarnOutlineSize(
+    outlineCharCount: Int,
+    effectiveBudget: Int,
+): Boolean {
+    if (outlineCharCount > ScriptSplitter.OUTLINE_WARN_CHARS) return true
+    if (effectiveBudget <= 0 || outlineCharCount <= 0) return false
+    // 估算约 0.7/字；占当前记忆长度预算一半以上时给温和提醒（如 32k/64k 省钱档位）。
+    return outlineCharCount * 0.7 >= effectiveBudget * 0.5
+}
+
+internal fun formatSceneAdvanceBannerMessage(
+    sectionTitle: String?,
+    ordinalOneBased: Int,
+    totalScenes: Int,
+): String {
+    val cleanTitle = sectionTitle?.trim().orEmpty()
+    return if (cleanTitle.isNotEmpty()) {
+        "剧情推进 · $cleanTitle"
+    } else {
+        "已翻至下一幕（第 $ordinalOneBased / $totalScenes 幕）"
+    }
+}
+
+internal fun formatManualJumpBannerMessage(
+    sectionTitle: String?,
+    ordinalOneBased: Int,
+    totalScenes: Int,
+): String {
+    val cleanTitle = sectionTitle?.trim().orEmpty()
+    return if (cleanTitle.isNotEmpty()) {
+        "已切至第 $ordinalOneBased / $totalScenes 幕 · $cleanTitle"
+    } else {
+        "已切至第 $ordinalOneBased / $totalScenes 幕"
+    }
+}
+
+private fun truncateScriptTextSafe(text: String, maxChars: Int): String {
+    if (maxChars <= 0) return ""
+    if (text.length <= maxChars) return text
+    var end = maxChars
+    if (text[end - 1].isHighSurrogate()) end--
+    return text.substring(0, end)
 }

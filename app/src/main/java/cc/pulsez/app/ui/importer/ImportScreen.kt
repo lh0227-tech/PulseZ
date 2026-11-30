@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -20,6 +22,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,13 +35,15 @@ import cc.pulsez.app.importer.BackupPreview
 import cc.pulsez.app.importer.Speaker
 import cc.pulsez.app.ui.components.PulsezPrimaryButton
 import cc.pulsez.app.ui.copy.BackupCopy
+import cc.pulsez.app.ui.copy.CardPackCopy
+import java.util.Locale
 
 /**
  * 角色导入。
- * 三种入口：粘贴、选文件、从分享进来。链接与"自己写"在 后段补。
+ * 三种入口：粘贴、选文件、从分享进来。链接与"自己写"在 M3 后段补。
  *
- * v0.5.2：新增**备份预览 / 拒绝**两态——备份会被明确识别、**绝不降级成人设草稿**；
- * 起预览态可以**真的恢复**（预览 → 执行 → 结果三段），拒绝态仍只有「换一个文件 / 取消」
+ * v0.5.2（评审 02）：新增**备份预览 / 拒绝**两态——备份会被明确识别、**绝不降级成人设草稿**；
+ * W3b 起预览态可以**真的恢复**（预览 → 执行 → 结果三段），拒绝态仍只有「换一个文件 / 取消」
  * 两个出口。分支判定全部走 `importStep(state)`，标题走 `importTitle(state)`，便于纯 JVM 测试。
  */
 @Composable
@@ -52,15 +58,26 @@ fun ImportScreen(
     onChooseSpeaker: (Speaker) -> Unit,
     onCloneLike: () -> Unit,
     onCreate: () -> Unit,
-    // 旧聊天（DeepSeek 导出 ZIP）入口：独立页面，复用 的导入任务状态机。
+    // 旧聊天（DeepSeek 导出 ZIP）入口：独立页面，复用 WP5a 的导入任务状态机。
     onOpenZipImport: () -> Unit,
-    // 备份两态的独立出口：换文件 = 先回初始步再选；取消 = 回初始步。
+    // 备份两态的独立出口（brief §5.2-D K2）：换文件 = 先回初始步再选；取消 = 回初始步。
     onPickAnotherFile: () -> Unit,
     onCancelBackup: () -> Unit,
-    // 恢复：主按钮「恢复」/失败「再试一次」；结果页「好」→ 回首页。
+    // W3b 恢复（brief §6.4.4）：主按钮「恢复」/失败「再试一次」；结果页「好」→ 回首页。
     onRestore: () -> Unit,
     onRestoreFinished: () -> Unit,
+    // v0.8.0 从剧本新建角色（最高 200 MiB 流式暂存）
+    onPickScriptFile: () -> Unit = {},
+    scriptDraftStaging: Boolean = false,
+    onScriptDraftRoleNameChange: (String) -> Unit = {},
+    onCreateScriptDraftRole: () -> Unit = {},
+    onCancelScriptDraft: () -> Unit = {},
+    // v0.9.0 角色卡预览额外规则开关
+    onToggleCardExtraPrompt: (Boolean) -> Unit = {},
 ) {
+    val step = importStep(state)
+    val scriptDraft = if (step == ImportStep.EDIT) state.pendingScriptDraft else null
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -77,48 +94,63 @@ fun ImportScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
             }
             Text(
-                text = importTitle(state),
+                text = if (scriptDraft != null) "从剧本新建角色" else importTitle(state),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
             )
         }
 
         Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-            when (importStep(state)) {
-                ImportStep.EDIT -> EditStep(
-                    raw = state.raw,
-                    onRawChange = onRawChange,
-                    onPickFile = onPickFile,
-                    onParse = onParse,
+            if (scriptDraft != null) {
+                ScriptDraftStep(
+                    draft = scriptDraft,
+                    roleName = state.scriptDraftRoleName,
+                    busy = state.busy,
                     error = state.error,
-                    onOpenZipImport = onOpenZipImport,
+                    onRoleNameChange = onScriptDraftRoleNameChange,
+                    onCreate = onCreateScriptDraftRole,
+                    onCancel = onCancelScriptDraft,
                 )
+            } else {
+                when (step) {
+                    ImportStep.EDIT -> EditStep(
+                        raw = state.raw,
+                        onRawChange = onRawChange,
+                        onPickFile = onPickFile,
+                        onParse = onParse,
+                        error = state.error,
+                        onPickScriptFile = onPickScriptFile,
+                        scriptDraftStaging = scriptDraftStaging,
+                        onOpenZipImport = onOpenZipImport,
+                    )
 
-                ImportStep.PARSE_PREVIEW -> PreviewStep(
-                    state = state,
-                    onNameChange = onNameChange,
-                    onPersonaChange = onPersonaChange,
-                    onChooseSpeaker = onChooseSpeaker,
-                    onCloneLike = onCloneLike,
-                    onCreate = onCreate,
-                )
-
-                ImportStep.BACKUP_PREVIEW -> state.backup?.let { preview ->
-                    BackupPreviewStep(
+                    ImportStep.PARSE_PREVIEW -> PreviewStep(
                         state = state,
-                        preview = preview,
-                        onRestore = onRestore,
-                        onRestoreFinished = onRestoreFinished,
-                        onCancelBackup = onCancelBackup,
+                        onNameChange = onNameChange,
+                        onPersonaChange = onPersonaChange,
+                        onChooseSpeaker = onChooseSpeaker,
+                        onCloneLike = onCloneLike,
+                        onCreate = onCreate,
+                        onToggleCardExtraPrompt = onToggleCardExtraPrompt,
                     )
-                }
 
-                ImportStep.BACKUP_REJECTED -> state.backupRejected?.let { issue ->
-                    BackupRejectedStep(
-                        issue = issue,
-                        onPickAnotherFile = onPickAnotherFile,
-                        onCancelBackup = onCancelBackup,
-                    )
+                    ImportStep.BACKUP_PREVIEW -> state.backup?.let { preview ->
+                        BackupPreviewStep(
+                            state = state,
+                            preview = preview,
+                            onRestore = onRestore,
+                            onRestoreFinished = onRestoreFinished,
+                            onCancelBackup = onCancelBackup,
+                        )
+                    }
+
+                    ImportStep.BACKUP_REJECTED -> state.backupRejected?.let { issue ->
+                        BackupRejectedStep(
+                            issue = issue,
+                            onPickAnotherFile = onPickAnotherFile,
+                            onCancelBackup = onCancelBackup,
+                        )
+                    }
                 }
             }
         }
@@ -126,11 +158,11 @@ fun ImportScreen(
 }
 
 /**
- * 备份预览区块（预览 → 执行 → 结果三段 I / §6.4.4）。
+ * 备份预览区块（W3b：预览 → 执行 → 结果三段；brief §6.3 I / §6.4.4）。
  *
  * 预览态（`state.restore == null`）**永远**展示「不会恢复」清单：这是产品的如实承诺，
  * 不是可选提示。执行中禁用「恢复/取消」但保留位置（避免布局跳动），页头返回与系统返回
- * 始终可用（系统返回手势必须始终可用）——恢复在 VM scope 里跑完。
+ * 始终可用（：系统返回手势必须始终可用）——恢复在 VM scope 里跑完。
  *
  * 区块边界说明：本函数体同时承载预览/执行/结果三段的全部文案与按钮，源码扫描测试
  * （`BackupRestoreCopyTest`）按本函数体边界断言「文案真的被用上，而不是只定义」。
@@ -356,7 +388,7 @@ private fun BackupPreviewStep(
 /**
  * 备份拒绝区块：确定性原因 + 同样两个出口（**不提供「当成人设」的出路**）。
  *
- * 依据 禁止项 1——形状命中的备份坏了就是 `Rejected`，绝不降级。
+ * 依据：brief §5.2-C/§5.5 禁止项 1——形状命中的备份坏了就是 `Rejected`，绝不降级。
  */
 @Composable
 private fun BackupRejectedStep(
@@ -395,6 +427,8 @@ private fun EditStep(
     onPickFile: () -> Unit,
     onParse: () -> Unit,
     error: String?,
+    onPickScriptFile: () -> Unit,
+    scriptDraftStaging: Boolean,
     onOpenZipImport: () -> Unit,
 ) {
     Spacer(Modifier.height(8.dp))
@@ -427,6 +461,22 @@ private fun EditStep(
         Spacer(Modifier.height(12.dp))
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
+    Spacer(Modifier.height(12.dp))
+    OutlinedButton(
+        onClick = onPickScriptFile,
+        enabled = !scriptDraftStaging,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+    ) {
+        Text(if (scriptDraftStaging) "正在准备剧本……" else "上传剧本（最高 200 MB）")
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = "选 .txt / .md / .docx 长篇剧本，新建 TA 后直接开始分幕整理",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     // 旧聊天（ZIP）：与「导入文件（txt/md/json）」不是一回事，单独一行 + 一行说明，
     // 避免用户把 DeepSeek 导出的包当角色卡选进来（「入口」）。
     Spacer(Modifier.height(12.dp))
@@ -446,7 +496,7 @@ private fun EditStep(
     )
     Spacer(Modifier.height(12.dp))
     Text(
-        text = "支持角色卡、文本聊天记录，也可以选之前导出的 PulseZ 备份来恢复。认不出格式时，会按普通文字当作角色介绍。",
+        text = "支持 .png 角色卡、.zip 角色包、.json 角色卡与文本聊天记录，也可以选之前导出的 PulseZ 备份来恢复。认不出格式时，会按普通文字当作角色介绍。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -461,6 +511,7 @@ private fun PreviewStep(
     onChooseSpeaker: (Speaker) -> Unit,
     onCloneLike: () -> Unit,
     onCreate: () -> Unit,
+    onToggleCardExtraPrompt: (Boolean) -> Unit,
 ) {
     val parsed = state.parsed ?: return
     Spacer(Modifier.height(8.dp))
@@ -523,6 +574,73 @@ private fun PreviewStep(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    state.cardExtra?.let { cardExtra ->
+        val card = cardExtra.parsedCard
+        if (card.overflowedToLibrary) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = CardPackCopy.WORLDBOOK_OVERFLOW_NOTICE,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (card.creatorNotes.isNotBlank()) {
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = CardPackCopy.CREATOR_NOTES_LABEL,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = card.creatorNotes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+        if (card.hasExtraRules) {
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = CardPackCopy.EXTRA_RULES_TOGGLE_LABEL,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = CardPackCopy.EXTRA_RULES_TOGGLE_HINT,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = cardExtra.applyExtraRules,
+                        onCheckedChange = onToggleCardExtraPrompt,
+                    )
+                }
+            }
+        }
+    }
     state.warnings.forEach { warning ->
         Spacer(Modifier.height(6.dp))
         Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -542,7 +660,7 @@ private fun PreviewStep(
     ) {
         Text(if (state.busy) "正在创建……" else "创建角色")
     }
-    // 快速克隆入口：将当前人设作为草稿，再创建一个角色。
+    // 快速克隆入口：拿当前人设当草稿再建一个，回调由 Lead 接线
     TextButton(
         onClick = onCloneLike,
         modifier = Modifier
@@ -552,4 +670,88 @@ private fun PreviewStep(
         Text("再建一个像 TA 的", style = MaterialTheme.typography.labelLarge)
     }
     Spacer(Modifier.height(40.dp))
+}
+
+@Composable
+private fun ScriptDraftStep(
+    draft: PendingScriptDraft,
+    roleName: String,
+    busy: Boolean,
+    error: String?,
+    onRoleNameChange: (String) -> Unit,
+    onCreate: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Spacer(Modifier.height(8.dp))
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "已选剧本",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = draft.fileName,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "文件大小：${formatScriptDraftSize(draft.sizeBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    OutlinedTextField(
+        value = roleName,
+        onValueChange = onRoleNameChange,
+        label = { Text("叫什么名字") },
+        singleLine = true,
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "创建后会自动开始分幕整理，大文件可随时取消",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    error?.let {
+        Spacer(Modifier.height(12.dp))
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+    Spacer(Modifier.height(24.dp))
+    PulsezPrimaryButton(
+        onClick = onCreate,
+        enabled = !busy,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp),
+    ) {
+        Text(if (busy) "正在创建……" else "创建并导入剧本")
+    }
+    Spacer(Modifier.height(12.dp))
+    OutlinedButton(
+        onClick = onCancel,
+        enabled = !busy,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp),
+    ) {
+        Text("取消")
+    }
+    Spacer(Modifier.height(40.dp))
+}
+
+private fun formatScriptDraftSize(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
 }

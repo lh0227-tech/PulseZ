@@ -25,12 +25,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 导入记忆整理的纯 JVM 单测：模型、写库、记账、进度全部是注入的 Fake。
+ * 导入记忆整理（WP4）的纯 JVM 单测：模型、写库、记账、进度全部是注入的 Fake。
  *
- * 覆盖 ：90 天过滤、40k 分片、每片一次 `completeJson`、
+ * 覆盖  验收：90 天过滤、40k 分片、每片一次 `completeJson`、
  * `applyPatch` 拿到 JSON、失败片不崩且计数、续跑不重复、用量每片一次、可停止。
  *
- * 时间基准用**固定常量**而不是 `System.currentTimeMillis`，避免 90 天窗口断言随运行日期漂移。
+ * 时间基准用**固定常量**而不是 `System.currentTimeMillis()`，避免 90 天窗口断言随运行日期漂移。
  */
 class ImportMemoryConsolidatorTest {
 
@@ -80,12 +80,12 @@ class ImportMemoryConsolidatorTest {
     private fun linearCost(input: Int, output: Int): Double = (input + output) / 1_000_000.0
 
     /**
- * 注入全部 IO 的 Fake 组合，并用一个可变字段模拟 `ImportPrefs.consolidation` 的断点，
- * 方便断言「失败后断点保留 / 第二次只重试失败片」这类跨 run 行为。
- *
- * @param jsonFor 第 n 次（0 起，跨 run 累计）`completeJson` 的返回值；null = 未配置/失败
- * @param initialProgress 第一次 run 前已有的断点（null = 没有进度）
- */
+     * 注入全部 IO 的 Fake 组合，并用一个可变字段模拟 `ImportPrefs.consolidation` 的断点，
+     * 方便断言「失败后断点保留 / 第二次只重试失败片」这类跨 run 行为。
+     *
+     * @param jsonFor 第 n 次（0 起，跨 run 累计）`completeJson` 的返回值；null = 未配置/失败
+     * @param initialProgress 第一次 run 前已有的断点（null = 没有进度）
+     */
     private inner class Harness(
         messages: List<ImportMessage>,
         private val jsonFor: suspend (Int) -> String? = { "{}" },
@@ -132,10 +132,10 @@ class ImportMemoryConsolidatorTest {
     }
 
     /**
- * 把 `completeJson` 的请求 prompt 映射回分片下标（纯函数，ALL 范围用例专用）。
- *
- * 用 prompt 精确匹配来断言「调用了哪一片」，比只数次数更能防「done 片被重调」的回归。
- */
+     * 把 `completeJson` 的请求 prompt 映射回分片下标（纯函数，ALL 范围用例专用）。
+     *
+     * 用 prompt 精确匹配来断言「调用了哪一片」，比只数次数更能防「done 片被重调」的回归。
+     */
     private fun requestedShardIndexes(
         messages: List<ImportMessage>,
         requests: List<Pair<String, String>>,
@@ -208,7 +208,7 @@ class ImportMemoryConsolidatorTest {
 
     @Test
     fun planEstimatesAllShardsEvenWhenResumeProgressExists() = runBlocking {
-        // ：plan 是「全部片」的上限估价，不扣续跑断点（UI 确认不少报）。
+        // review B3：plan 是「全部片」的上限估价，不扣续跑断点（UI 确认不少报）。
         val messages = tenLongMessages()
         val segments = listOf(segment("seg-1", *messages.toTypedArray()))
         val harness = Harness(
@@ -308,7 +308,7 @@ class ImportMemoryConsolidatorTest {
         assertEquals(listOf(expectedInput to TokenEstimator.estimate("{}")), harness.usages)
     }
 
-    // ------------------------------------------------------------------ run：失败 / 续跑 / 取消
+    // ------------------------------------------------------------------ run：失败 / 续跑 / 取消（review B3）
 
     @Test
     fun failedShardKeepsProgressAndSecondRunRetriesOnlyThatShard() = runBlocking {
@@ -511,12 +511,12 @@ class ImportMemoryConsolidatorTest {
 }
 
 /**
- * `MemoryRepository.addBoundary`（ 唯一新增的仓储方法）的 Robolectric + 内存 Room 测试。
+ * `MemoryRepository.addBoundary`（WP4 唯一新增的仓储方法）的 Robolectric + 内存 Room 测试。
  *
- * 放在 自己的测试文件里（不改别人的 `ImportRepositoryTest`），只验证新的那个方法：
+ * 放在 WP4 自己的测试文件里（不改别人的 `ImportRepositoryTest`），只验证新的那个方法：
  * 写进去/去重/owner 隔离/空文本忽略。
  *
- * （记忆控制权）、（「不想被提起」清单）；（许可）。
+ * 依据：（记忆控制权）、§2.4（「不想被提起」清单）；（许可）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

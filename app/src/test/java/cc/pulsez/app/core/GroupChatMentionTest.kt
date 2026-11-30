@@ -10,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [GroupChatEngine] 的「@ 点名」行为（ 1–6、9）。
+ * [GroupChatEngine] 的「@ 点名」行为。
  *
  * 与既有 `GroupChatEngineTest` 分开：那边锁默认流水线，这边只锁点名语义。
  */
@@ -190,7 +190,7 @@ class GroupChatMentionTest {
             addressedToIds = listOf("b"),
         )
 
-        assertEquals("网络或超时失败也同角色重试 1 次", 2, reply.calls.size)
+        assertEquals("网络/超时失败也同角色重试 1 次", 2, reply.calls.size)
         assertEquals(setOf("b"), reply.calls.map { it.member.characterId }.toSet())
         val failed = turn.results.single() as GroupTurnResult.Failed
         assertFalse("主回失败要留给 UI 重试", failed.silent)

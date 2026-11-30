@@ -19,8 +19,8 @@ class PulsezApp : Application() {
         // 而 AppContainer 不暴露 filesDir；见 AttachmentStore 的进程级安装说明）。
         val attachments = AttachmentStore(filesDir)
         AttachmentStore.install(attachments)
-        // 缩略图内存缓存的 onTrimMemory 回调在**进程启动**就注册（v0.5.0
-        // ` ）：只在首次选图时注册的话，"冷启动后只浏览历史图"的会话
+        // 缩略图内存缓存的 onTrimMemory 回调在**进程启动**就注册（v0.5.0）：
+        // 只在首次选图时注册的话，"冷启动后只浏览历史图"的会话
         // 永远收不到系统内存回调。install 是幂等的、只注册回调、不预解码，不拖慢冷启动。
         ThumbnailCache.install(this)
         cleanupStaleImportCacheInBackground()
@@ -31,7 +31,7 @@ class PulsezApp : Application() {
 
     /**
      * 启动迁移：让 v0.5.1（及更早）留下的「有密钥但没有归属服务商」的旧密钥不可用
-     * （v0.5.2，` I / §3.3.5）。
+     * （v0.5.2）。
      *
      * 为什么不在设置页打开时做：升级用户可能直接进聊天，旧密钥必须在任何出网之前失效；
      * 放在 [AppContainer.appScope]（`Dispatchers.IO`）异步执行，不阻塞冷启动。
@@ -48,7 +48,7 @@ class PulsezApp : Application() {
     }
 
     /**
-     * 启动时静默检查更新（v0.5.1「App 冷启动」）。
+     * 启动时静默检查更新（v0.5.1；App 冷启动）。
      *
      * 与上面的启动清理同一模式：放 `appScope`（`Dispatchers.IO`）异步执行，**不阻塞冷启动**；
      * 内部再按「已过门槛 + 距上次 ≥24h + 自动检查开关」决定要不要真发请求
@@ -65,7 +65,7 @@ class PulsezApp : Application() {
     }
 
     /**
-     * 启动时清掉 24h 前的导入残留 ZIP（`「清理」行）：
+     * 启动时清掉 24h 前的导入残留 ZIP：
      * 成功/失败/停止都会删 cache ZIP，但进程被杀会留下垃圾，这里兜底。
      *
      * 放 `appScope`（`Dispatchers.IO`）异步执行：不阻塞冷启动；清理是 best-effort，
@@ -79,12 +79,11 @@ class PulsezApp : Application() {
     }
 
     /**
-     * 启动时清理陈旧草稿 + 孤儿附件文件（v0.5.0，`「清空/启动清理」、
-     * ` ）。
+     * 启动时清理陈旧草稿 + 孤儿附件文件（v0.5.0）。
      *
      * 分两步，**顺序不能反**：
      * 1. `sweepStaleDrafts`：把 24h 前、还没绑定消息的 DRAFT/FAILED 行软删 + 删文件
-     *    （v0.5.0 `）。没有这一步，这些行是 keep 集合里的活行，
+     *    没有这一步，这些行是 keep 集合里的活行，
      *    下面那步永远不会回收它们的文件；
      * 2. `cleanupOrphans`：对账口径 = DB 里 `deletedAt IS NULL` 的附件 id 是 keep 集合；
      *    `filesDir/attachments` 下文件名对应的 id 不在集合里（含 `.part` 半成品）就是孤儿，删掉。
@@ -101,7 +100,7 @@ class PulsezApp : Application() {
             // 既省陈旧草稿与孤儿扫描的冷启动 IO，也避免 Robolectric 里产生无谓的扫描副作用。
             if (store.dir.listFiles().isNullOrEmpty()) return@launch
             val repo = AttachmentRepository(container.database)
-            // 先软删陈旧草稿/失败态（同时删文件），再让孤儿清理兜底。
+        // 先软删陈旧草稿/失败态（同时删文件），再让孤儿清理兜底。
             runCatching { repo.sweepStaleDrafts(store) }
             runCatching { repo.cleanupOrphans(store) }
         }

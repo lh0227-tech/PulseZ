@@ -17,10 +17,10 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * DeepSeek terminal safety refusals follow the documented behavior: https://api-docs.deepseek.com/guides/safety/.
+ * 服务商安全终态拒绝（DeepSeek 行为依据：https://api-docs.deepseek.com/guides/safety/）。
  *
  * 官方两种形态都要映射成 `ApiError.Filtered`，交给发送链路换成人话
- * 「这张图服务商不收。换个方式说说，或者换一张？」——**不冒称危机干预**。
+ * 「这张图服务商不收。换个方式说说，或者换一张？」——**不冒称危机干预**（D8）。
  * 覆盖 DeepSeek 部分正文后的终态 `content_filter` / `delta.refusal`、非流式拒绝、
  * 非 DeepSeek 旧行为、断流/取消和既有 400 内容过滤映射。
  */
@@ -175,9 +175,9 @@ class LlmFilteredRefusalTest {
 
     @Test
     fun `非流式 finish_reason content_filter 且正文为空 判为内容被拦`() {
-        // ：非流式此前只认 `message.refusal`，漏了
+        // S9：非流式此前只认 `message.refusal`，漏了
         // `finish_reason=content_filter` + 空正文；主链路 stream=true 影响小，但内部请求/
-        // 未来复用要一致，补一例与流式对齐。。
+        // 未来复用要一致，补一例与流式对齐。依据：、。
         server.enqueue(
             MockResponse()
                 .setHeader("Content-Type", "application/json")
@@ -196,7 +196,7 @@ class LlmFilteredRefusalTest {
 
     @Test
     fun `非 DeepSeek 非流式有正文时 content_filter 不影响旧行为`() {
-        // Existing non-DeepSeek behavior: a response body takes priority over content_filter.
+        // S9 的护栏：正常正文优先，不把带正文的响应误判成 Filtered。
         server.enqueue(
             MockResponse()
                 .setHeader("Content-Type", "application/json")

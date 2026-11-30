@@ -15,7 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 密钥绑定字段的持久化。
+ * v0.5.2 密钥绑定字段的持久化（`` §3.3.1、§3.3.3）。
  *
  * 覆盖四个新键（`chat_key_host` / `embed_key_host` / `chat_key_reset_after_upgrade` /
  * `embed_key_reset_after_upgrade`）与保存协议的「一次 edit」语义：

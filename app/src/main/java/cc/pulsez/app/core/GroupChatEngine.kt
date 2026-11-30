@@ -11,7 +11,7 @@ import kotlin.random.Random
 /**
  * 本轮「谁说话」的本地选人结果（0 次模型调用）。
  *
- * @property primary 主回角色，必有；主回必须回复，沉默时会换人或重试
+ * @property primary 主回角色，必有；主回必须回复（沉默走换人/失败重试，见 ）
  * @property secondary 短反应角色（可选，≤20 字）：开启「多陪一句」且命中概率时才有；
  *   **点名两人时**一定是第 2 个被 @ 者，不受概率影响
  */
@@ -26,8 +26,8 @@ data class Plan(
  * `plan == null` 表示输入不合法（成员数不在 `2..hardCap`），此时 [results] 只有一条
  * [GroupTurnResult.Rejected]，任何端口都没被调用。
  *
- * `results` 可能比 `plan` 少：短反应只有在主回成功、本轮字数还有余量、且没被判为沉默时才执行。
- * 顺序固定为「主回在前，短反应在后」。
+ * `results` 可能比 `plan` 少：短反应只有在主回成功、本轮字数还有余量、且没被判为沉默时才执行
+ * 。顺序固定为「主回在前，短反应在后」。
  */
 data class GroupTurn(
     val plan: Plan?,
@@ -35,11 +35,10 @@ data class GroupTurn(
 )
 
 /**
- * 群聊一轮中单个发言人的结果。
+ * 群聊一轮中单个发言人的结果（–§5.4）。
  *
- * - [Spoken]：成功发言，写入数据库时保存 `speakerCharacterId`（一条消息只属于一个发言人）；
- * - [Passed]：`[PASS]` / 去重丢弃 / 太短，视为**本轮不说话**——不落库、UI 不显示任何东西，
- *   这是正常状态不是失败；
+ * - [Spoken]：成功发言，落库时写 `speakerCharacterId`（一条消息只属于一个发言人）；
+ * - [Passed]：`[PASS]` / 去重丢弃 / 太短，视为**本轮不说话**——不落库、UI 不显示任何东西；
  * - [Failed]：主回失败时 `silent=false`（UI 显示一次可点重试，**不显示「暂时没说话」占位**）；
  *   短反应失败时 `silent=true`（无任何 UI 变化）；
  * - [Rejected]：整轮未开始（成员数不合法），`plan` 为 null。
@@ -100,14 +99,15 @@ sealed interface GroupTurnResult {
 }
 
 /**
- * 「一起聊」的纯逻辑编排，确保群聊中每个角色不会抢话。
+ * 「一起聊」的纯逻辑编排，避免多名角色同时发言。
  *
  * 一条用户消息的处理：
- * 1. **本地选人**（0 次模型调用）：点名优先 → 打分（相关度/冷落/话多/抖动）→
+ * 1. **本地选人**（无需模型调用）：点名优先 → 打分（相关度/冷落/话多/抖动）→
  *    2 轮冷却 → 冷落兜底 → 可选短反应；点名到 2 人时第 2 人只能是短反应，
  *    `@所有人` 不广播、按普通消息走默认选人；
  * 2. 只给选中的人组装 prompt：①（协议+人设+样本+**稳定群聊规则**）跨轮字节不变，
- *    ④ 才放「这一轮轮到谁 / 主回还是短反应 / 最多多少字 / 是否被点名」这类**易变信息**；
+ *    ④ 才放「这一轮轮到谁 / 主回还是短反应 / 最多多少字 / 是否被点名」这类**易变信息**
+ *    位置 ④ 放入本轮轮次、回复类型、长度上限和点名状态等易变信息；
  * 3. 主回 ≤120 汉字、短反应 ≤20 汉字、单轮合计 ≤180 汉字，引擎按句末标点截断；
  * 4. `[PASS]` 是一等公民：返回 [GroupTurnResult.Passed]，不落库、不显示；主回失败
  *    [GroupTurnResult.Failed]（UI 只多一次重试），短反应失败 `silent=true` 无痕；
@@ -117,13 +117,13 @@ sealed interface GroupTurnResult {
  *    相似度 >0.5 整条丢弃视为 `[PASS]`。
  *
  * 本类不碰 DB / HTTP / Android，全部依赖通过 [GroupHistoryPort] / [GroupMemoryPort] /
- * [GroupReplyPort] 注入。
+ * [GroupReplyPort] 注入（实现由 Lead 提供）。
  *
  * @param history 群聊共享历史端口
  * @param memory 按角色隔离的记忆端口
- * @param reply 单成员生成端口，由调用方接入 `LlmClient`
- * @param hardCap 群成员硬上限（`GROUP_MAX_MEMBERS`=4）
- * @param secondResponderProbability 「多陪一句」开启时出现短反应的概率
+ * @param reply 单成员生成端口（Lead 用 `LlmClient` 实现）
+ * @param hardCap 群成员硬上限（ `GROUP_MAX_MEMBERS`=4）
+ * @param secondResponderProbability 「多陪一句」开启时出现短反应的概率（=0.35）
  * @param random 抖动与第二人概率的随机源；测试可注入固定种子保证可复现
  */
 class GroupChatEngine(
@@ -156,14 +156,14 @@ class GroupChatEngine(
      *   不许 `[PASS]`，失败同角色重试 1 次）；`@所有人`/`@全体` 按未点名处理。
      *   传 null 且 [addressedToIds] 为空时走默认选人
      * @param lastSpeakers 最近若干轮的主回角色 id，**新→旧**；引擎只看最近
-     *   [SPEAKER_COOLDOWN_TURNS] 个做「2 轮内不连任」（step 3）
+     *   [SPEAKER_COOLDOWN_TURNS] 个做「2 轮内不连任」（ step 3）
      * @param recentAiReplies 最近几条 AI 回复正文（**旧→新**，引擎取最后
      *   [GroupPostProcess.DEDUPE_RECENT_LIMIT] 条做 3-gram Jaccard 去重）
      * @param allowSecondResponder 是否开启「多陪一句」：true 时按
      *   [secondResponderProbability] 追加 1 条 ≤20 字短反应（点名已达 2 人时不看这个开关）
      * @param addressedToIds 被 @ 的成员 id，**按正文出现顺序**、已去重、最多 2 个
      *   （[MentionParser] 的输出）。第 1 个是主回且不许 `[PASS]`（重试 1 次、不换人），
-     *   第 2 个只给 ≤20 字短反应，第 3 个起忽略。空列表走默认选人
+     *   第 2 个只给 ≤20 字短反应，第 3 个起忽略（、§4.3）。空列表走默认选人
      * @param lockedSpeakerId 重试专用：只锁定某位成员当主回，**不启用点名语义**
      *   （不出「点了你的名字」prompt、`[PASS]` 不换人）。用于 UI「刚刚没接上，点这里重试」
      * @return 选人计划 + 按「主回→短反应」顺序排列的结果列表
@@ -271,7 +271,7 @@ class GroupChatEngine(
                 is MainAttempt.Spoken -> {
                     results += firstAttempt.toResult()
                     usedChars = GroupPostProcess.visibleLength(firstAttempt.text)
-                    // 共享历史只追加，下一位（以及下一轮）能看到（隔离原则）
+                    // 共享历史只追加，下一位（以及下一轮）能看到（ 隔离原则）
                     shared += MemMessage.assistant(historyLine(firstAttempt.member.name, firstAttempt.text))
                     primarySpokenText = firstAttempt.text
                 }
@@ -280,7 +280,7 @@ class GroupChatEngine(
 
                 is MainAttempt.Silent -> {
                     results += GroupTurnResult.Passed(firstAttempt.member.characterId, displayName(firstAttempt.member))
-                    // 缺陷 （「主回不能沉默」）：旧实现主回输出 [PASS] 就整轮静默，用户这轮
+                     // 主回输出 [PASS] 时不应让用户这轮完全没有反馈，
                     // 什么都看不到。现在按同一套选人打分换下一个候选再说一次，**最多换 1 次**（整轮调用 ≤2）；
                     // 换人不是追加第二条：一旦换人就不再出短反应，保持「默认 1 人可见」。
                     // 只有真正的 [PASS] 才换人；去重丢弃 / 太短是内容质量问题，换人也只会再丢一次，不换。
@@ -386,9 +386,9 @@ class GroupChatEngine(
         return GroupTurn(plan = plan, results = results)
     }
 
-
-    // 主回生成（含 `[PASS]` 换人，缺陷）
-
+    // -----------------------------------------------------------------------
+     // 主回生成（含 `[PASS]` 时选择下一位候选）
+    // -----------------------------------------------------------------------
 
     /** 一次主回尝试的结局；`[PASS]` 与「去重/太短」分开，因为只有前者允许换人。 */
     private sealed interface MainAttempt {
@@ -484,9 +484,9 @@ class GroupChatEngine(
         }
     }
 
-
+    // -----------------------------------------------------------------------
     // 被 @ 者的主回（必回、失败重试一次、绝不换人）
-
+    // -----------------------------------------------------------------------
 
     /** 被 @ 者主回的最终结局；中间那次尝试不对外暴露，避免 UI 出现「失败 + 回复」两行。 */
     private sealed interface MentionOutcome {
@@ -587,9 +587,9 @@ class GroupChatEngine(
         return pool.maxByOrNull { it.score }?.member ?: candidates.first()
     }
 
-
-    // 本地选人（0 次模型调用）
-
+    // -----------------------------------------------------------------------
+    // 本地选人（无需模型调用）
+    // -----------------------------------------------------------------------
 
     private data class ScoredMember(val member: GroupMember, val score: Double)
 
@@ -681,9 +681,9 @@ class GroupChatEngine(
         return targets
     }
 
-
+    // -----------------------------------------------------------------------
     // 共享历史（③ 段）
-
+    // -----------------------------------------------------------------------
 
     private suspend fun loadSharedHistory(
         threadId: String,
@@ -694,9 +694,9 @@ class GroupChatEngine(
         val raw = degrade(emptyList()) { history.history(threadId) }
         val shared = ArrayList<MemMessage>(raw.size)
         raw.mapTo(shared) { it.toMem(names) }
-        // 步骤 1：用户消息先落库；若端口返回的历史已含本轮消息，去掉**尾部这一条**
+        //  步骤 1：用户消息先落库；若端口返回的历史已含本轮消息，去掉**尾部这一条**
         // （⑤ 会再放一次）。只剔一条而不是循环剔到底：上一轮同文且整轮失败（没有 assistant 行）
-        // 时，那条是合法历史，不能连坐删掉。依据 。
+        // 时，那条是合法历史，不能连坐删掉。依据：。
         val trimmedUser = userText.trim()
         if (
             shared.isNotEmpty() &&
@@ -724,14 +724,14 @@ class GroupChatEngine(
     /**
      * 历史/回复统一写成「名字：正文」。
      *
-     * 依据 隔离原则「角色锚里写死不要替别人说话，不要复述别人的台词」——共享历史里的
-     * assistant 消息必须带发言人名字，模型才分得清哪句是自己说过的（persona 串味）。
+     * 依据： 隔离原则「角色锚里写死不要替别人说话，不要复述别人的台词」——共享历史里的
+     * assistant 消息必须带发言人名字，模型才分得清哪句是自己说过的（ persona 串味）。
      */
     private fun historyLine(name: String, text: String): String = "${displayName(name)}：$text"
 
-
+    // -----------------------------------------------------------------------
     // 单成员 prompt（①②③④⑤）
-
+    // -----------------------------------------------------------------------
 
     private suspend fun assemblePrompt(
         threadId: String,
@@ -759,7 +759,7 @@ class GroupChatEngine(
         }.orEmpty().trim()
 
         // 每轮易变信息（轮到谁 / 主回还是短反应 / 字数上限 / 是否被点名）只进 ④
-        // （步骤 3点名信息进了 ① 会打断前缀缓存 ≈32× 成本）
+        // （ 步骤 3、、点名信息进了 ① 会打断前缀缓存 ≈32× 成本）
         val turnInstruction = GroupPromptBuilder.buildTurnInstruction(
             member = member,
             roster = roster,
@@ -794,7 +794,7 @@ class GroupChatEngine(
     ): Result<GroupReply> = try {
         Result.success(reply.reply(member, messages, maxTokens))
     } catch (cancelled: CancellationException) {
-        // 用户打断 / 协程取消不是「角色失败」：必须向上传播（用户永远优先）
+        // 用户打断 / 协程取消不是「角色失败」：必须向上传播（ 用户永远优先）
         throw cancelled
     } catch (exception: Exception) {
         // 只隔离普通异常；Error（OOM 等）不吞
@@ -809,7 +809,7 @@ class GroupChatEngine(
 
     private fun displayName(name: String): String = name.ifBlank { "群友" }
 
-    /** 可选数据源失败时的降级：取消要传播，其它异常按默认值继续（聊天可用性优先 的精神）。*/
+    /** 可选数据源失败时的降级：取消要传播，其它异常按默认值继续（聊天可用性优先， 的精神）。 */
     private suspend fun <T> degrade(default: T, block: suspend () -> T): T = try {
         block()
     } catch (cancelled: CancellationException) {
@@ -819,46 +819,46 @@ class GroupChatEngine(
     }
 
     companion object {
-        /** 群聊最少成员数（成员选择 2–4 人）。*/
+        /** 群聊最少成员数（成员选择 2–4 人）。 */
         const val MIN_MEMBERS: Int = 2
 
-        /** 群成员硬上限（`GROUP_MAX_MEMBERS`）。*/
+        /** 群成员硬上限（ `GROUP_MAX_MEMBERS`）。 */
         const val HARD_CAP: Int = 4
 
-        /** 同一角色多少轮内不得再当主回（`speakerCooldownTurns`）。*/
+        /** 同一角色多少轮内不得再当主回（ `speakerCooldownTurns`）。 */
         const val SPEAKER_COOLDOWN_TURNS: Int = 2
 
-        /** 连续多少轮没被轮到就强制主回（`starveTurns`）。 */
+        /** 连续多少轮没被轮到就强制主回（ `starveTurns`、§5.6）。 */
         const val STARVE_TURNS: Int = 6
 
-        /** 被 @ 者的主回最多调用几次：首次 + 失败/`[PASS]` 后同角色重试 1 次。*/
+        /** 被 @ 者的主回最多调用几次：首次 + 失败/`[PASS]` 后同角色重试 1 次。 */
         const val MENTION_ATTEMPTS: Int = 2
 
-        /** 主回汉字数上限（`mainReplyMaxChars`）。*/
+        /** 主回汉字数上限（ `mainReplyMaxChars`）。 */
         const val MAIN_MAX_CHARS: Int = 120
 
-        /** 短反应汉字数上限（`shortReactionMaxChars`）。*/
+        /** 短反应汉字数上限（ `shortReactionMaxChars`）。 */
         const val SHORT_MAX_CHARS: Int = 20
 
-        /** 单轮所有 AI 发言的汉字总数上限（`totalCharsPerTurn`）。*/
+        /** 单轮所有 AI 发言的汉字总数上限（ `totalCharsPerTurn`）。 */
         const val TOTAL_MAX_CHARS: Int = 180
 
-        /** 主回太短（<4 字）视为没说话，返回 [GroupTurnResult.Passed]。*/
+        /** 主回太短（<4 字）视为没说话，返回 [GroupTurnResult.Passed]。 */
         const val MIN_MAIN_CHARS: Int = 4
 
-        /** 主回生成 token 上限（≈120 汉字）。*/
+        /** 主回生成 token 上限（≈120 汉字）。 */
         const val MAIN_MAX_TOKENS: Int = 256
 
-        /** 短反应生成 token 上限（≈20 汉字）。*/
+        /** 短反应生成 token 上限（≈20 汉字）。 */
         const val SHORT_MAX_TOKENS: Int = 48
 
-        /** 选人抖动上限。*/
+        /** 选人抖动上限（0~0.10）。 */
         const val JITTER_MAX: Double = 0.10
 
-        /** 「多陪一句」开启时出现短反应的概率。*/
+        /** 「多陪一句」开启时出现短反应的概率。 */
         const val SECOND_RESPONDER_PROBABILITY: Double = 0.35
 
-        /** 打分权重：相关度（step 2）。*/
+        /** 打分权重：相关度（ step 2）。 */
         const val WEIGHT_RELEVANCE: Double = 0.55
 
         /** 打分权重：冷落轮数。 */
@@ -867,18 +867,18 @@ class GroupChatEngine(
         /** 打分权重：话多程度。 */
         const val WEIGHT_TALKATIVE: Double = 0.20
 
-        /** 模型「本轮不说」的唯一输出。*/
+        /** 模型「本轮不说」的唯一输出。 */
         const val PASS_TOKEN: String = "[PASS]"
 
         private const val FAILURE_REASON_REPORTED: String = "没有生成回复"
 
-        /** `@所有人` / `@全体` 按未点名处理，绝不广播。*/
+        /** `@所有人` / `@全体` 按未点名处理，绝不广播。 */
         private val IGNORED_BROADCAST_TARGETS: Set<String> =
             setOf("所有人", "全体", "全体成员")
     }
 }
 
-/** 本轮的发言类型：主回 / 短反应。*/
+/** 本轮的发言类型：主回 / 短反应。 */
 internal enum class GroupTurnRole {
     MAIN,
     SHORT_REACTION,
@@ -887,7 +887,7 @@ internal enum class GroupTurnRole {
 /**
  * 群聊 prompt 的片段构造（内部实现；对外行为见 [GroupChatEngine]）。
  *
- * 分层原则（步骤 3 成本结论）：
+ * 分层原则（ 步骤 3、 成本结论）：
  * - **① 跨轮稳定**：人设 + 在场名单 + 「你是 X」+ 不抢戏规则 + `[PASS]` 约定 → 可命中前缀缓存；
  * - **④ 每轮可变成分**：轮到谁 / 主回还是短反应 / 本轮字数上限 / 成员记忆 / 召回。
  */
@@ -898,7 +898,7 @@ internal object GroupPromptBuilder {
      *
      * 身份锚用「你的名字是 X，别人问起来就说 X。」而不是旧版的「你是 X」：后者在群聊里
      * 只说明"轮到谁"，模型被问"你是谁/你叫什么"时仍可能自称助手或转述别人的名字
-     * （缺陷 依据 SillyTavern「角色搞不清自己是谁」的警告）。
+      * 避免角色卡中的自我描述与当前群聊身份冲突。
      *
      * 同一角色跨轮字节完全一致（名单按 ordinal 固定、名字来自角色表），放在 ① 段。
      */
@@ -932,10 +932,10 @@ internal object GroupPromptBuilder {
     }
 
     /**
-     * ④ 段的每轮易变指令（步骤 3：轮到谁必须放 ④，不能放 ①）。
+     * ④ 段的每轮易变指令（ 步骤 3：轮到谁必须放 ④，不能放 ①）。
      *
      * @param primaryName 短反应时的主回名字（用于「不要重复 TA 说的内容」）
-     * @param mentioned 是否被用户点名。true 时换成 的点名指令：
+     * @param mentioned 是否被用户点名。true 时换成  的点名指令：
      *   主回不能被 `[PASS]` 掉；第 2 个被 @ 者只补一句 ≤20 字。**只进 ④，绝不进 ①**
      *   （点名信息进稳定段会让同一角色相邻两轮前缀分叉 → 缓存全灭 ≈32× 成本）。
      */
@@ -999,7 +999,7 @@ internal object GroupPromptBuilder {
     /**
      * ④ 段隔离抬头（41 token，超过 `PromptAssembler.MIN_RECALL_TOKENS` 的 32）。
      *
-     * 依据：PromptAssembler.kt `MIN_RECALL_TOKENS = 32`「记忆按角色隔离」。
+     * 依据：PromptAssembler.kt `MIN_RECALL_TOKENS = 32`；「记忆按角色隔离」。
      */
     const val EPHEMERAL_ISOLATION_HEADER: String =
         "【只有你知道的事】\n以下资料只有你记得，群里的其他成员并不知道；自然相关时再提起，" +
@@ -1012,19 +1012,19 @@ internal object GroupPromptBuilder {
 }
 
 /**
- * 群聊回复的本地后处理，包括长度限制、去重和避免抢话。
+ * 群聊回复的本地后处理（ 长度、§5.4B 去重与不抢戏）。
  *
  * 全部零成本、纯函数；因为「prompt 里写长度约束」不可靠，必须在引擎侧再兜一层。
  */
 internal object GroupPostProcess {
 
-    /** 与最近 AI 回复的 3-gram Jaccard 超过该值整条丢弃（`dedupeJaccard`）。*/
+    /** 与最近 AI 回复的 3-gram Jaccard 超过该值整条丢弃（ `dedupeJaccard`）。 */
     const val DEDUPE_JACCARD: Double = 0.5
 
-    /** 参与去重的最近 AI 回复条数（「最近 3 条」）。*/
+    /** 参与去重的最近 AI 回复条数（「最近 3 条」）。 */
     const val DEDUPE_RECENT_LIMIT: Int = 3
 
-    /** 字符 3-gram。*/
+    /** 字符 3-gram。 */
     private const val NGRAM_SIZE: Int = 3
 
     private val SENTENCE_ENDINGS: Set<Char> =
@@ -1033,8 +1033,8 @@ internal object GroupPostProcess {
     /**
      * 判断模型是否输出 `[PASS]`：去掉首尾空白后大小写不敏感地**以** [GroupChatEngine.PASS_TOKEN] 开头。
      *
-     * 用前缀而不是全等：模型常写成 `[PASS]。`、`[PASS] 这次不接`
-     * 或 `[PASS]\n这次没什么想说的`，全等判定会把这些漏成正文落库。按
+     * 用前缀而不是全等（质检 B4）：模型常写成 `[PASS]。`、`[PASS] 这次不接`
+     * 或 `[PASS]\n这次没什么想说的`，全等判定会把这些漏成正文落库。按 ，
      * `[PASS]` 只是「本轮不说」的协议标记，后面的解释文本也一律按沉默处理，不落库、不上屏。
      */
     fun isPass(text: String): Boolean =
@@ -1086,7 +1086,7 @@ internal object GroupPostProcess {
     }
 
     /**
-     * 按句末标点截断到 [maxChars] 个可见字符以内（不切半个句子 第 3 步）。
+     * 按句末标点截断到 [maxChars] 个可见字符以内（不切半个句子， 第 3 步）。
      *
      * 找不到句末标点时退化为硬截断（绝不越界）。
      */

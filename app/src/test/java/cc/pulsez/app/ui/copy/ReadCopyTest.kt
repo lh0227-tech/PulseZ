@@ -7,14 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 自动朗读文案回归（纯 JVM，不碰 Android / Compose / Room）。
+ * v0.5 WP13 自动朗读文案回归（纯 JVM，不碰 Android / Compose / Room）。
  *
- *
- * -「朗读（首次开启自动朗读时，AlertDialog）」——标题 / 三段正文 /
- * 按钮**逐字**； 措辞口径；
- * -（禁用词表：token / 上下文 / 窗口 / 向量 / embedding / TTS / 语音合成 …）；
+ * 依据：
+ * - 「朗读（首次开启自动朗读时，AlertDialog）」——标题 / 三段正文 /
+ *   按钮**逐字**；§3.4 措辞口径；
+ * - （禁用词表：token / 上下文 / 窗口 / 向量 / embedding / TTS / 语音合成 …）；
  * - （不写「免费/不额外收费」绝对承诺、不写「本版未提供」）、
- * （初始化失败要给「装语音包/换引擎」的出路）、（文案细则）、（无障碍描述说人话）；
+ *   N1（初始化失败要给「装语音包/换引擎」的出路）、N8（文案细则）、N14（无障碍描述说人话）；
  * - （角色代词只用 TA；三问：是什么 / 要不要用 / 不用会怎样）。
  *
  * 只测常量：Compose 页面里的字面量没法在纯 JVM 里反射收集（同 `CreativeModeCopyTest` 做法）。
@@ -22,16 +22,16 @@ import org.junit.Test
 class ReadCopyTest {
 
     companion object {
-        /** 禁用词（"模型""密钥""地址"是配置页允许的例外，不在此列）。 */
+        /**  禁用词（"模型""密钥""地址"是配置页允许的例外，不在此列）。 */
         private val TECH_BANNED: List<String> = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "Embedding",
             "记忆检索", "关键词", "缓存", "TTS", "语音合成", "合成引擎",
         )
 
-        /** 角色代词只允许 TA。 */
+        /** 角色代词只允许 TA（）。 */
         private val PRONOUN_BANNED: List<String> = listOf("她", "他")
 
-        /** 产品/合规额外禁用：绝对承诺、制造不存在功能、客服腔。 */
+        /** 产品/合规额外禁用：绝对承诺、制造不存在功能、客服腔（）。 */
         private val PROMISE_BANNED: List<String> = listOf(
             "免费",
             "不额外收费",
@@ -44,7 +44,7 @@ class ReadCopyTest {
             "全新升级",
         )
 
-        /** 本产出的全部用户可见文案（名称 → 文案），供批量断言。 */
+        /** 本工作包产出的全部用户可见文案（名称 → 文案），供批量断言。 */
         private fun allCopy(): List<Pair<String, String>> = listOf(
             "首次说明标题" to ReadCopy.DIALOG_TITLE,
             "首次说明第 1 句" to ReadCopy.INTRO_LINE_1,
@@ -79,7 +79,7 @@ class ReadCopyTest {
 
     @Test
     fun introDialogCopyIsVerbatimPerPlan() {
-        //「朗读」：任何改动都必须先改文档再改这里。
+        //
         assertEquals("让 TA 读出来", ReadCopy.DIALOG_TITLE)
         assertEquals(
             "用你手机自带的朗读把 TA 的回复读出来，不经过你填的 AI，也不按次收费。",
@@ -108,7 +108,7 @@ class ReadCopyTest {
 
     @Test
     fun introAnswersWhoPaysAndWhereToTurnItOff() {
-        // 三问 / 谁付钱 / 怎么关。
+        // 三问 / 谁付钱 / 怎么关（AGENTS 第八条；产品评审 B4）。
         assertTrue("要写清不经过你填的 AI", ReadCopy.INTRO_LINE_1.contains("不经过你填的 AI"))
         assertTrue("要写清不按次收费（不是「免费」）", ReadCopy.INTRO_LINE_1.contains("不按次收费"))
         assertTrue("音色/离线取决于手机", ReadCopy.INTRO_LINE_2.contains("取决于你的手机"))
@@ -136,7 +136,7 @@ class ReadCopyTest {
 
     @Test
     fun unavailableExplainsTheProblemAndGivesAWayOut() {
-        // 4 + ：不能只静默失败，要给「装语音包/换引擎」的下一步。
+        // 不能只静默失败，要给「装语音包/换引擎」的下一步。
         assertTrue("要说明这台手机暂时不能朗读", ReadCopy.UNAVAILABLE.contains("这台手机暂时不能朗读"))
         assertTrue("要给出路：装语音包", ReadCopy.UNAVAILABLE.contains("语音包"))
         assertTrue("要给出路：换系统朗读服务", ReadCopy.UNAVAILABLE.contains("系统朗读服务"))

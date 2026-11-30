@@ -6,11 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 协议版本与门槛判据。
+ * 协议版本与门槛判据（v0.5.2，`` §4.6.2）。
  *
  * 纯 JVM：`SettingsStore.needsAgreement` 是纯函数，不碰 DataStore/Android。
- * 判据口径（ E/F）：
- * - 0（没过门槛）/ 1（ 及更早）→ 要重新同意；
+ * 判据口径（§4.2 E/F）：
+ * - 0（没过门槛）/ 1（v0.5.1 及更早）→ 要重新同意；
  * - 2（当前版本）→ 已同意；
  * - 3（降级安装：数据里的同意版本比当前新）→ 也要重新同意（用 `!=` 不是 `<`）。
  *
@@ -20,7 +20,7 @@ class AgreementVersionTest {
 
     @Test
     fun agreementVersionIsTwo() {
-        assertEquals("协议版本必须是 2", 2, SettingsStore.AGREEMENT_VERSION)
+        assertEquals("v0.5.2 协议版本必须是 2", 2, SettingsStore.AGREEMENT_VERSION)
     }
 
     @Test

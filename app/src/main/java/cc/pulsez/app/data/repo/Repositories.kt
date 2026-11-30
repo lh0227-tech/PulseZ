@@ -13,7 +13,7 @@ import cc.pulsez.app.data.db.ThreadMemberEntity
 import cc.pulsez.app.util.Ids
 
 /**
- * 角色仓库。字段语义见 。
+ * 角色仓库。字段语义见 #character。
  */
 class CharacterRepository(private val db: PulsezDatabase) {
 
@@ -72,7 +72,7 @@ class CharacterRepository(private val db: PulsezDatabase) {
 /**
  * 会话与消息仓库。
  *
- * 一个角色默认只有一条 thread；"重新开始"会新建 thread 并保留旧的（§thread）。
+ * 一个角色默认只有一条 thread；"重新开始"会新建 thread 并保留旧的。
  */
 class ChatRepository(private val db: PulsezDatabase) {
 
@@ -132,7 +132,7 @@ class ChatRepository(private val db: PulsezDatabase) {
      * Loading-only variant that will not create a thread after its captured wipe generation expires.
      * Room grants one transaction at a time; if wipe begins after the final in-transaction gate,
      * its queued clear removes this transaction's rows before the loader can publish them.
-     * Room documentation: https://developer.android.com/reference/kotlin/androidx/room/RoomDatabase.html
+     * 依据：https://developer.android.com/reference/kotlin/androidx/room/RoomDatabase.html
      */
     suspend fun ensureThreadForLoad(
         characterId: String,
@@ -255,11 +255,11 @@ class ChatRepository(private val db: PulsezDatabase) {
         db.threadMemberDao().membersOf(threadId)
 
     /**
-     * 群聊共享历史（步骤 3）：所有成员 + 用户消息，时间正序。
+     * 群聊共享历史（ 步骤 3）：所有成员 + 用户消息，时间正序。
      *
      * 排序稳定性：`createdAt` 相同的消息再按「用户消息优先 → 成员 ordinal → id」兜底。
      * 一轮群里多个角色可能落在同一毫秒（尤其离线/假引擎），若只按时间排，UI 与下一位成员的
-     * prompt 里发言顺序会和成员列表不一致（验收第 2 条要求顺序与成员列表一致）。
+     * prompt 里发言顺序会和成员列表不一致（ 验收第 2 条要求顺序与成员列表一致）。
      */
     suspend fun groupHistory(threadId: String): List<MessageEntity> {
         val messages = db.messageDao().allForThread(threadId)
@@ -282,11 +282,11 @@ class ChatRepository(private val db: PulsezDatabase) {
         db.messageDao().tail(threadId, limit).reversed()
 
     /**
-     * 聊天页「查看更早」的游标翻页（v0.4）。
+      * 聊天页「查看更早」的游标翻页。
      *
      * 游标是**已加载的最早一条**的 `(createdAt, id)`；DAO 用
      * `(createdAt < c OR (createdAt = c AND id < id))` 取更早的一页，同毫秒消息由主键兜底，
-     * 翻页不重不漏（`PulsezDatabase.kt` 的 `MessageDao.before` 已加）。
+      * 翻页不重不漏，查询见 `PulsezDatabase.kt` 的 `MessageDao.before`。
      *
      * @return 时间正序（与 [tail] 一致，方便直接前插到消息列表头部）
      */
@@ -604,7 +604,7 @@ class ChatRepository(private val db: PulsezDatabase) {
             db.threadDao().touch(threadId, createdAt)
             // A send that fails after this transaction still counts: the user's message is already durable.
             // The separate marker is explicit so imported user-role history never becomes recent activity.
-            // 只有消息已成功写入后，才记录单聊活跃时间。
+            // This marker is written only for accepted live sends; imported user-role history does not update activity.
             if (recordSingleChatActivity && role == "user" && text.isNotBlank()) {
                 db.threadDao().recordSingleChatActivity(threadId, System.currentTimeMillis())
             }
@@ -617,7 +617,7 @@ class ChatRepository(private val db: PulsezDatabase) {
      * The captured wipe epoch and stop fence are checked after Room grants the transaction slot
      * and after each mutation, so a rejected send cannot leave a row, activity count, or thread
      * touch behind. Imports and other append callers retain [append]'s existing semantics.
-     * Room documentation: https://developer.android.com/reference/kotlin/androidx/room/RoomDatabase.html
+     * 依据：https://developer.android.com/reference/kotlin/androidx/room/RoomDatabase.html
      */
     suspend fun appendUserForTurn(
         threadId: String,
@@ -660,7 +660,7 @@ class ChatRepository(private val db: PulsezDatabase) {
      * Append a live assistant reply only while its sending turn is still current. The captured
      * wipe epoch is checked after acquiring Room's transaction slot and after each mutation;
      * invalidation after the first write throws so SQLite rolls the whole append back.
-     * Room documentation: https://developer.android.com/reference/kotlin/androidx/room/RoomDatabase.html
+     * 依据：https://developer.android.com/reference/kotlin/androidx/room/RoomDatabase.html
      */
     suspend fun appendAssistantForTurn(
         threadId: String,
@@ -713,8 +713,8 @@ class ChatRepository(private val db: PulsezDatabase) {
      * checks the captured wipe epoch so invalidation throws and rolls back before commit. Room
      * queues transactions one at a time, so a clear that starts after the final check runs after
      * this transaction and removes its rows.
-     * Room documentation: https://developer.android.com/reference/kotlin/androidx/room/RoomDatabase?hl=en
-     * 异常或取消会回滚；替换失败时保留原回复。
+     * 依据：https://developer.android.com/reference/kotlin/androidx/room/RoomDatabase?hl=en
+     * (exceptions and cancellation roll back); on failure, the old reply and its derived rows remain intact.
      */
     suspend fun replaceAssistantReplyWithPropagation(
         threadId: String,
@@ -902,7 +902,7 @@ class ChatRepository(private val db: PulsezDatabase) {
             if (softDeletedAttachments > 0) {
                 // Tombstones are committed/rolled back with the message, derived data, and attachment rows.
                 // Replacement failures therefore cannot queue deletion of a file that is still referenced.
-                // The cleanup queue is written in the same transaction; Files API IDs are scoped to an account:
+                // 依据：RemoteFileCleanupRepository.enqueueInCurrentTransaction + Files API ownership by account:
                 // https://api-docs.deepseek.com/guides/files_api/
                 attachments.asSequence()
                     .filter { it.kind == AttachmentKind.FILE }
@@ -943,8 +943,17 @@ class ChatRepository(private val db: PulsezDatabase) {
         true
     }
 
+    suspend fun setThreadWindowTierOverride(threadId: String, tier: Int?) {
+        db.threadDao().updateWindowTierOverride(threadId, tier)
+    }
+
+    suspend fun openSegmentEstimatedTokens(threadId: String): Int {
+        val segmentId = db.threadDao().byId(threadId)?.activeSegmentId ?: return 0
+        return db.messageDao().openSegmentEstimatedTokens(segmentId)
+    }
+
     companion object {
-        /** 群聊成员数量上下限（选 2–4 人；§3 步骤 2 硬上限 4）。*/
+        /** 群聊成员数量上下限（选 2–4 人；§3 步骤 2 硬上限 4）。 */
         const val MIN_GROUP_MEMBERS: Int = 2
         const val MAX_GROUP_MEMBERS: Int = 4
     }

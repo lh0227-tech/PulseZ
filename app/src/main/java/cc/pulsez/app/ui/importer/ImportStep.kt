@@ -5,7 +5,7 @@ import cc.pulsez.app.importer.Speaker
 import cc.pulsez.app.ui.copy.BackupCopy
 
 /**
- * 导入页的步骤判定与纯状态转换（v0.5.2 前半）。
+ * 导入页的步骤判定与纯状态转换（v0.5.2，评审 02 前半，brief §5.3.4）。
  *
  * 为什么抽成纯函数：`ImportScreen` 的条件分支和 `AppRoot` 里的状态回调没法在 JVM 单测里跑
  * （工程没有 Compose UI 测试依赖），把「现在是哪一步 / 切过去要清哪些字段」抽出来，
@@ -24,7 +24,7 @@ internal fun importStep(state: ImportUiState): ImportStep = when {
     else -> ImportStep.EDIT
 }
 
-/** 页头标题：四态各一句（备份两态取 `BackupCopy` 常量 可继续复用）。*/
+/** 页头标题：四态各一句（备份两态取 `BackupCopy` 常量，W3b 可继续复用）。 */
 internal fun importTitle(state: ImportUiState): String = when (importStep(state)) {
     ImportStep.EDIT -> "新建角色"
     ImportStep.PARSE_PREVIEW -> "看看对不对"
@@ -39,7 +39,7 @@ internal fun importTitle(state: ImportUiState): String = when (importStep(state)
  * - [BackupInspection.Rejected]：进拒绝态；清 `backup` 与旧的解析草稿/错误；
  * - [BackupInspection.Normal]：退回普通解析路径；**两个备份字段都清**（普通文本不得残留旧预览）。
  *
- * 备份两态都显式 `raw = ""`（禁止备份原文进输入框，且不是「≤200 字摘要」）。
+ * 备份两态都显式 `raw = ""`（brief 禁止备份原文进输入框，且不是「≤200 字摘要」）。
  */
 internal fun applyInspection(state: ImportUiState, result: BackupInspection): ImportUiState = when (result) {
     is BackupInspection.Preview -> state.copy(
@@ -52,6 +52,7 @@ internal fun applyInspection(state: ImportUiState, result: BackupInspection): Im
         speakerSide = Speaker.UNKNOWN,
         warnings = emptyList(),
         error = null,
+        cardExtra = null,
     )
 
     is BackupInspection.Rejected -> state.copy(
@@ -64,13 +65,14 @@ internal fun applyInspection(state: ImportUiState, result: BackupInspection): Im
         speakerSide = Speaker.UNKNOWN,
         warnings = emptyList(),
         error = null,
+        cardExtra = null,
     )
 
     BackupInspection.Normal -> state.copy(backup = null, backupRejected = null)
 }
 
 /**
- * 回初始编辑步（备份两态的「取消 / 换一个文件」与 的恢复后复位都走它）。
+ * 回初始编辑步（备份两态的「取消 / 换一个文件」与 W3b 的恢复后复位都走它）。
  *
  * 除清草稿与备份两态外，**同时 `busy=false`、`createdId=null`**：否则 `AppRoot` 的
  * `LaunchedEffect(state.createdId)` 可能拿旧 id 重新导航（`AppRoot` 的创建完成跳转）。
@@ -87,4 +89,5 @@ internal fun clearedForEdit(state: ImportUiState): ImportUiState = state.copy(
     busy = false,
     createdId = null,
     error = null,
+    cardExtra = null,
 )

@@ -15,7 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 分类记账。
+ * 分类记账（，`` §3.5；`` B7）。
  *
  * 核心不变量：**消息条数只由聊天记账累加**；图片走自己的分类，只加钱与「图片」小项。
  * 用 Robolectric + Preferences DataStore（与 `ReadSettingsTest` 同口径），离线。

@@ -16,13 +16,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 导入本地索引的纯 JVM 单测：不启动 Android、不联网、不碰 Room。
+ * 导入本地索引（WP4）的纯 JVM 单测：不启动 Android、不联网、不碰 Room。
  *
- * 覆盖 ：切块 ≤300 token、`messageIds` 非空且顺序正确、
+ * 覆盖  验收：切块 ≤300 token、`messageIds` 非空且顺序正确、
  * 确定性 chunkId 幂等、时间用源消息时间、无网络调用（索引器本身没有任何网络依赖）。
  * 另覆盖「单块失败不抛、空段不崩」这两条导入后处理的健壮性要求。
  *
- * 说明：这里只通过公开的 `index` 断言行为，不直接调用 `internal buildBlocks`
+ * 说明：这里只通过公开的 `index()` 断言行为，不直接调用 `internal buildBlocks`
  * （避免把测试绑在内部实现上；块级字段就是 chunk 行本身的字段）。
  */
 class ImportIndexerTest {
@@ -60,11 +60,11 @@ class ImportIndexerTest {
     }
 
     /**
- * 记录调用、可编排成败的向量端口 Fake。
- *
- * @param behavior 按「本批文本 + 第几次调用（从 1 开始）」返回向量；null/抛异常 = 这一批失败；
- * 不传 = 固定返回 [vectorSize] 维向量（每批内容不同，便于区分）。
- */
+     * 记录调用、可编排成败的向量端口 Fake（WP10）。
+     *
+     * @param behavior 按「本批文本 + 第几次调用（从 1 开始）」返回向量；null/抛异常 = 这一批失败；
+     *   不传 = 固定返回 [vectorSize] 维向量（每批内容不同，便于区分）。
+     */
     private class FakeEmbed(
         private val vectorSize: Int = 4,
         private val behavior: ((texts: List<String>, call: Int) -> List<FloatArray>?)? = null,
@@ -364,14 +364,14 @@ class ImportIndexerTest {
         assertEquals(listOf(0 to 2, 1 to 2, 2 to 2), calls)
     }
 
-    // ------------------------------------------------------------------ 向量
+    // ------------------------------------------------------------------ 向量（WP10）
 
     @Test
     fun unconfiguredEmbeddingNeverCallsPortAndKeepsKeywordOnly() = runBlocking {
         val messages = turnMessages(pairs = 4)
         val saver = FakeSaver()
         val embed = FakeEmbed()
-        // 默认 embedConfigured = { false }：即使调用方说「同意」，也不能联网（2）。
+        // 默认 embedConfigured = { false }：即使调用方说「同意」，也不能联网。
         val result = newIndexer(
             messages = messages,
             saver = saver,
@@ -702,7 +702,7 @@ class ImportIndexerTest {
 
     @Test
     fun configuredEmbeddingBatchesBy16AndWritesVectors() = runBlocking {
-        // 40 组一来一回 = 40 块 → 16 + 16 + 8 三批（批大小 16）。
+        // 40 组一来一回 = 40 块 → 16 + 16 + 8 三批（ 批大小 16）。
         val messages = turnMessages(pairs = 40)
         val saver = FakeSaver()
         val embed = FakeEmbed()

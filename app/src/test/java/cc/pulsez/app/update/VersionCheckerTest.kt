@@ -14,11 +14,11 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 /**
- * 清单检查器：主源 → 备源降级、失败静默、限长、超时、请求形态（-A）。
+ * 清单检查器：主源 → 备源降级、失败静默、限长、超时、请求形态（v0.5.1，D1-A）。
  *
- * （主源 + 降级链：两个源都失败 → 静默）、
- *（请求约束：只 GET 静态文件、不带设备标识/query/cookie、短超时、最多 2 个源各 1 次不重试）、
- *（更新源宕机 = 等同没有新版）。
+ * 依据：（主源 + 降级链：两个源都失败 → 静默）、
+ * （请求约束：只 GET 静态文件、不带设备标识/query/cookie、短超时、最多 2 个源各 1 次不重试）、
+ * （更新源宕机 = 等同没有新版）。
  *
  * 全程用本机 MockWebServer，**不请求任何真实域名**。
  */
@@ -94,7 +94,7 @@ class VersionCheckerTest {
         server.enqueue(jsonResponse(manifestJson()))
 
         val manifest = checker().fetchLatest()
-        assertNotNull("主源清单无效只算这一源失败，换备源", manifest)
+        assertNotNull("主源清单坏了只算这一源失败，换备源", manifest)
         assertEquals(8L, manifest!!.versionCode)
     }
 

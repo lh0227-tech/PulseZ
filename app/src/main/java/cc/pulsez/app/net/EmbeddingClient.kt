@@ -14,8 +14,8 @@ import java.io.IOException
  * 与聊天服务**分开配置**：DeepSeek、Moonshot 都没有 embeddings，用户常常要另配一家。
  *
  * 规则：
- * - 批大小 16；
- * - 单条超 3000 字符先截断（口径；把所有 chunk 塞爆对检索没有帮助）；
+ * - 批大小 16（ §5.2）；
+ * - 单条超 3000 字符先截断（任务书口径；把所有 chunk 塞爆对检索没有帮助）；
  * - 429 退避 2s 重试 2 次；其余失败直接抛 [ApiException]（浮层负责"跳过这条、不影响聊天"）；
  * - 直接返回 float 数组，量化（int8 + scale）由 mem 层负责（02 数据模型）。
  */
@@ -29,7 +29,7 @@ class EmbeddingClient(
 
     private val apiKey: String = apiKey.trim()
 
-    /** 用户配置的归一化 base（缓存键，不随 /v1 解析改变）。*/
+    /** 用户配置的归一化 base（缓存键，不随 /v1 解析改变）。 */
     private val configuredBaseUrl: String = BaseUrl.normalize(baseUrl)
 
     @Volatile
@@ -145,7 +145,7 @@ class EmbeddingClient(
             if (index !in vectors.indices || vectors[index] != null) return@forEachIndexed
             val raw = item["embedding"]?.asArrayOrNull() ?: return@forEachIndexed
             if (raw.isEmpty()) return@forEachIndexed
-            // use the provider's dimension, but reject inconsistent dimensions within one batch.
+            //  use the provider's dimension, but reject inconsistent dimensions within one batch.
             if (responseDimension == null) {
                 responseDimension = raw.size
             } else if (responseDimension != raw.size) {

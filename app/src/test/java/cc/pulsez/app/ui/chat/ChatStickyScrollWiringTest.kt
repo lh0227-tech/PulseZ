@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * **粘性贴底、解耦滚动执行器、主动发送回底与「回到最新」入口**的 Compose 接线源码扫描。
+ * v0.6.7 **粘性贴底、解耦滚动执行器、主动发送回底与「回到最新」入口**的 Compose 接线源码扫描。
  *
  * 单聊沿用 [ChatAutoScrollTest] 覆盖的几何偏移状态机；群聊使用 `reverseLayout = true`，以最新项
  * `index == 0 && offset <= BOTTOM_TOLERANCE_PX` 作为贴底位置。两页的 Compose 接线由源码扫描锁住：
@@ -14,7 +14,7 @@ import org.junit.Test
  * - 单聊判定端与执行端解耦（`followSignal` + `withFrameNanos {}` + `tailOffsetForFollow` + 键盘缩视口补偿）；
  * - 群聊「回到最新」使用 `listState.canScrollBackward`（向索引 0 滚），单聊使用 `listState.canScrollForward`。
  *
- * 滚动位置和视口变化共同决定是否跟随。
+ * 依据：Lead 2026-11-22 决策；`` WP-A。
  */
 class ChatStickyScrollWiringTest {
 

@@ -18,14 +18,14 @@ import kotlinx.coroutines.flow.asStateFlow
  *                                   └──允许──> IDLE（回到待按，不自动录音）
  * ```
  *
- * 关键约束（+ +）：
+ * 关键约束（任务书 +  + ）：
  * 1. **TRANSCRIBING 时不能重录**：重复 Start 被忽略（不产生副作用）；
  * 2. **录音中离开页面 / 锁屏 / 开始发送 → 取消并丢弃**（删除临时文件、不插入文本）；
  * 3. **错误后能回 IDLE**：ERROR 是「可关闭的终态」，DismissError 或下一次 Start 都能离开；
  * 4. 转写成功**不自动发送**：状态机只回 IDLE，由 UI 把文字填进输入框（官方参考实现同此）；
  * 5. **授权成功不自动录音**：`PermissionResult(granted = true)` 只回 IDLE。用户点「允许」时
  *    已经松手，此时自动开录音会变成「没按住却在录」，到 60 秒自停还会转写并计费
- *    （` v0.5.1 送检前修复）。录音只能由用户**再次按住**
+ *    录音只能由用户**再次按住**
  *    产生的 `Start(permissionGranted = true)` 触发。
  *
  * 本文件不 import 任何 Android 类，也不持有录音器/网络客户端：副作用以 [VoiceInputEffect]
@@ -88,7 +88,7 @@ sealed interface VoiceInputEvent {
      * 系统权限回调。
      *
      * **允许只回 IDLE，不产生 `START_RECORDING`**：授权弹窗期间用户已经松手，自动录音会变成
-     * 「没按住却在录」（60 秒自停后还会转写计费，`）。录音只由用户再次按住产生的
+     * 「没按住却在录」（60 秒自停后还会转写计费）。录音只由用户再次按住产生的
      * `Start(permissionGranted = true)` 触发；拒绝进 PERMISSION_REQUIRED，可再次请求或去设置。
      */
     data class PermissionResult(val granted: Boolean) : VoiceInputEvent
@@ -202,7 +202,7 @@ object VoiceInputReducer {
         if (state != VoiceInputState.RequestingPermission) return VoiceInputTransition(state)
         return if (granted) {
             // 授权成功只回 IDLE：用户点「允许」时已经松手，不能在这里自动开录音
-            // （ 录音必须由用户再次按住产生的 Start(true) 开始）。
+            // 录音必须由用户再次按住产生的 Start(true) 开始。
             VoiceInputTransition(VoiceInputState.Idle)
         } else {
             // 拒绝不影响其它功能：进入「需要权限」而非错误，用户可再次请求/去设置。

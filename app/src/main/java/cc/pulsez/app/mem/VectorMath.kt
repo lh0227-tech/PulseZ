@@ -168,7 +168,7 @@ object VectorMath {
         return (dotProduct / sqrt(normA * normB)).toFloat().coerceIn(-1f, 1f)
     }
 
-    /** 浮点向量的 范数。*/
+    /** 浮点向量的 L2 范数。 */
     fun norm(vector: FloatArray): Float {
         var sum = 0.0
         for (value in vector) {

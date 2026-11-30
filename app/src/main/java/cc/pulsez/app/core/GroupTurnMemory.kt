@@ -9,7 +9,7 @@ import cc.pulsez.app.net.Usage
 import cc.pulsez.app.net.asInternalRequest
 
 /**
- * 群聊「各自记忆」的增量抽取（隔离原则）。
+ * 群聊中按角色隔离的记忆增量抽取。
  *
  * ## 为什么不能直接复用 1:1 的增量抽取
  * 1:1 的抽取在 [ChatEngine.maintenance] → `extractIfDue` 里做，写入维度是 **thread**
@@ -24,16 +24,16 @@ import cc.pulsez.app.net.asInternalRequest
 object GroupMemoryShard {
 
     /**
-     * 每次抽取取最近多少条群消息（建议 12 条，含本轮）。
+     * 每次抽取取最近多少条群消息（任务书建议 12 条，含本轮）。
      *
-     * 只截窗口、不全量读：抽取是后台轻量调用，成本按 控制在 2–4k token。
+     * 只截窗口、不全量读：抽取是后台轻量调用，成本按  控制在 2–4k token。
      */
     const val RECENT_MESSAGE_LIMIT: Int = 12
 
     /**
      * 从群共享历史里挑出「**该角色**能拿去形成记忆的对话」。
      *
-     * 规则（隔离原则）：
+     * 规则（ 隔离原则）：
      * - 用户消息（`speakerCharacterId == null` / role=user）保留：抽取的是"用户明确说过的事"；
      * - 只有 `speakerCharacterId == characterId` 的成员消息保留（它自己说过的话）；
      * - 别的成员的台词一律丢弃——这是"别人的台词不进它记忆"的第一道闸（第二道是写入时的
@@ -69,7 +69,7 @@ object GroupMemoryShard {
 }
 
 /**
- * 群聊一次「按角色」增量抽取的编排器。
+ * 群聊一次「按角色」增量抽取的编排器（、§6.3）。
  *
  * 依赖全部注入，方便用 Fake 抽取客户端做隔离性测试：
  * - [completeJson]：实际调用 `LlmClient.completeJson` 的地方；
@@ -90,7 +90,7 @@ class GroupMemoryExtractor(
      *
      * @param model 当前对话模型（与主回复同一个模型，不额外引模型）
      * @param shard 已按角色过滤好的消息分片（[GroupMemoryShard.select] 的产物）
-     * @param internalBaseUrl 聊天端点；用于 「内部请求在 DeepSeek 端点显式关思考」判定，
+      * @param internalBaseUrl 聊天端点；用于判断是否需要关闭 DeepSeek 端点的思考，
      *   传空串 = 不判定（测试/旧调用点保持"不传字段"）。见 `net/DeepSeekEndpoint.kt`。
      * @return true = 发起并提交了一次抽取；false = 分片为空，什么都没调
      */
@@ -132,7 +132,7 @@ class GroupMemoryExtractor(
     }
 
     companion object {
-        /** 与 1:1 增量抽取一致的单次输出上限（ChatEngine.extractIfDue）。*/
+        /** 与 1:1 增量抽取一致的单次输出上限（、ChatEngine.extractIfDue）。 */
         const val EXTRACTION_MAX_TOKENS: Int = 2_000
     }
 }
@@ -146,7 +146,7 @@ class GroupMemoryExtractor(
  * - 不猜缓存命中：`Usage` 的 cacheHit/cacheMiss 留 null，`Pricing.costOf` 会把输入全部按
  *   未命中价算（**保守偏高**，符合 「查不到就按贵档估」的口径）。
  *
- * 依据TokenEstimator 类注释；这不是服务商账单数字。
+ * 依据：、、TokenEstimator 类注释；这不是服务商账单数字。
  */
 object GroupUsageEstimator {
 

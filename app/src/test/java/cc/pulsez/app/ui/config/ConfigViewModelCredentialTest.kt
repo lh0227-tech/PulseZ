@@ -24,11 +24,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * `ConfigViewModel` 的保存/清除/断开接线。
+ * `ConfigViewModel` 的保存/清除/断开接线（v0.5.2，`` §3.3.4、§3.6.5）。
  *
  * 重点不是重测三步协议（`CredentialSaveWorkflowTest` 已覆盖每一步失败点），而是锁
  * **ViewModel 层**的对外契约：
- * - 失败/被拒 `saved=false`、返回 false（AppRoot 据此不 `nav.back`）；
+ * - 失败/被拒 `saved=false`、返回 false（AppRoot 据此不 `nav.back()`）；
  * - 成功 `saved=true`、返回 true、输入框清空；
  * - `clearChatKey` / `disconnectEmbed` 后持久配置与状态行同步；
  * - 「知道了」只清一次性提示。
@@ -169,7 +169,7 @@ class ConfigViewModelCredentialTest {
 
     @Test
     fun `saveEmbed 三格全空 不写不假成功`() = runBlocking {
-        // 用户把找旧事三格清空后点保存： 不写、不假成功（G）；断开请用「停止使用找旧事」。
+        // 用户把找旧事三格清空后点保存：v0.5.2 不写、不假成功（G）；断开请用「停止使用找旧事」。
         assertFalse(vm.saveEmbed())
         val state = vm.state.value
         assertFalse(state.saved)

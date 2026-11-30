@@ -20,7 +20,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * ：**内部/后台请求**在 DeepSeek 端点下必须显式发 `thinking:{"type":"disabled"}`，
+ * F1 验收：**内部/后台请求**在 DeepSeek 端点下必须显式发 `thinking:{"type":"disabled"}`，
  * 非 DeepSeek 端点**一个 thinking 字段都不发**。
  *
  * 覆盖四个生产调用点：
@@ -31,7 +31,7 @@ import org.junit.Test
  *
  * 断言在**真实请求体**上做（MockWebServer 抓包），不是只断言内部字段：
  * 只有走通 `LlmClient` → `Payloads` 才知道最终发出去的是 `disabled` 而不是"省略"。
- * （不传 ≠ 关）、（关思考不发 effort）。
+ * 依据：、§2.1（不传 ≠ 关）、§2.5；（关思考不发 effort）。
  */
 class InternalRequestThinkingTest {
 

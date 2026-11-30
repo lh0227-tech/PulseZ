@@ -7,9 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 群聊发送按钮配色（第三方 ：启用时仍用 `primary` 填整枚圆钮）。
+ * 群聊发送按钮配色（v0.5.4，F09；第三方 P2：启用时仍用 `primary` 填整枚圆钮）。
  *
- * 依据 （输入条主按钮黑白化， `dfbf59f`）与单聊实现
+ * 依据 （输入条主按钮黑白化，v0.5.0 `dfbf59f`）与单聊实现
  * `ui/chat/ChatComponents.kt:1064-1074`（`ComposerMainButtonView`：只判 enabled，
  * 可用 = `onBackground` 实心 + `background` 反色图标，禁用 = 透明底 + `onSurfaceVariant`）。
  *
@@ -17,12 +17,12 @@ import org.junit.Test
  * 1. 三态取色逐角色断言（可用 / 生成中 / 禁用）；
  * 2. `primary` 结构上不可能出现：角色枚举里没有强调色角色，全部文案扫一遍名字也不行；
  * 3. 源码扫描：`GroupSendButton` 真的走纯函数取色，且全文件只剩 `@名字` 高亮一处 `primary`
- * （强调色仍按 只给「可点的动作 / 正在发生的事」）。
+ *    （强调色仍按  只给「可点的动作 / 正在发生的事」）。
  */
 class GroupSendButtonColorsTest {
 
     private companion object {
-        /** 纯 JVM 源码扫描（cwd = `app/`，同 `既有源码扫描测试`/`BackupCopyTest` 口径）。 */
+        /** 纯 JVM 源码扫描（cwd = `app/`，同 `W5SourceScanTest`/`BackupCopyTest` 口径）。 */
         const val SOURCE_PATH = "src/main/java/cc/pulsez/app/ui/group/GroupMentionComposer.kt"
     }
 
@@ -114,18 +114,18 @@ class GroupSendButtonColorsTest {
     @Test
     fun `全文件只剩 @名字高亮一处 primary`() {
         assertEquals(
-            "@名字高亮仍用 primary，主按钮不得再用主色",
+            "@名字高亮仍用 primary（ signal 只给可点/正在发生的事），主按钮不得再用主色",
             1,
             Regex(Regex.escape("MaterialTheme.colorScheme.primary")).findAll(source).count(),
         )
     }
 
     /**
- * 函数声明 → 函数体区块（含头与体）。
- *
- * 与 `既有源码扫描测试.functionOf` 同一做法：先括号配平跳过参数列表，再从函数体开括号
- * 开始配平花括号（参数默认值里的 `{}` 不会让边界提前结束）。
- */
+     * 函数声明 → 函数体区块（含头与体）。
+     *
+     * 与 `W5SourceScanTest.functionOf` 同一做法：先括号配平跳过参数列表，再从函数体开括号
+     * 开始配平花括号（参数默认值里的 `{}` 不会让边界提前结束）。
+     */
     private fun functionOf(text: String, signatureAnchor: String): String {
         val start = text.indexOf(signatureAnchor)
         assertTrue("源码里找不到函数声明：$signatureAnchor", start >= 0)

@@ -9,10 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 语音输入门禁与 60 秒预估额度预检（ 基建层，纯 JVM）。
+ * 语音输入门禁与 60 秒预估额度预检（v0.5.1 基建层，纯 JVM）。
  *
  * 门禁口径：只有 DeepSeek 官方端点 + 聊天密钥已配置才可用
- * （`/v1/tools/asr` 是 DeepSeek 私有形状）。
+ * （`/v1/tools/asr` 是 DeepSeek 私有形状，）。
  *
  * 额度口径：按最长 60 秒的预估费用先计入已花金额，再复用 `UsageLimits` 的「>= 上限即到顶」判定。
  */

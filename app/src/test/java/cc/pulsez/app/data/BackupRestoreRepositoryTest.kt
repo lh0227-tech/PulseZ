@@ -66,11 +66,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 备份恢复（ 02 后半）的 Robolectric + 内存 Room 主测试。
+ * 备份恢复（W3b，评审 02 P1 后半）的 Robolectric + 内存 Room 主测试。
  *
- * 夹具纪律：
+ * 夹具纪律（brief §6.7.2）：
  * - **源库（A）手动种子、走既有实体字段**（不手写 JSON），形状按真实 App 行为：普通聊天消息
- * 写在 `thread.activeSegmentId` 指向的 OPEN 段里（`Repositories.kt:226-260`）；
+ *   写在 `thread.activeSegmentId` 指向的 OPEN 段里（`Repositories.kt:226-260`）；
  * - 然后用**真实** `ExportService.buildJson(A)` 产出 JSON → `inspect` → `parseBackup` → 恢复到目标库 B；
  * - 断言直接落在 SQL/DAO 上（不只看 Kotlin 对象）。
  *
@@ -84,7 +84,7 @@ class BackupRestoreRepositoryTest {
     private lateinit var sourceDb: PulsezDatabase
     private lateinit var targetDb: PulsezDatabase
 
-    /** 固定时间基准（2023 年，明显早于 `System.currentTimeMillis`；不吃「恢复时刻」）。 */
+    /** 固定时间基准（2023 年，明显早于 `System.currentTimeMillis()`；不吃「恢复时刻」）。 */
     private val base = 1_690_000_000_000L
 
     private val roleUser = "user"
@@ -246,7 +246,7 @@ class BackupRestoreRepositoryTest {
         seedCharacter("char-b", "小北", persona = "话多")
         seedCharacter("char-c", "南枝", persona = "安静")
 
-        // ---- 单聊：SEALED（2 条）、SEALED（2 条）、active OPEN（2 条真实聊天） ----
+        // ---- 单聊：SEALED#0（2 条）、SEALED#1（2 条）、active OPEN#2（2 条真实聊天） ----
         seedSegment("seg-a-0", "thread-a", 0, "SEALED", "第一次见面", base + 1_000, base + 2_000, 12)
         seedSegment("seg-a-1", "thread-a", 1, "SEALED", "第二次见面", base + 3_000, base + 4_000, 12)
         // 生产形状：OPEN 段头停在「建段时刻」（早于段内消息），tokenSum 恒 0。
@@ -514,7 +514,7 @@ class BackupRestoreRepositoryTest {
 
     private fun count(table: String): Int = rawInt("SELECT COUNT(*) FROM $table")
 
-    /** 8 张表的完整主键快照（`thread_member` 复合主键， T1-10 的表达式）。 */
+    /** 8 张表的完整主键快照（`thread_member` 复合主键，brief §6.7.2 T1-10 的表达式）。 */
     private fun snapshotPks(): Map<String, List<String>> {
         val tables = linkedMapOf(
             "character" to "id",
@@ -565,7 +565,7 @@ class BackupRestoreRepositoryTest {
         val tokenSum: Int,
     )
 
-    /** 按 C-4 的钳制公式独立重算期望段头（测试侧第二份实现，用于交叉验证）。 */
+    /** 按 §6.3 C-4 的钳制公式独立重算期望段头（测试侧第二份实现，用于交叉验证）。 */
     private fun expectedSealed(document: BackupDocument, sourceThreadId: String): List<ExpectedSegment> {
         val thread = document.threads.first { it.sourceId == sourceThreadId }
         val exported = thread.segments.associateBy { it.sourceId }
@@ -1135,7 +1135,7 @@ class BackupRestoreRepositoryTest {
                 assertTrue("chunk.segmentId 必须属于该会话的 SEALED 段", chunk.segmentId in sealedIds)
                 chunk.messageIds.split(",").forEach { assertTrue(it in messageIds) }
             }
-            // 关键词可召回：BigramIndex.terms 返回 Set，keywordSearch 收 List → 必须 .toList。
+            // 关键词可召回：BigramIndex.terms 返回 Set，keywordSearch 收 List → 必须 .toList()。
             val terms = BigramIndex.terms("灯塔").toList()
             assertTrue(
                 "关键词检索必须能召回恢复的旧事",

@@ -6,26 +6,35 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cc.pulsez.app.AppContainer
+import cc.pulsez.app.data.attachments.AttachmentStore
+import cc.pulsez.app.data.db.CharacterEntity
 import cc.pulsez.app.data.db.ThreadKind
 import cc.pulsez.app.data.repo.ImportRepository
+import cc.pulsez.app.importer.CardImportParser
+import cc.pulsez.app.importer.CardSourceTypes
+import cc.pulsez.app.media.ThumbnailCache
+import cc.pulsez.cardpack.CardSanitizer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import cc.pulsez.app.ui.group.GroupChatUiState
 import cc.pulsez.app.ui.group.GroupRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.Collator
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
 /**
- * 首页状态（团宠化）：
+ * 首页状态（ 团宠化）：
  * - cards：按真实最近单聊活动排序的前六个角色卡；
  * - directoryItems：全部未删除角色，供「全部角色」页搜索和排序；
  * - memoryCharacterCount：有记忆条目的角色数，首页标题下的状态文案使用；
- * - groups：历史群聊。退出群聊后首页必须还有入口，空列表时整块不渲染。
+ * - groups：历史群聊（质检 A2）。退出群聊后首页必须还有入口，空列表时整块不渲染。
  */
 data class ThreadsUiState(
     val cards: List<ThreadCardUi> = emptyList(),
@@ -136,6 +145,12 @@ data class CharacterDirectoryItem(
     val lastSingleChatActivityAt: Long?,
     val createdAt: Long = 0L,
     val threadLastMessageAt: Long? = null,
+    /** 解析为本地绝对文件路径的封面图路径；无封面或文件不存在时为 null。 */
+    val avatarUri: String? = null,
+    /** 经 `CardSanitizer.extractCleanSummary` 清洗后的简介（最多 2 行）。 */
+    val summary: String = "",
+    /** 封面图宽高比（已夹在 `[0.65f, 1.5f]`），用于瀑布流无跳变占位。 */
+    val coverAspectRatio: Float? = null,
 )
 
 enum class CharacterDirectorySort { RECENT_CHAT, NAME }
@@ -166,7 +181,16 @@ internal fun partitionDirectoryItems(
     cutoffMillis: Long,
     query: String = "",
     selectionActive: Boolean = false,
+    sort: CharacterDirectorySort = CharacterDirectorySort.RECENT_CHAT,
 ): CharacterDirectoryPartition {
+    // 按「名称」排序时跳过 7 天分组折叠，直接按名称展示完整列表。
+    if (sort == CharacterDirectorySort.NAME) {
+        return CharacterDirectoryPartition(
+            recentItems = sortedItems,
+            olderItems = emptyList(),
+            autoExpandedOlder = false,
+        )
+    }
     val recent = ArrayList<CharacterDirectoryItem>(sortedItems.size)
     val older = ArrayList<CharacterDirectoryItem>()
     for (item in sortedItems) {
@@ -238,10 +262,10 @@ internal fun filterAndSortCharacterItems(
  * 首页数据：角色 + 最后一条消息 + 记忆条数 + 历史群聊。
  *
  * 记忆数来自现有的 `container.memory.activeCount(threadId)`（有效条目数）；
- * 当前不把摘要段数计入该统计值。
+ *  的"摘要段数"暂不计入——v0.2 数据层接线时由 Lead 决定是否合并进这个数字。
  *
- * 群聊入口：此前只有建群成功时 push 一次 `Route.GroupChat`，退出后 thread 还在库里
- * 但首页没有任何入口。现在从 `thread(kind = GROUP)` 重新列出来（首页「一起聊」）。
+ * 群聊入口（质检 A2）：此前只有建群成功时 push 一次 `Route.GroupChat`，退出后 thread 还在库里
+ * 但首页没有任何入口。现在从 `thread(kind = GROUP)` 重新列出来（ 首页「一起聊」）。
  */
 class ThreadsViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -316,15 +340,23 @@ class ThreadsViewModel(private val container: AppContainer) : ViewModel() {
                 val characterId = thread.characterId ?: return@forEach
                 latestThreadsByCharacter.putIfAbsent(characterId, thread)
             }
-            val directoryItems = container.database.characterDao().allWithChatActivity().map { row ->
-                CharacterDirectoryItem(
-                    id = row.character.id,
-                    name = row.character.name,
-                    imported = row.character.sourceType == ImportRepository.SOURCE_TYPE_DEEPSEEK,
-                    lastSingleChatActivityAt = row.lastSingleChatActivityAt,
-                    createdAt = row.character.createdAt,
-                    threadLastMessageAt = latestThreadsByCharacter[row.character.id]?.lastMessageAt,
-                )
+            val rows = container.database.characterDao().allWithChatActivity()
+            val attachmentStore = AttachmentStore.installedOrNull()
+            val directoryItems = withContext(Dispatchers.IO) {
+                rows.map { row ->
+                    val presentation = buildRoleCardPresentation(row.character, attachmentStore)
+                    CharacterDirectoryItem(
+                        id = row.character.id,
+                        name = row.character.name,
+                        imported = row.character.sourceType == ImportRepository.SOURCE_TYPE_DEEPSEEK,
+                        lastSingleChatActivityAt = row.lastSingleChatActivityAt,
+                        createdAt = row.character.createdAt,
+                        threadLastMessageAt = latestThreadsByCharacter[row.character.id]?.lastMessageAt,
+                        avatarUri = presentation.avatarUri,
+                        summary = presentation.summary,
+                        coverAspectRatio = presentation.coverAspectRatio,
+                    )
+                }
             }
             val homeItems = homeCharacterItems(directoryItems)
             val memoryCountsByThread = container.database.memoryDao()
@@ -352,6 +384,9 @@ class ThreadsViewModel(private val container: AppContainer) : ViewModel() {
                     memoryCount = thread?.let { memoryCountsByThread[it.id] } ?: 0,
                     imported = item.imported,
                     lastSingleChatActivityAt = item.lastSingleChatActivityAt,
+                    avatarUri = item.avatarUri,
+                    summary = item.summary,
+                    coverAspectRatio = item.coverAspectRatio,
                 )
             }
             val memoryCharacterCount = latestThreadsByCharacter.values.count { thread ->
@@ -398,10 +433,10 @@ class ThreadsViewModel(private val container: AppContainer) : ViewModel() {
 }
 
 /**
- * 头像首字：按 Unicode **码点**取第一个完整字符（v0.5.2）。
+ * 头像首字：按 Unicode **码点**取第一个完整字符（v0.5.2 W5，评审 15）。
  *
  * 为什么不能 `take(1)`：`String.take(1)` 按 UTF-16 码元截，emoji（代理对）会被截半，
- * 头像显示损坏字符。这里用 codePointAt + toChars，
+ * 头像可能显示为损坏字符。这里用 codePointAt + toChars，
  * 保证返回值不含孤立代理项。
  *
  * 边界（测试锁定）：
@@ -410,8 +445,53 @@ class ThreadsViewModel(private val container: AppContainer) : ViewModel() {
  * - 输入本身是孤立代理项（数据已坏）→ ""，绝不输出半个字符。
  *
  * 放这里的原因：本包写作用域只允许改 ui/threads 这两个文件、且不新增主源码文件；本文件不依赖
- * Compose，纯 JVM 测试可直接 import。依据。
+ * Compose，纯 JVM 测试可直接 import。依据：-E、§3.9。
  */
+internal data class RoleCardPresentation(
+    val avatarUri: String?,
+    val summary: String,
+    val coverAspectRatio: Float?,
+)
+
+internal fun resolveCharacterAvatarFile(
+    rawAvatarUri: String?,
+    attachmentStore: AttachmentStore?,
+): File? {
+    val rel = rawAvatarUri?.trim()?.takeIf { it.isNotEmpty() && !it.contains("://") } ?: return null
+    val store = attachmentStore ?: return null
+    return runCatching { store.path(rel) }.getOrNull()?.takeIf { it.isFile && it.length() > 0L }
+}
+
+internal fun extractCleanRoleSummary(character: CharacterEntity): String {
+    val userName = character.userName?.trim()?.takeIf { it.isNotEmpty() } ?: "你"
+    if (character.sourceType in CardSourceTypes.ALL && !character.rawImported.isNullOrBlank()) {
+        val card = CardImportParser.decodeStoredCardOrNull(character.rawImported)
+        if (card != null) {
+            val fromCard = CardSanitizer.extractCleanSummary(card = card, userName = userName)
+            if (fromCard.isNotBlank()) return fromCard
+        }
+    }
+    return CardSanitizer.extractCleanSummary(
+        description = character.persona,
+        charName = character.name,
+        userName = userName,
+    )
+}
+
+internal fun buildRoleCardPresentation(
+    character: CharacterEntity,
+    attachmentStore: AttachmentStore?,
+): RoleCardPresentation {
+    val coverFile = resolveCharacterAvatarFile(character.avatarUri, attachmentStore)
+    val aspectRatio = coverFile?.let { ThumbnailCache.readCoverAspectRatio(it) }
+    val summary = extractCleanRoleSummary(character)
+    return RoleCardPresentation(
+        avatarUri = coverFile?.absolutePath,
+        summary = summary,
+        coverAspectRatio = aspectRatio,
+    )
+}
+
 internal fun avatarInitial(name: String): String {
     val trimmed = name.trim()
     if (trimmed.isEmpty()) return ""

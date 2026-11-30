@@ -16,11 +16,11 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * [GroupChatEngine] 的行为：本地选人（默认 1 人）、点名、冷却、冷落兜底、
+ * [GroupChatEngine] 本地选人（默认 1 人）、点名、冷却、冷落兜底、
  * 长度硬约束、`[PASS]`、静默失败、后处理去重、①/④ 分层与 ④ 预算。
  *
- * 对应文档：
- *。
+ *
+ *
  */
 class GroupChatEngineTest {
 
@@ -250,7 +250,7 @@ class GroupChatEngineTest {
             }
         }
 
-        // 7：同一角色 2 轮内不连任（无点名时）
+        // 同一角色 2 轮内不连任（无点名时）
         for (index in 2 until primaries.size) {
             assertNotEquals(primaries[index], primaries[index - 1])
             assertNotEquals(primaries[index], primaries[index - 2])
@@ -291,7 +291,7 @@ class GroupChatEngineTest {
         assertTrue("短反应 ${short.length} 字超过 20", visible(short) <= GroupChatEngine.SHORT_MAX_CHARS)
         assertTrue(short.endsWith("。"))
 
-        // 短反应 prompt 必须带「只补一句」和 20 字约束（2）
+        // 短反应 prompt 必须带「只补一句」和 20 字约束
         val shortPrompt = reply.calls[1].promptText()
         assertTrue(shortPrompt.contains("只补一句"))
         assertTrue(shortPrompt.contains("${GroupChatEngine.SHORT_MAX_CHARS} 字"))
@@ -353,14 +353,14 @@ class GroupChatEngineTest {
             allowSecondResponder = true,
         )
 
-        // 主回复 PASS 时会换下一个候选再试一次（总调用 ≤2）；短反应仍不追加。
+        // 缺陷 D3：主回 PASS 会换下一个候选再试一次（总调用 ≤2）；短反应仍不追加。
         assertEquals(2, reply.calls.size)
         assertEquals(0, turn.spoken().size)
         assertEquals(0, turn.results.filterIsInstance<GroupTurnResult.Failed>().size)
         assertEquals("两次都 PASS 就整轮沉默", 2, turn.results.count { it is GroupTurnResult.Passed })
     }
 
-    // ------------------------------------------------------------------ 6b. 缺陷 ：主回 PASS 换人
+    // ------------------------------------------------------------------ 6b. 缺陷 D3：主回 PASS 换人
 
     @Test
     fun mainPassSwitchesToNextCandidateAndProducesExactlyOneReply() = runBlocking {
@@ -468,7 +468,7 @@ class GroupChatEngineTest {
         assertFalse("主回失败要留给 UI 重试，不能静默", failed.silent)
         assertTrue(failed.reason.isNotBlank())
 
-        // 端口用 GroupReply(failed = true) 失败时同样保留 usage 用于记账
+        // 端口用 GroupReply(failed = true) 报告失败时同样保留 usage 用于记账
         val reported = FakeReply { _, _, _ -> GroupReply("", failed = true, usageTokens = 17) }
         val turn2 = engine(reply = reported, secondResponderProbability = 1.0).runTurn(
             threadId = "t",
@@ -560,7 +560,7 @@ class GroupChatEngineTest {
         val firstLayer = reply.calls[0].messages.first()
         assertEquals(MemMessage.ROLE_SYSTEM, firstLayer.role)
         assertEquals(
-            "① 段必须跨轮字节一致，保留前缀缓存",
+            "① 段必须跨轮字节一致（前缀缓存，）",
             firstLayer.content,
             reply.calls[1].messages.first().content,
         )
@@ -583,7 +583,7 @@ class GroupChatEngineTest {
         val firstLayer = reply.calls.single().messages.first().content
         assertTrue(firstLayer.contains("群聊规则"))
         assertTrue(firstLayer.contains("在场的人：阿甲、阿乙、阿丙"))
-        // 缺陷 ：群聊的身份锚必须明确到"名字"，不能只有"你是 X"
+        // 缺陷 D1：群聊的身份锚必须明确到"名字"，不能只有"你是 X"
         assertTrue(firstLayer.contains("你的名字是 阿甲，别人问起来就说 阿甲。"))
         assertTrue(firstLayer.contains("不要替别人说话"))
         assertTrue(firstLayer.contains("不要复述"))
@@ -701,7 +701,7 @@ class GroupChatEngineTest {
 
     @Test
     fun onlyCurrentUserMessageIsTrimmedFromTrailingSameTextHistory() = runBlocking {
-        // 边界：末尾连续两条同文用户消息时，只剔「本轮」这一条。
+// 末尾连续两条同文用户消息时，只剔「本轮」这一条。
         // 上一轮同文消息后面没有 assistant 行（整轮失败）——那条是合法历史，不能被连坐删掉。
         val history = FakeHistory(
             listOf(
@@ -745,7 +745,7 @@ class GroupChatEngineTest {
         assertTrue(history.requestedThreadIds.isEmpty())
     }
 
-    // ------------------------------------------------------------------ 11. PASS 前缀识别
+    // ------------------------------------------------------------------ 11. PASS 前缀识别（质检 B4）
 
     @Test
     fun passWithSuffixOrExplanationIsStillPassed() = runBlocking {
@@ -764,7 +764,7 @@ class GroupChatEngineTest {
                 userText = "你们在吗",
                 allowSecondResponder = true,
             )
-            // 缺陷 ：PASS 会换一个候选再试一次（仍 PASS），所以是 2 次调用、0 条可见回复
+            // 缺陷 D3：PASS 会换一个候选再试一次（仍 PASS），所以是 2 次调用、0 条可见回复
             assertEquals("「$raw」两次都判沉默，且不触发短反应", 2, reply.calls.size)
             assertEquals("「$raw」不能产出可见消息", 0, turn.spoken().size)
             assertEquals("「$raw」两次都应记为 Passed", 2, turn.results.count { it is GroupTurnResult.Passed })
@@ -782,7 +782,7 @@ class GroupChatEngineTest {
         assertTrue(spoken.text.contains("[PASS]"))
     }
 
-    // ------------------------------------------------------------------ 12. errorMessage 透传
+    // ------------------------------------------------------------------ 12. errorMessage 透传（v0.6.8）
 
     @Test
     fun groupReplyErrorMessagePropagatesToFailedTurnResult() = runBlocking {

@@ -6,14 +6,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 识图历史策略的纯函数测试。
+ * 识图历史策略纯函数（，`` §2 Q4；；）。
  *
  * 三条规则：
  * 1. 「最近 1 个带图用户轮」= 倒序第一条用户消息且带活图（assistant 永不带图）；
  * 2. 更早的图片消息在 prompt 里留「[图片]」占位，**保留用户当时打的字**；
  * 3. 组装结果里 ③ 段历史的下标计算（把图块挂回那条历史消息）。
  *
- * 只测纯函数，不启动 Room 或 AppContainer。
+ * 只测纯函数：不启动 Room/AppContainer（技术评审 B10 的可测口径）。
  */
 class VisionHistoryTest {
 

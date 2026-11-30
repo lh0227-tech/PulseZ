@@ -40,7 +40,7 @@ import org.robolectric.annotation.Config
  * Fixtures contain synthetic messages only. API basis: Android's Compose testing guide and
  * LazyListState reference (UI test dependency is configured in app/build.gradle.kts).
  * https://developer.android.com/develop/ui/compose/testing
- * `assertDoesNotExist` and `fetchSemanticsNode` are SemanticsNodeInteraction members, as
+ * `assertDoesNotExist()` and `fetchSemanticsNode()` are SemanticsNodeInteraction members, as
  * documented by https://developer.android.com/reference/kotlin/androidx/compose/ui/test/SemanticsNodeInteraction
  * https://developer.android.com/reference/kotlin/androidx/compose/foundation/lazy/LazyListState
  */

@@ -8,10 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * `version.json` 解析与校验（-A）。
+ * `version.json` 解析与校验（v0.5.1，D1-A）。
  *
- * （schema 字段与规则）、（解析失败/字段非法按「这一源失败」
- * 处理，不是 App 异常）、（真实链路未核实→解析必须对坏输入稳）。
+ * 依据：（schema 字段与规则）（解析失败/字段非法按「这一源失败」
+ * 处理，不是 App 异常）（真实链路未核实→解析必须对坏输入稳）。
  *
  * 全部纯 JVM、离线：不请求真实域名。
  */
@@ -91,7 +91,7 @@ class VersionManifestTest {
         assertEquals("数组里的空白/非字符串条目被过滤", listOf("第一条", "第二条"), array?.changelog)
 
         val single = VersionManifest.parse(jsonWith(field("changelog", "\"只改了一处\"")))
-        assertEquals("单条字符串也接受", listOf("只改了一处"), single?.changelog)
+        assertEquals("任务书口径的单条字符串也接受", listOf("只改了一处"), single?.changelog)
 
         val empty = VersionManifest.parse(jsonWith(field("changelog", "[]")))
         assertEquals(emptyList<String>(), empty?.changelog)
@@ -147,7 +147,7 @@ class VersionManifestTest {
     fun `channel 只接受 stable`() {
         assertNotNull(VersionManifest.parse(TestManifests.json(channel = "\"stable\"")))
         assertNull(
-            "beta 渠道不提示，客户端只读 stable",
+            "beta 渠道不提示（客户端只读 stable）",
             VersionManifest.parse(TestManifests.json(channel = "\"beta\"")),
         )
         assertNull("大小写不同不是 stable", VersionManifest.parse(TestManifests.json(channel = "\"STABLE\"")))
@@ -264,7 +264,7 @@ class VersionManifestTest {
         assertNull("63 位拒绝", VersionManifest.parse(TestManifests.json(sha256 = "\"${valid.dropLast(1)}\"")))
         assertNull("65 位拒绝", VersionManifest.parse(TestManifests.json(sha256 = "\"${valid}a\"")))
         assertNull(
-            "大写拒绝，hex 必须为小写",
+            "大写拒绝（小写 hex）",
             VersionManifest.parse(TestManifests.json(sha256 = "\"${valid.uppercase()}\"")),
         )
         assertNull("非 hex 字符拒绝", VersionManifest.parse(TestManifests.json(sha256 = "\"${"g".repeat(64)}\"")))
@@ -299,6 +299,6 @@ class VersionManifestTest {
         val manifest = TestManifests.manifest(versionCode = 8L)
         assertTrue("8 > 7", manifest.isNewerThan(7L))
         assertFalse("8 == 8 已是最新", manifest.isNewerThan(8L))
-        assertFalse("8 < 9 不降级，回滚指针不升级", manifest.isNewerThan(9L))
+        assertFalse("8 < 9 不降级（回滚指针不升级）", manifest.isNewerThan(9L))
     }
 }

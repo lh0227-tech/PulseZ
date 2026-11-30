@@ -41,19 +41,19 @@ import cc.pulsez.app.ui.components.PulsezPrimaryButton
 
 /**
  * 一个「找旧事」示例：只填找旧事地址 + 找旧事模型，和聊天示例是两套
- * 。
+ * （依据：用户指令 2026-11-21 /  §7.2）。
  */
 internal data class EmbedExample(val name: String, val baseUrl: String, val model: String)
 
 /**
- * 「找旧事」示例表（v0.5.1 送检前只留 4 个：智谱 / 硅基流动 / 阿里百炼 / OpenAI）。
+ * 「找旧事」示例表（4 个：智谱 / 硅基流动 / 阿里百炼 / OpenAI）。
  *
  * 智谱 `embedding-3` 排第一（用户指令 2026-11-21）。
  *
  * 地址与模型名逐字来自各家官方文档（2026-11-21 复核）：
  * - 智谱：官方接口 `POST https://open.bigmodel.cn/api/paas/v4/embeddings`，model 枚举
  *   `embedding-3`；[模型页](https://docs.bigmodel.cn/cn/guide/models/embedding/embedding-3)、
- *   [接口页](https://docs.bigmodel.cn/api-reference/%%%%%9E%8B-api/%%96%87%%9C%AC%%%8C%%85%)
+ *   [接口页](https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E6%96%87%E6%9C%AC%E5%B5%8C%E5%85%A5)
  *   （单请求最多 64 条，覆盖 App 的 16 条/批）。这里填到 `/paas/v4` 这一层，
  *   App 会在后面拼 `/embeddings`（`net/BaseUrl.kt`）。
  * - 硅基流动：官方接口 `POST https://api.siliconflow.cn/v1/embeddings`，
@@ -68,16 +68,14 @@ internal data class EmbedExample(val name: String, val baseUrl: String, val mode
  *   与 `POST https://api.openai.com/v1/embeddings`；国内直连可用性未实测，
  *   所以 chip 上不写连通性结论。
  *
- * 不再内置「本地 Ollama」示例（v0.5.1 送检前修正）：手机连电脑上的 Ollama 只能填明文 http
+ * 不内置「本地 Ollama」示例：手机连电脑上的 Ollama 只能填明文 http
  * 局域网地址，系统与 `res/xml/network_security_config.xml` 都不放行，做不通；原因与用户可见措辞
  * 见 [OllamaCopy.NOT_BUILT_IN]（说明放在聊天页，这一页不再保留 Ollama 相关文案）。
  *
  * 硬约束（`ConfigEmbeddingTest` 逐字锁定）：
  * - 来源是 `internal`，让纯 JVM 测试能逐字断言（Compose 字面量没法反射收集）；
  * - 不含任何聊天模型（`deepseek-flash` / `qwen-plus` / `glm-4-plus` …）；
- * - 不含 DeepSeek / Kimi：官方文档没有 embeddings 端点；
- * - chip 名只写服务商名，不写"免费/推荐/可能连不上"这类未实测或会变的结论
- *   。
+ * - chip 名只写服务商名，不写"免费/推荐/可能连不上"这类未实测或会变的结论。
  */
 internal object EmbedExamples {
     val ALL: List<EmbedExample> = listOf(
@@ -113,10 +111,10 @@ internal object EmbedExamples {
  *
  * 禁用词：不出现 token / 上下文 / 窗口 / 向量 /
  * embedding / 记忆检索 / 关键词 / 缓存；角色代词只用 TA。
- * "模型"允许出现在配置页（用户要填模型名的地方 v0.5.0 补充）。
+ * "模型"允许出现在配置页（用户要填模型名的地方，.5.0 补充）。
  *
  * 收口成常量的原因同 [EmbedExamples]：纯 JVM 测试逐字断言 + 禁用词检查。
- * 本页不再出现任何 Ollama 文案（v0.5.1 送检前修正：本地 Ollama 示例与说明见聊天页
+ * 本页不出现 Ollama 文案；本地 Ollama 示例与说明见聊天页
  * [OllamaCopy.NOT_BUILT_IN]，这一页只保留 4 个可用示例）。
  */
 internal object EmbedConfigCopy {
@@ -135,20 +133,20 @@ internal object EmbedConfigCopy {
     /** 示例区标题：说清与聊天模型不是一套（用户反馈的混淆点）。 */
     const val EXAMPLES_TITLE = "找旧事的模型（和聊天用的不是一套，别混填）"
 
-    /** 示例区脚注：只是例子、不是推荐。*/
+    /** 示例区脚注：只是例子、不是推荐。 */
     const val EXAMPLES_NOTE = "只是快捷填入，不是推荐，可以自己改。"
 
-    /** 明确点出哪两家没有这个能力，免得用户白试聊天家的地址。*/
+    /** 提示用户另行配置提供此能力的服务商。 */
     const val NO_CAPABILITY_HINT = "DeepSeek、Kimi 没有这个能力，要另配一家。"
 
-    /** 密钥说明：与聊天页同口径（密钥存储；review v0.5.2 补「换服务商要重填」）。*/
+ /** 密钥说明：与聊天页同口径（密钥存储；换服务商要重填）。 */
     const val KEY_NOTE =
         "只存在你的手机里。除了你自己填的这家服务，不会发给任何人。换了服务商要重填这一家的密钥。"
 
     /** 「测一下找旧事」按钮（有独立可点条件，见 `ConfigUiState.canTestEmbed`）。 */
     const val TEST_BUTTON = "测一下找旧事"
 
-    /** 测试进行中的按钮文案（省略号用 `……`）。*/
+    /** 测试进行中的按钮文案（省略号用 `……`）。 */
     const val TESTING = "正在测……"
 
     /** 保存按钮：只保存这一页的三格，不碰聊天设置。 */
@@ -206,7 +204,7 @@ fun FindOldThingsConfigScreen(
     /** 升级一次性提示「知道了」（I）：只清提示标记，不改配置。 */
     onAckKeyResetNotice: () -> Unit,
 ) {
-    /** 密钥是否明文显示：与聊天页同款「显示/隐藏」（review 两页同构）。*/
+ /** 密钥是否明文显示：与聊天页同款「显示/隐藏」。 */
     var showKey by remember { mutableStateOf(false) }
     /** 「停止使用找旧事」的二次确认框（H：不能一键就把可选服务断掉）。 */
     var showDisconnectConfirm by remember { mutableStateOf(false) }

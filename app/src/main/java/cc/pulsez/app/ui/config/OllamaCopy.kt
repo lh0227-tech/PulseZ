@@ -1,7 +1,7 @@
 package cc.pulsez.app.ui.config
 
 /**
- * 「本地 Ollama」为什么在手机上没有示例（v0.5.1 送检前修正）。
+ * 「本地 Ollama」为什么在手机上没有示例。
  *
  * 结论：示例列表里不再提供本地 Ollama，也不再给「电脑放开监听 + 手机填局域网 IP」的操作指引。
  *
@@ -13,9 +13,8 @@ package cc.pulsez.app.ui.config
  *   `10.0.2.2`，没有「允许局域网明文」的开关（`Settings.allowCleartext` 死字段已删除）。
  *
  * 所以手机填 `http://192.168.x.x:11434/v1` 会被系统拦下（CLEARTEXT_NOT_PERMITTED），旧说明
- * 「两步就能连上」不可执行（` 高风险
- * 第七条）。不用本地 Ollama 的用户完全不受影响；自建了 https 反向代理的用户仍可手填自己的地址。
- * 依据「不内置本地 Ollama 示例」。
+ * 「两步就能连上」不可执行。不用本地 Ollama 的用户完全不受影响；自建了 https 反向代理的用户仍可手填自己的地址。
+ * 因此不内置本地 Ollama 示例。
  */
 internal object OllamaCopy {
 

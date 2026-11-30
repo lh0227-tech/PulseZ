@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * DeepSeek 统一端点判定（`net/DeepSeekEndpoint.kt`）。
+ * F1/F3 的统一端点判定（`net/DeepSeekEndpoint.kt`）验收。
  *
  * 旧实现是 `contains("deepseek", ignoreCase = true)`，会把镜像/伪装域名误判成 DeepSeek 官方：
  * - `deepseek-proxy.example.com`（第三方代理，不认 `thinking` / `deepseek_web_search`）；

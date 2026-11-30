@@ -7,27 +7,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 温启动分享事件流接线源码扫描。
+ * 温启动分享事件流接线源码扫描（v0.5.6 Q55-02，`` §1）。
  *
  * ## 这个测试是什么、不是什么
  * 这是**接线扫描**（与 `AppRootWipeWiringSourceScanTest` / `ImportWiringSourceScanTest` 同类做法）：
- * 本仓库没有 Compose UI 测试基建，`MainActivity.onNewIntent` → `StateFlow` →
+ * 本仓库没有 Compose UI 测试基建（`` §1.4），`MainActivity.onNewIntent` → `StateFlow` →
  * `AppRoot` 的 `LaunchedEffect` 压栈/注入这条链跑不到纯 JVM 里。它机器可判定地锁住：
  *
  * 1. `MainActivity` 用 Activity 级 `MutableStateFlow<String?>` 持有分享文本，`onCreate` 用
- * `extractSharedText(intent)` 初始化、`onNewIntent` 先 `setIntent(intent)` 再更新事件流
- * （`setIntent` 是平台文档要求的配套动作，否则 Activity 重建会从旧 Intent 读取上一次分享）；
+ *    `extractSharedText(intent)` 初始化、`onNewIntent` 先 `setIntent(intent)` 再更新事件流
+ *    （`setIntent` 是平台文档要求的配套动作，否则 Activity 重建会从旧 Intent 读取上一次分享）；
  * 2. `AppRoot` 观察该事件流，收到非空文本且**当前不在导入页**时 `nav.push(Route.Import)`
- * （push 不是 reset —— 保留「首页为根、返回手势回首页」的返回栈语义）；冷启动分享在导航初始化
- * 里就压栈（首帧即导入页，不闪一帧首页），温启动分享由效应压栈；
+ *    （push 不是 reset —— 保留「首页为根、返回手势回首页」的返回栈语义）；冷启动分享在导航初始化
+ *    里就压栈（首帧即导入页，不闪一帧首页），温启动分享由效应压栈；
  * 3. 文本注入在导入页组合内按 `ShareConsumption.shouldInject` 去重（同一份文本只注入一次）；
  * 4. 旧的 `initialShareText` 一次性参数接线已删除。
  *
  * **不等于行为验证**：`ShareConsumptionTest` 锁纯判定表（含温启动不同文本 / 同一文本去重 /
  * 压栈判定），两者合起来才是本轮证据链；真机双 Activity 并存的系统路由仍未验（UNCOVERED，
- * 已标注）。
+ * 交付说明已标注）。
  *
- * 先断言源码非空，防「路径/读取失败 → 空串上断言恒真」静默变绿。cwd = `app/`。
+ * 先断言源码非空，防「路径/读取失败 → 空串上断言恒真」静默变绿（B-2）。cwd = `app/`。
  */
 class ShareEventWiringSourceScanTest {
 
@@ -206,11 +206,11 @@ class ShareEventWiringSourceScanTest {
     // ---------------------------------------------------------------- 纯函数存在性与判定表位置
 
     /**
- * 的第二层：`ImportViewModel.onShareText` 原来用实例布尔值
- * `shareConsumed` 一次性拦截，同一 VM 上第二条**不同**文本会被静默丢掉。改成按**文本内容**
- * 比较后，同一份文本仍只识别一次、不同文本照常识别。行为测试见
- * `ui/importer/ImportShareTextWarmStartTest`。
- */
+     * Q55-02 的第二层（第三方报告点名）：`ImportViewModel.onShareText` 原来用实例布尔值
+     * `shareConsumed` 一次性拦截，同一 VM 上第二条**不同**文本会被静默丢掉。改成按**文本内容**
+     * 比较后，同一份文本仍只识别一次、不同文本照常识别。行为测试见
+     * `ui/importer/ImportShareTextWarmStartTest`。
+     */
     @Test
     fun `导入 VM 的分享去重按文本比较（温启动第二条不同文本）`() {
         assertTrue(

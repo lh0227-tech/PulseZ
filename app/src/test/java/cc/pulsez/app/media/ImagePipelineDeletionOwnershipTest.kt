@@ -89,7 +89,7 @@ class ImagePipelineDeletionOwnershipTest {
             val cameraDraft = pipeline.importCamera(cameraFile, ownerThreadId = singleThread.id).attachment
 
             // Android accepts content:// in openInputStream; Robolectric registers its synthetic input stream.
-            // Basis: https://developer.android.com/reference/android/content/ContentResolver(android.net.Uri)
+            // Basis: https://developer.android.com/reference/android/content/ContentResolver#openInputStream(android.net.Uri)
             // and https://robolectric.org/javadoc/latest/org/robolectric/shadows/ShadowContentResolver.html
             val pickedUri = Uri.parse("content://test.gallery/item/1")
             Shadows.shadowOf(context.contentResolver)

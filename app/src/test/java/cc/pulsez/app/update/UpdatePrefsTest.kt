@@ -14,10 +14,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 更新状态的 DataStore 落盘（-A）。
+ * 更新状态的 DataStore 落盘（v0.5.1，D1-A）。
  *
- * （键名 snake_case，发布后不改）、（24h 节流靠本地时间戳）、
- *（只在本机记「上次检查时间」，不收集统计）。
+ * 依据：（键名 snake_case，发布后不改）、§4.1（24h 节流靠本地时间戳）、
+ * §6.3（只在本机记「上次检查时间」，不收集统计）。
  *
  * Robolectric + Preferences DataStore，离线，不依真机（同 `ReadSettingsTest` 做法）。
  */
@@ -81,16 +81,16 @@ class UpdatePrefsTest {
     @Test
     fun `同意协议后 agreed 变成 true`() = runBlocking {
         val store = SettingsStore(context)
-        // ：协议版本升到 2，`agreed` 改判「已同意版本
-        // 恰好等于当前版本」；原断言写死 version = 1，与 F 的新判据冲突，按 点名更新。
+        // v0.5.2：协议版本升到 2，`agreed` 改判「已同意版本
+        // 恰好等于当前版本」；原断言写死 version = 1，与 F 的新判据冲突，按 §4.4 点名更新。
         store.agree(version = SettingsStore.AGREEMENT_VERSION, at = 1L)
         assertTrue(SettingsUpdatePrefs(store).snapshot().agreed)
     }
 
     @Test
     fun `旧版本同意记录不算同意 升级用户要重看协议`() = runBlocking {
-        // 旧判断 `agreedVersion > 0` 会把升级用户当成已同意，导致他们既看不到
-        // 新增的出网/清空说明，又直接放行新的后台检查（10 ）。
+        // 旧口径 `agreedVersion > 0` 会把 v0.5.0/v0.5.1 升级用户当成已同意，导致他们既看不到
+        // 新增的出网/清空说明，又直接放行新的后台检查（评审 10 P2）。
         SettingsStore(context).agree(version = 1, at = 1L)
         assertFalse(SettingsUpdatePrefs(SettingsStore(context)).snapshot().agreed)
     }

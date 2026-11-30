@@ -4,8 +4,7 @@ package cc.pulsez.app.importer.deepseek
  * ZIP 魔数嗅探（不依赖 Android，纯 Kotlin/JVM）。
  *
  * 依据：PKWARE APPNOTE 4.3.7（本地文件头 `PK\x03\x04`）与 4.3.12（空归档的
- * End of Central Directory `PK\x05\x06`）；落点见 `
- * 与 `「魔数」。
+ * End of Central Directory `PK\x05\x06`）。
  *
  * 只认这两种签名：`PK\x01\x02`（中央目录）、`PK\x07\x08`（spanned 分卷）都不是
  * 一个可以正常打开的归档开头，交给后续 `ZipFile` 报错更诚实。

@@ -17,17 +17,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「组装结果 → 请求消息」的纯函数 + 真实请求体（闭合阻断 ）。
+ * 「组装结果 → 请求消息」的纯函数 + 真实请求体（v0.5.0 C13b，闭合阻断 B1）。
  *
- * 背景： 的 `ChatEngine.prepare` 只为带图消息生成 `ContentPart.Image`，`Payloads` 在 parts
+ * 背景：C13 的 `ChatEngine.prepare` 只为带图消息生成 `ContentPart.Image`，`Payloads` 在 parts
  * 非空时又只序列化 parts、丢掉 `message.content` → **图文同发时用户写的字不会发给模型**
- * （官方形态 `content: [{"type":"text",...},{"type":"image_url",...}]`
- * 见 -106`）。
+ * （`` §3 B1；官方形态 `content: [{"type":"text",...},{"type":"image_url",...}]`
+ * 见 ``、``）。
  *
  * 本测试从 `PromptAssembler.assemble` 的形态（五段：①system ②编年史? ③history... ④system ⑤user）
  * 出发，走 **生产同一套** `ChatEngine.buildOutgoingMessages`，再交给生产同一套
  * `buildChatPayload` 序列化，断言最终 JSON 里正文与图片都在、顺序正确——不是手工拼一个
- * 生产上不存在的 `ContentPart.Text` 形态（那正是 测试掩盖缺陷的地方， ①）。
+ * 生产上不存在的 `ContentPart.Text` 形态（那正是 C13 测试掩盖缺陷的地方，F2 ①）。
  */
 class OutgoingMessagesTest {
 
@@ -266,7 +266,7 @@ class OutgoingMessagesTest {
 
         val body = payloadOf(messages)
         val last = body["messages"]!!.jsonArray.last().jsonObject
-        // 旧行为：无 parts 时 content 是字符串（字节语义与 一致）。
+        // 旧行为：无 parts 时 content 是字符串（字节语义与 v0.4 一致）。
         assertTrue(last["content"] !is JsonArray)
         assertEquals("在吗", last["content"]!!.jsonPrimitive.content)
     }

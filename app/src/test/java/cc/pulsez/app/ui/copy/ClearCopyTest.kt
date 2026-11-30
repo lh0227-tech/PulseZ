@@ -6,16 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「清空所有数据」文案回归。
+ * 「清空所有数据」文案回归（v0.5.2，`` §4.6.8）。
  *
  * 只测常量：Compose 页面里的字面量没法在纯 JVM 里收集（同 `ReadCopyTest`/`UpdateCopyTest`）。
  * 清单渲染的可滚动 + 有界高度（`heightIn(max = 360.dp).verticalScroll`）是代码审查项，
- * 不在纯 JVM 断言范围（见「调用点清单」与验收记录）。
+ * 不在纯 JVM 断言范围（见施工交付「调用点清单」与验收记录）。
  */
 class ClearCopyTest {
 
     companion object {
-        /** 禁用词（「密钥/地址」是配置页允许的技术词，不在此列）。 */
+        /** `` §3 禁用词（「密钥/地址」是配置页允许的技术词，不在此列）。 */
         private val TECH_BANNED: List<String> = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "Embedding",
             "记忆检索", "关键词", "缓存", "TTS", "语音合成", "合成引擎",
@@ -49,7 +49,7 @@ class ClearCopyTest {
 
     @Test
     fun deleteListCoversEveryReviewItem() {
-        // A 的「会删」最小完备集：18 项（第 ⑩ 项按实际行为写「拷进来的临时文件」）。
+        // §4.2 A 的「会删」最小完备集：18 项（第 ⑩ 项按实际行为写「拷进来的临时文件」）。
         assertEquals(18, ClearCopy.DELETE_ITEMS.size)
         assertEquals(1, ClearCopy.KEEP_ITEMS.size)
     }
@@ -72,7 +72,7 @@ class ClearCopyTest {
     @Test
     fun deleteListKeepsClearCopyForImportTempFiles() {
         // 导入只把 ZIP 拷进 cacheDir/import、不解压落盘，所以第 ⑩ 项必须写「拷进来」，
-        // 不能写「解压出的」。
+        // 不能写「解压出的」（发包质检非阻断建议 4）。
         assertTrue(
             "第 ⑩ 项要写「导入时拷进来的临时文件」",
             ClearCopy.DELETE_ITEMS.any { it.contains("拷进来") },
@@ -96,7 +96,7 @@ class ClearCopyTest {
         assertEquals("有几项没删掉，你可以再试一次。", ClearCopy.FAILED_MESSAGE)
         assertEquals("再试一次", ClearCopy.RETRY)
         assertEquals("先不管", ClearCopy.DISMISS)
-        // 不得声称已全清/冒充成功（03 的核心缺陷）。
+        // 不得声称已全清/冒充成功（评审 03 的核心缺陷）。
         assertFalse(ClearCopy.FAILED_MESSAGE.contains("已清"))
         assertFalse(ClearCopy.FAILED_MESSAGE.contains("成功"))
     }

@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * 轮次解析：中英混排标记、时间戳前缀、「」引号行、续行合并。
- *。
+ * 见 。
  */
 class TextParserTest {
 

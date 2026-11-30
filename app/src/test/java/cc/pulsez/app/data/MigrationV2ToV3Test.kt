@@ -24,10 +24,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * v2 → v3（附件表）历史迁移测试，并升级到当前 v9。
+ * v2 → v3（附件表）历史迁移契约测试，并升级到当前 v9。
  *
  * 与 [MigrationV1ToV2Test] 同一套「原生 SQLite 造旧库 + 真 Room 打开」模式：
- * `androidx.room:room-testing` 不在依赖里（本写作用域不允许改 build 文件），
+ * `androidx.room:room-testing` 不在依赖里（本工作包写作用域不允许改 build 文件），
  * 所以不引 `MigrationTestHelper`。作为替代：
  *
  * 1. 用**原生 SQLite** 按 v1 schema（SQL 逐字取自 `app/schemas/.../1.json`）造库并灌旧数据；
@@ -43,7 +43,7 @@ import org.robolectric.annotation.Config
  * Room 打开后会调用生成代码的 `onValidateSchema`，把迁移结果与编译期期望的当前 v9 表结构
  * 逐列（类型 / NOT NULL / 默认值 / 主键位置）、逐索引比对，不一致直接抛
  * `IllegalStateException("Migration didn't properly handle: ...")`。
- * Room 2.6.1 `RoomOpenHelper.kt` / `TableInfo.kt`（同 MigrationV1ToV2Test 的说明）。
+ * 依据：Room 2.6.1 `RoomOpenHelper.kt` / `TableInfo.kt`（同 MigrationV1ToV2Test 的说明）。
  *
  * 覆盖：
  * - v2 旧数据（角色/会话/段/消息/记忆/群成员）升级后一条不丢；
@@ -84,7 +84,7 @@ class MigrationV2ToV3Test {
         val db = openMigrated()
         try {
             // 触发迁移 + 校验
-            assertEquals("v2 旧库必须沿生产链升级到当前 v9", 9, db.openHelper.writableDatabase.version)
+            assertEquals("v2 旧库必须沿生产链升级到当前 v12", 12, db.openHelper.writableDatabase.version)
 
             // --- v1 时代就有的数据 ---
             val thread = db.threadDao().byId(THREAD_ID)
@@ -182,7 +182,7 @@ class MigrationV2ToV3Test {
         try {
             migrated.openHelper.writableDatabase
             fresh.openHelper.writableDatabase
-            assertEquals("全新安装的库版本必须是当前 v9", 9, fresh.openHelper.writableDatabase.version)
+            assertEquals("全新安装的库版本必须是当前 v12", 12, fresh.openHelper.writableDatabase.version)
 
             assertEquals(
                 "历史相关表必须与当前库一致（Room 已完整校验最终 v9 schema）",
@@ -190,7 +190,7 @@ class MigrationV2ToV3Test {
                 schemaSnapshot(migrated),
             )
 
-            // 逐条断言 的 attachment 契约（schema 对比失败时便于定位）
+            // 逐条断言  attachment 契约（schema 对比失败时便于定位）
             val attachmentColumns = columns(migrated, "attachment")
             assertEquals("attachment 必须有 id 主键", 1, attachmentColumns.getValue("id").primaryKeyPosition)
             assertTrue("id 必须 NOT NULL", attachmentColumns.getValue("id").notNull)
@@ -243,12 +243,15 @@ class MigrationV2ToV3Test {
                 PulsezDatabase.MIGRATION_6_7,
                 PulsezDatabase.MIGRATION_7_8,
                 PulsezDatabase.MIGRATION_8_9,
+                PulsezDatabase.MIGRATION_9_10,
+                PulsezDatabase.MIGRATION_10_11,
+                PulsezDatabase.MIGRATION_11_12,
             )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals("链式迁移后 user_version 必须是当前 v9", 9, db.openHelper.writableDatabase.version)
+            assertEquals("链式迁移后 user_version 必须是当前 v12", 12, db.openHelper.writableDatabase.version)
             assertEquals("v1 角色不应丢", CHARACTER_ID, db.characterDao().byId(CHARACTER_ID)!!.id)
             assertEquals(ThreadKind.SINGLE, db.threadDao().byId(THREAD_ID)!!.kind)
             assertEquals(2, db.messageDao().allForThread(THREAD_ID).size)
@@ -291,7 +294,7 @@ class MigrationV2ToV3Test {
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals(9, db.openHelper.writableDatabase.version)
+            assertEquals(12, db.openHelper.writableDatabase.version)
             assertTrue("全新当前 v9 库必须有 attachment 表", columns(db, "attachment").isNotEmpty())
             db.attachmentDao().upsert(
                 AttachmentEntity(
@@ -511,6 +514,9 @@ class MigrationV2ToV3Test {
                 PulsezDatabase.MIGRATION_6_7,
                 PulsezDatabase.MIGRATION_7_8,
                 PulsezDatabase.MIGRATION_8_9,
+                PulsezDatabase.MIGRATION_9_10,
+                PulsezDatabase.MIGRATION_10_11,
+                PulsezDatabase.MIGRATION_11_12,
             )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
@@ -526,7 +532,8 @@ class MigrationV2ToV3Test {
             val columnText = columns(raw, table).values
                 .sortedBy { it.name }
                 .joinToString("|") {
-                    "${it.name}:${it.type}:notNull=${it.notNull}:default=${it.defaultValue}:pk=${it.primaryKeyPosition}"
+                    val normalizedDefault = it.defaultValue?.takeUnless { v -> v.equals("NULL", ignoreCase = true) }
+                    "${it.name}:${it.type}:notNull=${it.notNull}:default=$normalizedDefault:pk=${it.primaryKeyPosition}"
                 }
             val indices = indexNames(raw, table).sorted().joinToString("|") { indexName ->
                 val cols = indexColumns(raw, indexName).joinToString(",")

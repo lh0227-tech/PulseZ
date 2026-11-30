@@ -27,6 +27,9 @@ import cc.pulsez.app.data.ExportService
 import cc.pulsez.app.importer.BackupInspection
 import cc.pulsez.app.importer.BackupParser
 import cc.pulsez.app.importer.Source
+import cc.pulsez.app.script.Fts4ScriptSearchStore
+import cc.pulsez.app.script.ScriptRepository
+import cc.pulsez.app.script.ScriptSectionDraft
 import cc.pulsez.app.ui.group.DELETED_GROUP_SPEAKER_LABEL
 import cc.pulsez.app.ui.group.groupSpeakerDisplayName
 import kotlinx.coroutines.Dispatchers
@@ -158,7 +161,17 @@ class CharacterDeletionRepositoryTest {
 
         seedSameBatchForBothRoles(deletedRole.id, deletedThread.id, keptRole.id, keptThread.id)
 
-        val result = CharacterDeletionRepository(db).deleteCharacters(listOf(deletedRole.id), store, at = 50L)
+        val searchStore = Fts4ScriptSearchStore(db)
+        val deletedScript = ScriptRepository(db, searchStore).replaceScript(
+            threadId = deletedThread.id,
+            title = "被删角色的剧本",
+            sourceFileName = null,
+            sourceFormat = "PASTE",
+            sections = listOf(ScriptSectionDraft("第1幕", "星盘线索。", false)),
+        )
+        assertTrue(searchStore.hasIndexForScript(deletedScript.id))
+
+        val result = CharacterDeletionRepository(db, searchStore = searchStore).deleteCharacters(listOf(deletedRole.id), store, at = 50L)
 
         assertEquals(1, result.deletedCount)
         assertEquals(0, result.pendingAttachmentFiles)
@@ -179,6 +192,8 @@ class CharacterDeletionRepositoryTest {
         assertEquals(listOf(groupChunk.id), db.chunkDao().forSegment(group.activeSegmentId!!).map { it.id })
         assertTrue(db.chunkDao().searchTerms(deletedThread.id, listOf("private"), 10).isEmpty())
         assertEquals(1, db.chunkDao().searchTerms(group.id, listOf("shared"), 10).size)
+        assertFalse("删除角色必须清理 script_fts", searchStore.hasIndexForScript(deletedScript.id))
+        assertNull(db.scriptDao().docById(deletedScript.id))
         assertNull(db.attachmentDao().byId(singleAttachment.id))
         assertEquals(
             listOf("role-delete-remote-id"),

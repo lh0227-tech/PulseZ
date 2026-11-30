@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * DeepSeek v3 导出解析器单测： 映射表逐行 + 项。
+ * DeepSeek v3 导出解析器单测：`` §4.2/§4.3 映射表逐行 + §8 WP2 验收项。
  *
  * 全部内联 JSON 字符串、纯 JVM、不联网、不碰 ZIP 与数据库。
  * 正文用 `IMPORTED-*` 唯一标记，便于后续落库/抽取隔离断言引用。
@@ -36,7 +36,7 @@ class DeepSeekParserTest {
             now = now,
         )
 
-    // ---- 主链路 ----
+    // ---- §4.3 主链路 ----
 
     @Test
     fun `正常单分支按时间序产出 turn`() {
@@ -85,7 +85,7 @@ class DeepSeekParserTest {
         assertEquals("IMPORTED-ASSISTANT-42 先看合同里的违约金", parsed.turns[1].text)
         assertEquals(ts("2026-11-02T09:01:00.000Z"), parsed.turns[1].at)
         assertEquals("IMPORTED-USER-43 好", parsed.turns[2].text)
-        // 源消息 id 要原样带出（幂等键：deepseek:v3:<characterId>:<sessionId>:<sourceMessageId>）
+        // 源消息 id 要原样带出（WP3 幂等键：deepseek:v3:<characterId>:<sessionId>:<sourceMessageId>）
         assertEquals(listOf(1L, 2L, 3L), parsed.turns.map { it.sourceMessageId })
         assertTrue("THINK 等丢弃类型的正文不能进结果", parsed.turns.none { it.text.contains("IMPORTED-THINK") })
         assertTrue(parsed.issues.isEmpty())

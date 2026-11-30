@@ -1,7 +1,7 @@
 package cc.pulsez.app.core
 
 /**
- * 群聊轮换账本的纯函数更新（step 3、§5.6）。
+ * 群聊轮换账本的纯函数更新（ step 3、§5.6；质检 B2）。
  *
  * 修复的问题：v0.2 只在主回**成功**时更新 `silentTurns` / `lastSpeakers`，
  * 主回失败或 `[PASS]` 的轮次里账本不动 → 其他人的冷落计数漏加、被计划的人也不进冷却，
@@ -11,7 +11,7 @@ package cc.pulsez.app.core
  * 规则（与 [GroupChatEngine] 的选人语义对齐）：
  * - 被计划到、且引擎真的调用过的成员：`silentTurns = 0`，并进入 `lastSpeakers`（新→旧）；
  * - 其余成员 `silentTurns += 1`；
- * - 第二人只有在主回真的开口后才会被调用（串行）；没轮到就不算「被计划到」，
+ * - 第二人只有在主回真的开口后才会被调用（ 串行）；没轮到就不算「被计划到」，
  *   否则会白送一次免冷落；
  * - `Rejected`（`plan == null`）整轮未开始，账本不变。
  *
@@ -30,7 +30,7 @@ object SpeakerLedger {
      * @param lastSpeakers 本轮开始时的最近主回队列（新→旧）
      * @param plan 本轮选人计划；`null` 表示整轮被拒（人数不合法），账本不动
      * @param results 本轮实际产出（决定谁真的被轮到了）
-     * @param cooldownTurns `lastSpeakers` 保留的最近主回人数（`speakerCooldownTurns`）
+     * @param cooldownTurns `lastSpeakers` 保留的最近主回人数（ `speakerCooldownTurns`）
      */
     fun update(
         members: List<GroupMember>,

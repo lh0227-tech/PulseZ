@@ -11,10 +11,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 回归：**当前用户消息在 prompt 里只能出现一次**。
+ * v0.5 WP12b 回归：**当前用户消息在 prompt 里只能出现一次**。
  *
- * bug：1:1 的发送时序是「先落库、再组装」——
- * `ChatViewModel.send` 先 `append(role="user")`，`ChatEngine.prepare` 再从 active 段读历史
+ * bug（`` B1）：1:1 的发送时序是「先落库、再组装」——
+ * `ChatViewModel.send()` 先 `append(role="user")`，`ChatEngine.prepare` 再从 active 段读历史
  * （已含刚落的这条），`PromptAssembler` 又在 ⑤ 段追加一次。修法是 prepare 按 id 剔除。
  *
  * **纯 JVM**：不启动 AppContainer / Room / Android。被测对象是
@@ -53,7 +53,7 @@ class PromptDedupTest {
         speakerCharacterId = speakerCharacterId,
     )
 
-    /** 与 `ChatEngine.prepare` 内部 `MessageEntity.toMem` 同口径（纯映射，不碰 DB）。 */
+    /** 与 `ChatEngine.prepare` 内部 `MessageEntity.toMem()` 同口径（纯映射，不碰 DB）。 */
     private fun MessageEntity.toMem(): MemMessage = MemMessage(
         role = role,
         content = content,
@@ -229,7 +229,7 @@ class PromptDedupTest {
 
         // assemble 的真实结构：①system + ③历史(old, ai) + ④system + ⑤user。
         // Ⅰ) 上一轮那条仍在 ③ 段：正文与 id 无关（都是 currentText），用**保留的 createdAt**
-        // （历史行原值 1L）区分它来自历史而不是 ⑤ 段（⑤ 段是新构造的 MemMessage，createdAt=0）；
+        //    （历史行原值 1L）区分它来自历史而不是 ⑤ 段（⑤ 段是新构造的 MemMessage，createdAt=0）；
         // Ⅱ) 本轮那条已被剔除，只由末尾 ⑤ 段出现一次。
         assertEquals(MemMessage.ROLE_USER, prompt[1].role)
         assertEquals(currentText, prompt[1].content)

@@ -8,39 +8,50 @@ import org.junit.Test
 /**
  * [Recall] 的查询构造、召回门控与融合排序测试。
  *
- * 对应文档：03（查询/阈值/融合）、（不召回与降频）、（候选集）。
+ * 对应文档：03 §7.4（查询/阈值/融合）、§7.6（不召回与降频）、§7.5（候选集）。
  */
 class RecallTest {
 
     @Test
-    fun buildQueryUsesLastTwoMessagesAndCurrent() {
+    fun buildQueryUsesLastFourMessagesAndCurrent() {
         val recent = listOf(
-            MemMessage.user("第一条不该出现"),
-            MemMessage.user("第二条"),
-            MemMessage.assistant("第三条"),
+            MemMessage.user("第零条不该出现"),
+            MemMessage.user("第一条"),
+            MemMessage.assistant("第二条"),
+            MemMessage.user("第三条"),
+            MemMessage.assistant("第四条"),
         )
         val query = Recall.buildQuery(recent, MemMessage.user("当前消息"))
-        assertFalse(query.contains("第一条不该出现"))
+        assertFalse(query.contains("第零条不该出现"))
+        assertTrue(query.contains("第一条"))
         assertTrue(query.contains("第二条"))
         assertTrue(query.contains("第三条"))
+        assertTrue(query.contains("第四条"))
         assertTrue(query.contains("当前消息"))
+        assertEquals(450, Recall.QUERY_MAX_CHARS)
     }
 
     @Test
-    fun buildQueryTruncatesToLastMaxChars() {
-        val query = Recall.buildQuery(emptyList(), MemMessage.user("字".repeat(500)), maxChars = 300)
-        assertEquals(300, query.length)
+    fun buildQueryTruncatesToLastMaxCharsAndKeepsCurrentAtEnd() {
+        val recent = listOf(MemMessage.user("旧消息".repeat(150)))
+        val current = MemMessage.user("最新问题")
+        val query = Recall.buildQuery(recent, current)
+        assertEquals(450, query.length)
+        assertTrue(query.endsWith("最新问题"))
         assertEquals("", Recall.buildQuery(emptyList(), MemMessage.user("abc"), maxChars = 0))
     }
 
     @Test
-    fun shouldRecallSkipsEmptyShortAndGreetings() {
+    fun shouldRecallSkipsEmptyPlainShortAndGreetingsButAllowsCueShortSentences() {
         assertFalse(Recall.shouldRecall("", 0))
         assertFalse(Recall.shouldRecall("   ", 0))
         assertFalse(Recall.shouldRecall("在吗", 0))
         assertFalse(Recall.shouldRecall("你好呀", 0))
+        assertFalse(Recall.shouldRecall("今天天气真好", 0))
         assertFalse(Recall.shouldRecall("！！！", 0))
         assertFalse(Recall.shouldRecall("😀😀😀", 0))
+        assertTrue(Recall.shouldRecall("去那家老地方吧", 0))
+        assertTrue(Recall.shouldRecall("上次那个呢", 0))
         assertTrue(Recall.shouldRecall("你还记得我们上次说过的那个面试吗", 0))
     }
 
@@ -92,14 +103,62 @@ class RecallTest {
     }
 
     @Test
-    fun rankFallsBackToKeywordOnlyWithoutVector() {
+    fun rankFallsBackToKeywordOnlyWithoutVectorAndDropsWeakSingleHit() {
         val candidates = listOf(
             Candidate(id = "a", text = "杭州的雨天", terms = setOf("杭州", "州的", "的雨")),
             Candidate(id = "b", text = "上海出差", terms = setOf("上海", "海出", "出差")),
             Candidate(id = "c", text = "杭州", terms = setOf("杭州")),
         )
-        val ranked = Recall.rank(candidates, null, setOf("杭州", "的雨"), topK = 2)
-        assertEquals(listOf("a", "c"), ranked.map { it.id })
+        val ranked = Recall.rank(candidates, null, setOf("杭州", "的雨"), topK = 3)
+        assertEquals(listOf("a"), ranked.map { it.id })
+    }
+
+    @Test
+    fun rankOneYearOldHighRelevanceBeatsRecentWeakChat() {
+        val day = 86_400_000L
+        val reference = 1_700_000_000_000L
+        val candidates = listOf(
+            Candidate(
+                id = "year-old-strong",
+                text = "一年前的重要约定",
+                vec = VectorMath.quantizeInt8(floatArrayOf(0.95f, 0.05f, 0f, 0f)),
+                lastMessageAt = reference - 365 * day,
+                terms = setOf("重要", "约定"),
+            ),
+            Candidate(
+                id = "recent-weak",
+                text = "最近随便聊聊",
+                vec = VectorMath.quantizeInt8(floatArrayOf(0.40f, 0.90f, 0f, 0f)),
+                lastMessageAt = reference,
+                terms = emptySet(),
+            ),
+        )
+        val ranked = Recall.rank(
+            candidates,
+            floatArrayOf(1f, 0f, 0f, 0f),
+            setOf("重要", "约定"),
+            topK = 2,
+        )
+        assertEquals("year-old-strong", ranked.first().id)
+    }
+
+    @Test
+    fun rankDropsLowFusedScoreWhenVectorAndKeywordAreBothWeak() {
+        val candidate = Candidate(
+            id = "borderline",
+            text = "勉强擦边",
+            vec = VectorMath.quantizeInt8(floatArrayOf(0.36f, 0.93f, 0f, 0f)),
+            lastMessageAt = 1L,
+            terms = emptySet(),
+        )
+        val ranked = Recall.rank(
+            listOf(candidate),
+            floatArrayOf(1f, 0f, 0f, 0f),
+            setOf("杭州", "下雨"),
+            topK = 6,
+            threshold = 0.35f,
+        )
+        assertTrue(ranked.isEmpty())
     }
 
     @Test
@@ -151,12 +210,12 @@ class RecallTest {
         assertTrue(ranked.isEmpty())
     }
 
-    // ------------------------------------------------- 阻断 ：维度混用不崩
+    // ------------------------------------------------- v0.4 阻断 B1：维度混用不崩
 
     @Test
     fun rankWithQueryVecAcceptsNullVecCandidateAndUsesKeywordScore() {
         // 典型混合集：用户配了向量服务（queryVec 非空），候选里既有带向量的聊天块，
-        // 也有 vec=null 的导入块（dim=0）。导入块必须只走关键词，且不抛。
+        // 也有 vec=null 的导入块（dim=0，）。导入块必须只走关键词，且不抛。
         val queryVec = FloatArray(8) { 0f }
         queryVec[0] = 1f
         val candidates = listOf(
@@ -217,6 +276,6 @@ class RecallTest {
             threshold = 0.35f,
         )
         assertFalse("关键词命中的异维候选不能被丢掉", ranked.isEmpty())
-        assertEquals(setOf("legacy-dim0", "legacy-dim3"), ranked.map { it.id }.toSet())
+        assertEquals(listOf("legacy-dim3"), ranked.map { it.id })
     }
 }

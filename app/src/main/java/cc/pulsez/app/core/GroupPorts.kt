@@ -5,16 +5,17 @@ import cc.pulsez.app.mem.MemMessage
 /**
  * 群聊成员。
  *
- * 纯数据，不依赖 Room / HTTP；由数据层根据 `character` 和 `thread_member` 表映射而来。
+ * 纯数据，不依赖 Room / HTTP；由 Lead 从 `character` + `thread_member` 表映射而来。
  * 选人只在本地用这些字段打分，**不花任何模型调用**。
  *
  * @property characterId 角色 id（与 `character.id`、`message.speakerCharacterId` 同域）
  * @property name 展示名（在场名单、「你是 X」、`@名字` 匹配、后处理剪名字用）
- * @property persona 人设层正文；同时作为选人「相关度」的关键词来源（step 2）
- * @property styleSamples 可选语气样本，也参与相关度关键词匹配
+ * @property persona 人设层正文；同时作为选人「相关度」的关键词来源（ step 2）
+ * @property styleSamples 语气样本（可为空； 样本层）。也参与相关度关键词
  * @property ordinal 发言顺序 / 平票时的稳定次序
- * @property silentTurns 连续多少轮没当主回；达到 6 轮后下一轮强制主回。缺省为 0
- * @property chattyScore 话多程度 0–1（talkativeness），默认 0.5
+ * @property silentTurns 连续多少轮没当主回（ recency 与 §5.6 冷落兜底）；
+ *   `>= 6` 时下一轮强制主回。缺省 0
+ * @property chattyScore 话多程度 0–1（ talkativeness），默认 0.5
  */
 data class GroupMember(
     val characterId: String,
@@ -27,14 +28,14 @@ data class GroupMember(
 )
 
 /**
- * 群聊历史中的一条消息，由 [GroupHistoryPort] 返回。
+ * 群聊历史中的一条消息（[GroupHistoryPort] 的返回元素， 步骤 3 的「共享历史」）。
  *
  * `assistant` 消息必须带 [speakerCharacterId]，否则无法区分「谁说的」；一条消息只能属于
- * 一个发言人。
+ * 一个发言人（ 不可妥协第 1 条）。
  *
  * @property role [MemMessage.ROLE_USER] / [MemMessage.ROLE_ASSISTANT] / [MemMessage.ROLE_SYSTEM]
  * @property content 正文
- * @property speakerCharacterId assistant 消息的发言人角色 id；用户消息为 null
+ * @property speakerCharacterId assistant 消息的发言人角色 id；用户消息为 null（ 步骤 1）
  * @property speakerName 发言人展示名（可选；成员已不在当前名单时用于兜底标注）
  * @property createdAt epochMillis，0 表示未知
  */
@@ -49,11 +50,11 @@ data class GroupMessage(
     val isUser: Boolean get() = role == MemMessage.ROLE_USER
 
     companion object {
-        /** 创建一条用户消息，其发言人角色 id 为空。 */
+        /** 用户消息（`speakerCharacterId = null`， 步骤 1）。 */
         fun user(content: String, createdAt: Long = 0L): GroupMessage =
             GroupMessage(MemMessage.ROLE_USER, content, null, null, createdAt)
 
-        /** 创建一条由指定成员发出的消息；落库时会写入 `speakerCharacterId`。 */
+        /** 某位成员说的消息（落库时写 `speakerCharacterId`， 步骤 4）。 */
         fun fromCharacter(
             characterId: String,
             name: String,
@@ -80,15 +81,15 @@ data class GroupReply(
 )
 
 /**
- * 群聊共享历史的读取端口；纯逻辑层不直接访问数据库。
+ * 群聊共享历史的读取端口（纯逻辑层不直接碰数据库， 步骤 3）。
  *
- * 数据层按 thread 从 `message` 表读取，并原样带出 `speakerCharacterId`。
+ * 实现方：Lead（从 `message` 表按 thread 读取，`speakerCharacterId` 原样带出）。
  */
 interface GroupHistoryPort {
     /**
      * 读取本轮开始前的群聊历史，按时间正序。
      *
-     * 契约：**允许**包含本轮刚落库的用户消息（步骤 1 先落库再组装）——
+     * 契约：**允许**包含本轮刚落库的用户消息（ 步骤 1 先落库再组装）——
      * 引擎会丢弃末尾与本轮 `userText` 相同的 user 消息，避免与 ⑤ 段重复。
      *
      * @param threadId 群聊 thread id
@@ -100,7 +101,7 @@ interface GroupHistoryPort {
 /**
  * 群聊记忆端口（「隔离原则」：记忆按角色隔离）。
  *
- * 数据层复用 `MemoryRepository`，按 `characterId` 过滤记忆条目和召回 chunk。
+ * 实现方：Lead（复用 `MemoryRepository`，按 `characterId` 过滤记忆条目 / 召回 chunk）。
  */
 interface GroupMemoryPort {
     /**
@@ -114,7 +115,7 @@ interface GroupMemoryPort {
     suspend fun renderMemory(threadId: String, characterId: String, maxTokens: Int): String
 
     /**
-     * 为该成员召回相关往事（格式）。
+     * 为该成员召回相关往事（ 格式）。
      *
      * @param query 由引擎用最近历史 + 本轮用户消息构造（[cc.pulsez.app.mem.Recall.buildQuery]）
      * @return 召回文本；没有可注入内容返回 null
@@ -125,7 +126,7 @@ interface GroupMemoryPort {
 /**
  * 单个成员的生成端口（[GroupChatEngine] 串行调用，每轮 1 次主回 + 最多 1 次短反应）。
  *
- * 数据层通过 `LlmClient` 实现；失败时返回 `GroupReply(failed = true)` 或抛异常，
+ * 实现方：Lead（用现有 `LlmClient` 实现；失败时返回 `GroupReply(failed = true)` 或抛异常，
  * 两者都会被引擎降级成 [GroupTurnResult.Failed]，不影响其它流程）。
  */
 interface GroupReplyPort {

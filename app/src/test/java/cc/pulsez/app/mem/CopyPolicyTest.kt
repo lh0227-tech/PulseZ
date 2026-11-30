@@ -11,21 +11,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 验证用户可见文案的用词规则，包括禁用词、角色代词和费用说明。
+ * v0.4 WP6a 文案政策回归（纯 JVM，不碰 Android/Room）。
  *
- * Compose 页面里的静态字面量无法通过纯 JVM 反射收集，因此这里检查集中定义的文案；
- * 页面接线由源码扫描覆盖。
+ * 依据：文案约定中的角色用语、禁用词表与禁用句库。
+ *
+ * 覆盖三件事：
+ * 1. 协议层必须写进的硬规则（不诱导依赖 / 记忆一次最多一条 / 不评价身体 / AI 身份诚实），
+ *    且**保留完整 emo/rel 合法取值枚举**（v0.1 起"界面跟随 TA 的情绪"的输入契约）；
+ * 2. 协议层与尾锚**体量不得增长**（v0.4 硬要求：净增 ≤0 token，见 [PROTOCOL_CHARS_BASELINE]）；
+ * 3. 能集中断言的用户可见文案常量（错误文案、额度文案、危机兜底）不出现角色"她/他"与技术词。
+ *
+ * 说明：Compose 页面里的硬编码文案（`ui/` 下各文件的 `Text(...)`）没法在纯 JVM 里反射收集，
+ * 那部分另用源代码扫描来核对：
+ * `grep -rn "她\|他" app/src/main/java/cc/pulsez/app/ui/`（命中只允许注释/用户输入引用）。
+ * 本测试负责"常量能覆盖到的那一半"，不假装覆盖 Compose 字面量。
  */
 class CopyPolicyTest {
 
     companion object {
         /**
- * （提交 `0c62a61`）`PromptAssembler.buildProtocolLayer(true)` 的体量基线。
- *
- * 来源：本机对旧实现字符串逐行统计 + `TokenEstimator.estimate`（CJK 0.7 token/字）：
- * 368 字符（含 7 个换行）/ 182 token。 要求"合并进现有行、净增 ≤0"，
- * 所以这里把基线写成常量，任何后续改动只要超了就红。
- */
+         * 修改前（v0.3，提交 `0c62a61`）`PromptAssembler.buildProtocolLayer(true)` 的体量基线。
+         *
+         * 来源：本机对旧实现字符串逐行统计 + `TokenEstimator.estimate`（CJK 0.7 token/字）：
+         * 368 字符（含 7 个换行）/ 182 token。WP6a 要求"合并进现有行、净增 ≤0"，
+         * 所以这里把基线写成常量，任何后续改动只要超了就红。
+         */
         const val PROTOCOL_CHARS_BASELINE: Int = 368
         const val PROTOCOL_TOKENS_BASELINE: Int = 182
 
@@ -40,7 +50,7 @@ class CopyPolicyTest {
         val TECH_BANNED: List<String> =
             listOf("token", "上下文", "窗口", "向量", "embedding", "缓存", "关键词", "记忆检索", "亲", "小可爱", "您好")
 
-        /** 角色代词只允许 TA（ 第八条）。 */
+        /** 角色代词只允许 TA（遵循项目文案约定）。 */
         val PRONOUN_BANNED: List<String> = listOf("她", "他")
     }
 
@@ -58,7 +68,7 @@ class CopyPolicyTest {
 
         val required = listOf(
             "诚实",
-            "不是。但你说过的话，我尽量记着。", // 被问"你是真人吗"的固定回答（附录 A 4.11）
+            "不是。但你说过的话，我尽量记着。", // 被问"你是真人吗"的固定回答（ 附录 A 4.11）
             "【人设】",
             "自由展开",
             "不限句数",
@@ -84,7 +94,7 @@ class CopyPolicyTest {
 
     @Test
     fun protocolLayerKeepsFullEmoRelEnumContract() {
-        // The enum has been part of the input contract since v0.1; keep it available when emotion tags are enabled.
+        // 回归红线（Lead 反馈）：枚举列表 v0.1 起就是"让界面跟随 TA 的情绪"的输入契约。
         // 开启 includeEmotionTag = true 时必须保留完整合法取值枚举，**不能删枚举**。
         val text = PromptAssembler.buildProtocolLayer(true, includeEmotionTag = true)
         assertTrue("emo 合法取值枚举缺失：\n$text", text.contains("calm happy shy sad angry sleepy surprised smug"))
@@ -178,9 +188,9 @@ class CopyPolicyTest {
     // ---------------------------------------------------------------- 常量型用户可见文案
 
     /**
- * 能集中拿到的用户可见文案常量：错误文案、额度到顶、危机兜底。
- * Compose 字面量不在内（见类注释的 grep ）。
- */
+     * 能集中拿到的用户可见文案常量：错误文案、额度到顶、危机兜底。
+     * Compose 字面量不在内（见类注释的 grep 验收）。
+     */
     private fun visibleCopyConstants(): List<Pair<String, String>> {
         val list = ArrayList<Pair<String, String>>(16)
         list += "UsageLimits.DAILY_LIMIT_MESSAGE" to UsageLimits.DAILY_LIMIT_MESSAGE
@@ -222,7 +232,7 @@ class CopyPolicyTest {
 
     @Test
     fun quotaCopyIsUnifiedAndActionable() {
-        // 额度到顶的文案统一为「今天到上限了。想接着聊，就把上限调高。」（附录 A 4.9）。
+        // 额度到顶的文案统一为「今天到上限了。想接着聊，就把上限调高。」（ 附录 A 4.9）。
         assertEquals("今天到上限了。想接着聊，就把上限调高。", UsageLimits.DAILY_LIMIT_MESSAGE)
         assertTrue("要告诉用户怎么恢复", UsageLimits.DAILY_LIMIT_MESSAGE.contains("把上限调高"))
         // 月上限是不同事实（不是"今天"），结构保持一致、事实必须准确。

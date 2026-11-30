@@ -1,27 +1,123 @@
 package cc.pulsez.app.ui.importer
 
+import android.app.Application
+import android.content.Context
+import android.os.Looper
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
+import cc.pulsez.app.AppContainer
 import cc.pulsez.app.core.ConsolidateResult
+import cc.pulsez.app.data.db.MessageEntity
 import cc.pulsez.app.data.repo.ImportBatchGroupResult
 import cc.pulsez.app.data.repo.ImportBatchResult
+import cc.pulsez.app.data.repo.ImportRepository
 import cc.pulsez.app.data.repo.ImportSummary
+import cc.pulsez.app.data.settings.ImportPrefs
+import cc.pulsez.app.data.settings.SettingsStore
+import cc.pulsez.app.importer.deepseek.DeepSeekSessionPreview
 import cc.pulsez.app.importer.deepseek.ImportErrorCodes
 import cc.pulsez.app.importer.deepseek.ZipErrorCodes
+import cc.pulsez.app.net.HttpFactory
+import java.io.File
+import java.net.InetAddress
+import java.net.Proxy
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.runBlocking
+import okhttp3.Dns
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /**
- * 导入页纯函数单测。只覆盖**不碰 Android/Compose**的映射与格式化：
- * 错误码 → 人话（ + 文案纪律）、费用显示（ 粗估）、时间范围提示、
- * 撤销条件与结果页提示。
+ * 导入页纯函数单测（WP5b）。只覆盖**不碰 Android/Compose**的映射与格式化：
+ * 错误码 → 人话（文案纪律）、费用显示（§7 粗估）、时间范围提示（§3）、
+ * 撤销条件与结果页提示（review-v0.4-final B2/B3）。
  *
- * 不测 Compose UI（工程无 UI 测试）；状态机在 `ImportTaskStore`自己的测试里。
+ * v0.8.1 追加：手动草稿保护判定 `hasManualImportDraftWork`、手工建组/绑定已有角色后 `autoCluster`
+ * 覆盖行为、以及 AI 仅返回部分有效会话时的未归类数提示（MockWebServer + Robolectric 离线验证）。
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class DeepSeekImportViewModelTest {
+
+    private companion object {
+        const val APP_DB_NAME = "pulsez.db"
+    }
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var context: Context
+    private lateinit var server: MockWebServer
+    private lateinit var container: AppContainer
+    private val secrets = mutableMapOf<String, String>()
+    private val viewModelStores = mutableListOf<ViewModelStore>()
+    private val chatResponses = ConcurrentLinkedQueue<MockResponse>()
+
+    @Before
+    fun setUp() {
+        runBlocking {
+            context = ApplicationProvider.getApplicationContext()
+            context.deleteDatabase(APP_DB_NAME)
+            SettingsStore(context).update { it.clear() }
+            ImportPrefs(context).clearAll()
+            secrets.clear()
+            chatResponses.clear()
+            server = MockWebServer()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    return chatResponses.poll()
+                        ?: MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"choices":[{"message":{"content":"{\"roles\":[],\"noiseSessionIds\":[]}"}}]}""")
+                }
+            }
+            server.start()
+            container = AppContainer(
+                context,
+                secretReader = { name -> secrets[name] },
+                secretRemover = { name -> secrets.remove(name) },
+                secretWriter = { name, value -> secrets[name] = value },
+            )
+            installLocalDeepSeekDns(container)
+            container.saveChatCredential(
+                baseUrl = "http://api.deepseek.com:${server.port}/v1",
+                model = "deepseek-chat",
+                keyInput = "synthetic-test-key",
+            )
+        }
+    }
+
+    @After
+    fun tearDown() {
+        viewModelStores.forEach { runCatching { it.clear() } }
+        viewModelStores.clear()
+        runCatching { shadowOf(Looper.getMainLooper()).idle() }
+        runCatching { container.database.close() }
+        runCatching { server.shutdown() }
+        secrets.clear()
+        context.deleteDatabase(APP_DB_NAME)
+    }
 
     private fun summary(
         createdNewCharacter: Boolean = true,
@@ -172,6 +268,19 @@ class DeepSeekImportViewModelTest {
         assertEquals("压缩包里没有找到对话。", importErrorText(ImportErrorCodes.NO_SESSIONS))
         assertEquals("手机空间不够了。清一点再来？", importErrorText(ZipErrorCodes.LOW_STORAGE))
         assertEquals("已停止。已经导入的都保留着。", importErrorText(ImportErrorCodes.CANCELLED))
+        assertEquals(
+            "这段对话内容太大（超过 32 MB），暂时没法一次读进来，请跳过这段或分批导出后再试。",
+            importErrorText(ZipErrorCodes.ENTRY_TOO_LARGE),
+        )
+        assertFalse(importErrorText(ZipErrorCodes.ENTRY_TOO_LARGE).contains("图片"))
+        assertEquals(
+            "这个压缩包太大或包含的对话太多，请分批导出后再试。",
+            importErrorText(ZipErrorCodes.TOO_LARGE),
+        )
+        assertEquals(
+            "这个压缩包太大或包含的对话太多，请分批导出后再试。",
+            importErrorText(ZipErrorCodes.TOO_MANY_ENTRIES),
+        )
         assertEquals("这次没成。再试一次？", importErrorText("SOMETHING_UNKNOWN"))
         assertEquals(importErrorText(ZipErrorCodes.NOT_ZIP), ImportErrorText.of(ZipErrorCodes.NOT_ZIP))
         assertEquals(importErrorText(ZipErrorCodes.NOT_FOUND), ImportErrorText.of(ZipErrorCodes.NOT_FOUND))
@@ -207,7 +316,7 @@ class DeepSeekImportViewModelTest {
     fun formatYuanFollowsCopyRules() {
         assertEquals("¥0.10", formatYuan(0.096))
         assertEquals("¥1.00", formatYuan(1.0))
-        // ≥100 元不带小数（「数字」）
+        // ≥100 元不带小数
         assertEquals("¥128", formatYuan(128.4))
         assertEquals("按实际用量算", estimatePhrase(null))
         assertEquals("大概 ¥0.10", estimatePhrase(0.096))
@@ -231,7 +340,7 @@ class DeepSeekImportViewModelTest {
         assertEquals("2025年3月2日 10:04", formatImportSourceStartTime(at("2025-03-02T10:04:00Z"), zone))
     }
 
-    // ------------------------------------------------------------------ 建向量
+    // ------------------------------------------------------------------ WP10 建向量（v0.4.1）
 
     @Test
     fun `embed option copy says what cost who charges and what happens if off`() {
@@ -269,5 +378,453 @@ class DeepSeekImportViewModelTest {
         assertTrue("「顺便按意思找旧事」默认开", state.embedOnImport)
         assertFalse("没配置「找旧事」前不显示该行", state.embedReady)
         assertFalse(state.semanticIndexing)
+    }
+
+    @Test
+    fun `mergeValidSessionsIntoNewScriptRole filters noise damaged imported and computes script routing`() {
+        fun preview(
+            id: String,
+            totalChars: Int = 0,
+            avgAssistantChars: Int = 0,
+            assistantTurns: Int = 4,
+            damageCode: String? = null,
+            looksLikeToolNoise: Boolean = false,
+        ) = DeepSeekSessionPreview(
+            entryName = "chat_sessions/$id.json",
+            sourceSessionId = id,
+            title = id,
+            sourceStartedAt = 1_700_000_000_000L,
+            messageCount = if (damageCode == null) assistantTurns * 2 else 0,
+            damageCode = damageCode,
+            looksLikeToolNoise = looksLikeToolNoise,
+            totalChars = totalChars,
+            turnCount = assistantTurns * 2,
+            assistantTurnCount = assistantTurns,
+            avgAssistantChars = avgAssistantChars,
+        )
+
+        val previews = listOf(
+            preview("story-1", totalChars = 120_000, avgAssistantChars = 900, assistantTurns = 10),
+            preview("story-2", totalChars = 80_000, avgAssistantChars = 600, assistantTurns = 10),
+            preview("tool-noise", totalChars = 3_000, avgAssistantChars = 150, looksLikeToolNoise = true),
+            preview("damaged", damageCode = "MALFORMED_JSON"),
+            preview("already-imported", totalChars = 50_000, avgAssistantChars = 500),
+        )
+        val initial = DeepSeekImportUiState(
+            assignments = previews.associate { it.sourceSessionId to null },
+            alreadyImportedSourceIds = setOf("already-imported"),
+        )
+        assertTrue(shouldShowQuickOrganizeCard(initial, previews))
+
+        val merged = mergeValidSessionsIntoNewScriptRole(
+            form = initial,
+            previews = previews,
+            groupId = "new-script-1",
+        )
+        assertFalse(shouldShowQuickOrganizeCard(merged, previews))
+        assertEquals(1, merged.importGroups.size)
+
+        val group = merged.importGroups.single()
+        assertEquals("new-script-1", group.id)
+        assertEquals(DEFAULT_SCRIPT_ROLE_NAME, group.name)
+        assertEquals(ImportRepository.IMPORT_MODE_SCRIPT, group.importMode)
+        assertTrue(group.importModeManuallySet)
+        assertEquals(ImportGroupRoutingTier.RECOMMEND_SCRIPT, group.routingTier)
+        assertEquals(200_000L, group.totalChars)
+        assertEquals(2, group.windowCount)
+        assertEquals(750, group.avgAssistantChars)
+
+        assertEquals("new-script-1", merged.assignments["story-1"])
+        assertEquals("new-script-1", merged.assignments["story-2"])
+        assertNull(merged.assignments["tool-noise"])
+        assertNull(merged.assignments["damaged"])
+        assertNull(merged.assignments["already-imported"])
+        assertNull(merged.autoClusterError)
+        assertTrue(merged.autoClusterSummary.orEmpty().contains("新故事角色"))
+    }
+
+    @Test
+    fun `mergeValidSessionsIntoNewScriptRole avoids empty group when all sessions are filtered`() {
+        val previews = listOf(
+            DeepSeekSessionPreview(
+                entryName = "chat_sessions/noise.json",
+                sourceSessionId = "noise",
+                title = "查资料",
+                sourceStartedAt = 1_700_000_000_000L,
+                messageCount = 2,
+                looksLikeToolNoise = true,
+                totalChars = 200,
+            ),
+            DeepSeekSessionPreview(
+                entryName = "chat_sessions/bad.json",
+                sourceSessionId = "bad",
+                title = null,
+                sourceStartedAt = null,
+                messageCount = 0,
+                damageCode = "BAD_ZIP",
+            ),
+        )
+        val initial = DeepSeekImportUiState(
+            assignments = previews.associate { it.sourceSessionId to null },
+        )
+
+        val result = mergeValidSessionsIntoNewScriptRole(
+            form = initial,
+            previews = previews,
+            groupId = "unused",
+        )
+        assertTrue(result.importGroups.isEmpty())
+        assertTrue(result.assignments.values.all { it == null })
+        assertEquals(ImportQuickOrganizeCopy.ALL_SKIPPED_HINT, result.autoClusterSummary)
+    }
+
+    @Test
+    fun `quick organize card visibility and copy follow project rules`() {
+        val validPreview = DeepSeekSessionPreview(
+            entryName = "chat_sessions/s1.json",
+            sourceSessionId = "s1",
+            title = "第一章",
+            sourceStartedAt = 1_700_000_000_000L,
+            messageCount = 4,
+            totalChars = 5_000,
+        )
+        val damagedOnly = DeepSeekSessionPreview(
+            entryName = "chat_sessions/bad.json",
+            sourceSessionId = "bad",
+            title = null,
+            sourceStartedAt = null,
+            messageCount = 0,
+            damageCode = "BAD_ZIP",
+        )
+        assertFalse(shouldShowQuickOrganizeCard(DeepSeekImportUiState(), listOf(damagedOnly)))
+        assertFalse(
+            shouldShowQuickOrganizeCard(
+                DeepSeekImportUiState(importGroups = listOf(ImportGroupOption(id = "e1", name = "老角色", existingCharacterId = "char-1"))),
+                listOf(validPreview),
+            ),
+        )
+        assertFalse(
+            shouldShowQuickOrganizeCard(
+                DeepSeekImportUiState(assignments = mapOf("s1" to "g1")),
+                listOf(validPreview),
+            ),
+        )
+
+        val texts = listOf(
+            ImportQuickOrganizeCopy.TITLE,
+            ImportQuickOrganizeCopy.DESCRIPTION,
+            ImportQuickOrganizeCopy.AI_BUTTON,
+            ImportQuickOrganizeCopy.MERGE_BUTTON_WITH_AI,
+            ImportQuickOrganizeCopy.MERGE_BUTTON_NO_AI,
+            ImportQuickOrganizeCopy.NO_AI_HINT,
+            ImportQuickOrganizeCopy.ALL_SKIPPED_HINT,
+        )
+        val banned = listOf(
+            "token", "上下文", "窗口", "向量", "embedding", "Embedding", "缓存",
+            "关键词", "记忆检索", "记忆系统", "Baton", "baton", "片", "我们",
+            "亲", "小可爱", "您好", "她", "他",
+        )
+        texts.forEach { text ->
+            banned.forEach { word ->
+                assertFalse("快速整理文案不应包含「$word」：$text", text.contains(word))
+            }
+            assertFalse(
+                "文案不应包含单字省略号：$text",
+                text.replace("……", "").contains("…"),
+            )
+        }
+    }
+
+    @Test
+    fun `hasManualImportDraftWork distinguishes empty draft manual new group and existing assignment`() {
+        val emptyState = DeepSeekImportUiState(
+            importGroups = listOf(
+                ImportGroupOption(id = "existing-c1", name = "已有 TA", existingCharacterId = "c1"),
+            ),
+            assignments = mapOf("s-1" to null, "s-2" to null),
+        )
+        assertFalse(hasManualImportDraftWork(emptyState))
+
+        val manualNewGroupState = emptyState.copy(
+            importGroups = emptyState.importGroups + ImportGroupOption(id = "new-1", name = "新 TA"),
+        )
+        assertTrue(hasManualImportDraftWork(manualNewGroupState))
+
+        val existingAssignedState = emptyState.copy(
+            assignments = mapOf("s-1" to "existing-c1", "s-2" to null),
+        )
+        assertTrue(hasManualImportDraftWork(existingAssignedState))
+    }
+
+    @Test
+    fun `autoCluster replaces manual new group preserves existing groups and updates assignments`() = runBlocking {
+        val (existingChar, _) = container.characters.createWithThread(name = "阿淮", persona = "温柔")
+        val existingGroupId = "existing-${existingChar.id}"
+        val zipFile = writeDeepSeekZip(
+            fileName = "auto-cluster-overwrite.zip",
+            sessionIds = listOf("s-1", "s-2"),
+        )
+        val vm = createImportVm()
+        vm.onZipPicked(zipFile, "auto-cluster-overwrite.zip")
+        waitUntilReady(vm)
+
+        // 1) 手工新建分组并分配后触发 autoCluster：手工新建组应被 AI 分组替换，已有角色组保留
+        vm.addNewImportGroup()
+        val manualGroup = vm.state.value.importGroups.first { it.existingCharacterId == null }
+        vm.assignWindow("s-1", manualGroup.id)
+        assertTrue(hasManualImportDraftWork(vm.state.value))
+
+        chatResponses.add(
+            clusterJsonResponse(
+                """{"roles":[{"name":"林晚","persona":"清冷剑客","userName":"阿青","styleSamples":["夜凉了。"],"sessionIds":["s-1","s-2"]}],"noiseSessionIds":[]}""",
+            ),
+        )
+        vm.autoCluster()
+        waitUntilClusterDone(vm)
+
+        val afterManualNew = vm.state.value
+        assertNull(afterManualNew.autoClusterError)
+        assertTrue(afterManualNew.importGroups.any { it.id == existingGroupId && it.existingCharacterId == existingChar.id })
+        assertFalse("旧手工新建分组应被覆盖", afterManualNew.importGroups.any { it.id == manualGroup.id })
+        val aiGroup = afterManualNew.importGroups.single { it.existingCharacterId == null }
+        assertEquals("林晚", aiGroup.name)
+        assertEquals(aiGroup.id, afterManualNew.assignments["s-1"])
+        assertEquals(aiGroup.id, afterManualNew.assignments["s-2"])
+
+        // 2) 绑定已有角色并手工分配后再触发 autoCluster：保留已有角色选项，并按新 AI 结果更新分配
+        vm.assignWindow("s-1", existingGroupId)
+        assertEquals(existingGroupId, vm.state.value.assignments["s-1"])
+        assertTrue(hasManualImportDraftWork(vm.state.value))
+
+        chatResponses.add(
+            clusterJsonResponse(
+                """{"roles":[{"name":"沈策","persona":"沉稳侦探","styleSamples":[],"sessionIds":["s-1"]}],"noiseSessionIds":["s-2"]}""",
+            ),
+        )
+        vm.autoCluster()
+        waitUntilClusterDone(vm)
+
+        val afterExistingAssigned = vm.state.value
+        assertNull(afterExistingAssigned.autoClusterError)
+        assertTrue(afterExistingAssigned.importGroups.any { it.id == existingGroupId })
+        val newAiGroup = afterExistingAssigned.importGroups.single { it.existingCharacterId == null }
+        assertEquals("沈策", newAiGroup.name)
+        assertEquals(newAiGroup.id, afterExistingAssigned.assignments["s-1"])
+        assertNull(afterExistingAssigned.assignments["s-2"])
+    }
+
+    @Test
+    fun `autoClusterSummary reports unmatched valid session count when AI returns partial subset`() = runBlocking {
+        val zipFile = writeDeepSeekZip(
+            fileName = "auto-cluster-partial.zip",
+            sessionIds = listOf("s-1", "s-2", "s-3"),
+        )
+        val vm = createImportVm()
+        vm.onZipPicked(zipFile, "auto-cluster-partial.zip")
+        waitUntilReady(vm)
+
+        // s-1 分给角色，s-2 标记为杂项，s-3 被 AI 遗漏未返回
+        chatResponses.add(
+            clusterJsonResponse(
+                """{"roles":[{"name":"顾清","persona":"温和书生","styleSamples":[],"sessionIds":["s-1"]}],"noiseSessionIds":["s-2"]}""",
+            ),
+        )
+        vm.autoCluster()
+        waitUntilClusterDone(vm)
+
+        val state = vm.state.value
+        assertNull(state.autoClusterError)
+        assertNull(state.assignments["s-3"])
+        val summary = state.autoClusterSummary.orEmpty()
+        assertTrue("漏归类 1 段应在摘要里明确提示：$summary", summary.contains("另有 1 段未归类，可手动分配"))
+    }
+
+    @Test
+    fun `autoClusterSummary excludes damaged and already imported sessions from unmatched count`() = runBlocking {
+        val (existingChar, existingThread) = container.characters.createWithThread(name = "阿淮", persona = "温柔")
+        val openSegment = container.database.segmentDao().latest(existingThread.id)!!
+        listOf(1L to "USER", 2L to "ASSISTANT").forEach { (msgId, role) ->
+            container.database.messageDao().upsert(
+                MessageEntity(
+                    id = ImportRepository.messageIdFor(existingChar.id, "s-imported", msgId),
+                    threadId = existingThread.id,
+                    segmentId = openSegment.id,
+                    role = role,
+                    content = "已导入消息 $msgId",
+                    tokens = 4,
+                    emotion = null,
+                    status = "OK",
+                    draft = null,
+                    usageIn = null,
+                    usageOut = null,
+                    previousContent = null,
+                    createdAt = 1_700_000_000_000L + msgId,
+                ),
+            )
+        }
+
+        val zipFile = writeDeepSeekZip(
+            fileName = "auto-cluster-exclude-damaged-imported.zip",
+            sessionIds = listOf("s-1", "s-2", "s-3", "s-imported"),
+            extraEntries = listOf("chat_sessions/s-damaged.json" to "{not-valid-json"),
+            extraIndexIds = listOf("s-damaged"),
+        )
+        val vm = createImportVm()
+        vm.onZipPicked(zipFile, "auto-cluster-exclude-damaged-imported.zip")
+        waitUntilReady(vm)
+
+        assertTrue(vm.state.value.alreadyImportedSourceIds.contains("s-imported"))
+        val ready = vm.taskState.value as ImportTaskState.Ready
+        assertTrue(ready.inspect.sourceWindows.any { it.sourceSessionId == "s-damaged" && it.damageCode != null })
+
+        // s-1 归入角色，s-2 标记杂项；AI 还把 s-imported 与不存在的 id 放进 noiseSessionIds；
+        // s-3 仍未归类，s-imported 与 s-damaged 不得混入未归类计数，也不得被 noiseSessionIds 多扣减。
+        chatResponses.add(
+            clusterJsonResponse(
+                """{"roles":[{"name":"顾清","persona":"温和书生","styleSamples":[],"sessionIds":["s-1"]}],"noiseSessionIds":["s-2","s-imported","non-existent"]}""",
+            ),
+        )
+        vm.autoCluster()
+        waitUntilClusterDone(vm)
+
+        val partialState = vm.state.value
+        assertNull(partialState.autoClusterError)
+        val partialSummary = partialState.autoClusterSummary.orEmpty()
+        assertTrue("杂项计数应仅统计有效未导入会话：$partialSummary", partialSummary.contains("暂跳过 1 段杂项"))
+        assertTrue("仅应计入有效未导入的 s-3（1 段）：$partialSummary", partialSummary.contains("另有 1 段未归类，可手动分配"))
+
+        // 若全部有效未导入会话都已覆盖（s-1/s-3 归类，s-2 杂项），即使存在 s-imported 与 s-damaged 未返回，也不提示未归类
+        chatResponses.add(
+            clusterJsonResponse(
+                """{"roles":[{"name":"顾清","persona":"温和书生","styleSamples":[],"sessionIds":["s-1","s-3"]}],"noiseSessionIds":["s-2","s-imported"]}""",
+            ),
+        )
+        vm.autoCluster()
+        waitUntilClusterDone(vm)
+
+        val coveredState = vm.state.value
+        assertNull(coveredState.autoClusterError)
+        val coveredSummary = coveredState.autoClusterSummary.orEmpty()
+        assertTrue("杂项计数应仅统计有效未导入会话：$coveredSummary", coveredSummary.contains("暂跳过 1 段杂项"))
+        assertFalse("已导入/损坏会话不应触发未归类提示：$coveredSummary", coveredSummary.contains("未归类"))
+    }
+
+    private fun createImportVm(): DeepSeekImportViewModel {
+        val store = ViewModelStore()
+        viewModelStores.add(store)
+        return DeepSeekImportViewModel(container).also {
+            store.put("deepseek-import-test-${viewModelStores.size}", it)
+        }
+    }
+
+    private fun waitUntilReady(vm: DeepSeekImportViewModel) {
+        val deadline = System.currentTimeMillis() + 8_000L
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (vm.taskState.value is ImportTaskState.Ready && vm.state.value.sourceDedupeCheckComplete) {
+                return
+            }
+            Thread.sleep(20L)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(
+            "等待 DeepSeekImportViewModel 进入 Ready 超时：task=${vm.taskState.value}, form=${vm.state.value}",
+            vm.taskState.value is ImportTaskState.Ready && vm.state.value.sourceDedupeCheckComplete,
+        )
+    }
+
+    private fun waitUntilClusterDone(vm: DeepSeekImportViewModel) {
+        val deadline = System.currentTimeMillis() + 8_000L
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            val s = vm.state.value
+            if (!s.autoClustering && (s.autoClusterSummary != null || s.autoClusterError != null)) {
+                return
+            }
+            Thread.sleep(20L)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        val s = vm.state.value
+        assertTrue("等待 autoCluster 完成超时：$s", !s.autoClustering && s.autoClusterSummary != null)
+    }
+
+    private fun clusterJsonResponse(contentJson: String): MockResponse {
+        val escaped = contentJson.replace("\\", "\\\\").replace("\"", "\\\"")
+        return MockResponse()
+            .setResponseCode(200)
+            .setHeader("Content-Type", "application/json")
+            .setBody("""{"choices":[{"message":{"content":"$escaped"}}]}""")
+    }
+
+    private fun writeDeepSeekZip(
+        fileName: String,
+        sessionIds: List<String>,
+        extraEntries: List<Pair<String, String>> = emptyList(),
+        extraIndexIds: List<String> = emptyList(),
+    ): File {
+        val indexArray = (sessionIds + extraIndexIds).joinToString(",") { id ->
+            """{"id":"$id","inserted_at":"2025-03-01T00:00:00.000Z","updated_at":"2025-03-01T00:10:00.000Z"}"""
+        }
+        val entries = buildList {
+            add("manifest.json" to """{"export_format_version":3}""")
+            add("chat_session_index.json" to "[$indexArray]")
+            sessionIds.forEach { id ->
+                add(
+                    "chat_sessions/$id.json" to """
+                        {
+                          "id": "$id",
+                          "title": "会话 $id",
+                          "pinned": false,
+                          "current_message_id": 2,
+                          "inserted_at": "2025-03-01T00:00:00.000Z",
+                          "updated_at": "2025-03-01T00:10:00.000Z",
+                          "messages": [
+                            {
+                              "id": 1, "parent_id": null, "role": "USER", "status": "FINISHED",
+                              "inserted_at": "2025-03-01T00:00:00.000Z",
+                              "fragments": [{"type": "REQUEST", "content": "你好，$id"}]
+                            },
+                            {
+                              "id": 2, "parent_id": 1, "role": "ASSISTANT", "status": "FINISHED",
+                              "inserted_at": "2025-03-01T00:10:00.000Z",
+                              "fragments": [{"type": "RESPONSE", "content": "我在，$id"}]
+                            }
+                          ]
+                        }
+                    """.trimIndent(),
+                )
+            }
+            addAll(extraEntries)
+        }
+        val file = File(tempFolder.root, fileName)
+        ZipOutputStream(file.outputStream()).use { out ->
+            for ((name, content) in entries) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.closeEntry()
+            }
+        }
+        return file
+    }
+
+    private fun installLocalDeepSeekDns(target: AppContainer) {
+        val delegateField = AppContainer::class.java.getDeclaredField("http\$delegate").apply {
+            isAccessible = true
+        }
+        val lazyDelegate = delegateField.get(target)
+        val cachedValueField = lazyDelegate.javaClass.getDeclaredField("_value").apply {
+            isAccessible = true
+        }
+        val localOnlyHttp = HttpFactory.create()
+            .newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    if (hostname != "api.deepseek.com") throw UnknownHostException(hostname)
+                    return listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+                }
+            })
+            .build()
+        cachedValueField.set(lazyDelegate, localOnlyHttp)
     }
 }

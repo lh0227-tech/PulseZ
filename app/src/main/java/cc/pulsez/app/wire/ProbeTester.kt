@@ -9,9 +9,9 @@ import cc.pulsez.app.ui.config.ConnectionTester
 import okhttp3.OkHttpClient
 
 /**
- * 把 net 层的能力探测适配成 UI 需要的形状（的"测一下"）。
+ * 把 net 层的能力探测适配成 UI 需要的形状（"测一下"）。
  *
- * 文案全部来自 不在这里发明新句子。
+ * 文案由调用方集中提供，本类不发明新句子。
  *
  * v0.5.0 识图：
  * "测一下"成功拿到 `/models` 的 `input_modalities` 后，顺手把「当前模型能不能看图」
@@ -28,7 +28,7 @@ class ProbeTester(
 
     override suspend fun testChat(baseUrl: String, apiKey: String, model: String): ConnectionTestResult {
         // 聊天测试只探聊天端点：不再顺带探找旧事端点，省一次请求与最多 20s 超时等待
-        // 。
+        // （依据：）。
         val result = probe.probe(baseUrl, apiKey, model = model, probeEmbeddings = false)
         val error = result.error
         // 能力位：只认 /models 里明确给出的结论；查不到就是 null（回退模型 id 规则）。
@@ -39,7 +39,7 @@ class ProbeTester(
             runCatching { settings?.setVisionProbe(model, vision) }
         }
         return when {
-            // 成功文案用聊天页常量：找旧事的能力结论属于另一个页面，
+        // 成功文案用聊天页常量：找旧事的能力结论属于另一个页面，
             // 这里不再有"这家服务找旧事没那么准…"那条永远走不到的分支。
             result.chatOk -> ConnectionTestResult(
                 chatOk = true,
@@ -63,7 +63,7 @@ class ProbeTester(
 
     override suspend fun testEmbeddings(baseUrl: String, apiKey: String, model: String): ConnectionTestResult {
         // 找旧事测试只探 embeddings 端点：不发 chat/completions，也不为挑模型发 /models
-        // 。
+        // （依据：）。
         val result = probe.probe(
             baseUrl,
             apiKey,

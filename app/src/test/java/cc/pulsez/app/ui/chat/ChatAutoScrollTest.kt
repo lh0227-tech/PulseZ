@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 自动跟随滚动的纯判定（ 11； /）。
+ * 自动跟随滚动的纯判定（v0.5.2 W5，11；-B / §6.1）。
  *
  * 纯 JVM：`ChatScrollSnapshot`/`ChatAutoScroll` 是 `ChatScreen.kt` 末尾的顶层纯 Kotlin 声明，
  * 不引用任何 Compose 类型，因此不需要 Robolectric。
@@ -14,14 +14,14 @@ import org.junit.Test
  * 覆盖 A–B 判据：上翻不抢位置、贴底跟随、用户主动发送无视离底必回底、前插不跳底、
  * 群聊「正在写」辅助行、首次载入贴底、无变化不滚。
  *
- * 辅助行变化只在**新增**方向跟随（`itemCount` 增加），消失 / 减少方向一律不滚；
- * 锁住两个方向与布局新旧组合，保持既有滚动行为。
+ * v0.5.4 F05：辅助行变化只在**新增**方向跟随（`itemCount` 增加），消失 / 减少方向一律不滚；
+ * `F05a`–`F05d` 锁住两个方向 × 布局新旧，同时保证既有 `QA-006a`–`QA-006e` 不破。
  *
- * ：贴底判据加**视口底边偏移**``–``：末条独自占满整屏时，
+ * v0.5.6 Q55-04：贴底判据加**视口底边偏移**`Q55-04a`–`Q55-04g`：末条独自占满整屏时，
  * 用户在条内上翻 → 索引判据仍真但偏移判据判离底 → 不跟随；真贴底 → 跟随；单聊/群聊同形状；
  * 不传偏移参数时回退旧索引判据（既有 24 例依赖该回退）。
  *
- * 残余②：**粘性贴底**``–``：用户停在底部时流式增长会把末项
+ * v0.5.6 Q55-04 残余②：**粘性贴底**`Q55-04h`–`Q55-04n`：用户停在底部时流式增长会把末项
  * 底边顶出视口底（偏移判据为 false），只靠偏移判据会停止追流。粘性状态机只在用户**自己**
  * 滚动停手时刷新——停在底部持续跟随、上翻停手后不被拽回、滚动中不抢手势、群聊同形状。
  */
@@ -46,11 +46,11 @@ class ChatAutoScrollTest {
     )
 
     /**
- * 贴底：视口正好铺满到末条（`first + visible == total`）。
- *
- * 新增四个可选偏移参数：传了就再走一层「末项底边到视口底」判据，
- * 不传（默认 null）就是旧的纯索引判据——既有用例全部不传，语义不变。
- */
+     * 贴底：视口正好铺满到末条（`first + visible == total`）。
+     *
+     * v0.5.6 Q55-04 新增四个可选偏移参数：传了就再走一层「末项底边到视口底」判据，
+     * 不传（默认 null）就是旧的纯索引判据——既有用例全部不传，语义不变。
+     */
     private fun follow(
         previous: ChatScrollSnapshot?,
         current: ChatScrollSnapshot,
@@ -175,27 +175,27 @@ class ChatAutoScrollTest {
         )
     }
 
-    // ---------------------------------------------------------------- 末条占满整屏
+    // ---------------------------------------------------------------- Q55-04（v0.5.6）末条占满整屏
 
     // 几何（与 LazyListLayoutInfo / LazyListItemInfo 同一坐标系）：
     // - lastItemOffset 是末项相对列表容器主轴的偏移，viewportEndOffset 是可滚动到的最远偏移；
-    // - 视口底边取 2000、末项主轴高取 2400（末项比视口高 = 「独自占满整屏」）；
+    // - 视口底边取 2000、末项主轴高取 2400（末项比视口高 = 第三方报告「独自占满整屏」）；
     // - 真贴底时末项底边 = 1968（= viewportEnd - 32px 底部内容留白，12dp @ ~2.7x 密度），
-    // 即 lastItemOffset = 1968 - 2400 = -432；
+    //   即 lastItemOffset = 1968 - 2400 = -432；
     // - 用户在末项内部上翻 200px → 底边 2168，lastItemOffset 变成 -432 + 200 = -232，
-    // 超过「2000 + 2px 容差」→ 偏移判据判「还能继续向下滚」。
+    //   超过「2000 + 2px 容差」→ 偏移判据判「还能继续向下滚」。
     private val viewportEnd = 2000
     private val longLastSize = 2400
     private val atBottomLastOffset = (viewportEnd - 32) - longLastSize // = -432
 
     @Test
-    fun `长末条内部上滚 索引判据仍为真但底边未到视口底 不跟随`() {
-        // 的反例形状：total=10、first=9、visible=1 → 9+1>=10 恒真。
+    fun `Q55-04a 长末条内部上滚 索引判据仍为真但底边未到视口底 不跟随`() {
+        // 第三方报告的反例形状：total=10、first=9、visible=1 → 9+1>=10 恒真。
         // 只靠索引判据会把「用户在末项内部上翻」误判成贴底，流式增量把 TA 拽回去。
         val previous = snapshot(id = "m10", textLength = 5, messageCount = 10, itemCount = 10)
         val current = snapshot(id = "m10", textLength = 12, messageCount = 10, itemCount = 10)
         assertFalse(
-            "末条独自占满整屏、用户在该条内部上翻时，流式增量不得把 TA 拽回",
+            "末条独自占满整屏、用户在该条内部上翻时，流式增量不得把 TA 拽回（Q55-04）",
             follow(
                 previous,
                 current,
@@ -211,7 +211,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `长末条真贴底 流式增量跟随`() {
+    fun `Q55-04b 长末条真贴底 流式增量跟随`() {
         val previous = snapshot(id = "m10", textLength = 5, messageCount = 10, itemCount = 10)
         val current = snapshot(id = "m10", textLength = 12, messageCount = 10, itemCount = 10)
         assertTrue(
@@ -231,8 +231,8 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `群聊同形状 末条内部上滚不跟随 真贴底跟随`() {
-        // 群聊页传 followAuxiliaryRow=true，但贴底判定与单聊共用同一纯函数（明确「群聊共享」）。
+    fun `Q55-04c 群聊同形状 末条内部上滚不跟随 真贴底跟随`() {
+        // 群聊页传 followAuxiliaryRow=true，但贴底判定与单聊共用同一纯函数（Q55-04 明确「群聊共享」）。
         val previous = snapshot(id = "g10", textLength = 5, messageCount = 10, itemCount = 10)
         val current = snapshot(id = "g10", textLength = 12, messageCount = 10, itemCount = 10)
         assertFalse(
@@ -268,8 +268,8 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `偏移参数为 null 回退旧索引判据`() {
-        // 兼容口径（要求）：不传偏移信息时保持既有语义不变——两侧参数都为 null 的
+    fun `Q55-04d 偏移参数为 null 回退旧索引判据`() {
+        // 兼容口径（brief 要求）：不传偏移信息时保持既有语义不变——两侧参数都为 null 的
         // 当前 24 例依赖这一点；新调用点必须传真实值（见 ChatScreen/GroupChatScreen 接线）。
         val previous = snapshot(id = "m10", textLength = 5, messageCount = 10, itemCount = 10)
         val current = snapshot(id = "m10", textLength = 12, messageCount = 10, itemCount = 10)
@@ -280,9 +280,9 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `追加同帧 末项还没进视口 偏移判据不适用 仍按 slack 跟随`() {
+    fun `Q55-04e 追加同帧 末项还没进视口 偏移判据不适用 仍按 slack 跟随`() {
         // 布局已含新 item（total=3）但视口还停在旧末项（lastVisible 下标 1 < total-1 = 2）：
-        // 偏移判据「最后可见项必须是末项」不成立时，交回索引判据与 slack。
+        // 偏移判据「最后可见项必须是末项」不成立 → 交回索引判据 + slack（QA-006c 语义不破）。
         // 这里故意让末项（旧末项）底边远超视口底，证明没有误用偏移判据把它判成离底。
         val previous = snapshot(id = "m2", messageCount = 2, itemCount = 2)
         val current = snapshot(id = "m3", messageCount = 3, itemCount = 3)
@@ -303,7 +303,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `追加末条且末项可见 偏移判据同时生效 贴底跟随`() {
+    fun `Q55-04f 追加末条且末项可见 偏移判据同时生效 贴底跟随`() {
         // TA 追加新消息（id 变化）；布局已更新到 10 项，末项（新消息）已在视口里且底边贴底。
         val previous = snapshot(id = "m9", messageCount = 9, itemCount = 9)
         val current = snapshot(id = "m10", messageCount = 10, itemCount = 10)
@@ -324,7 +324,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `偏移判据边界与 isAtBottom 收紧`() {
+    fun `Q55-04g 偏移判据边界与 isAtBottom 收紧`() {
         // isAtBottomWithOffsets 直接边界：底边 = 视口底 + 容差(2) 内算贴底，再多 1px 就不算。
         assertFalse("total=0 不算贴底", ChatAutoScroll.isAtBottomWithOffsets(0, 0, 0, 0, viewportEnd))
         assertTrue("尚未布局（index=-1）按贴底处理", ChatAutoScroll.isAtBottomWithOffsets(-1, 0, 0, 5, viewportEnd))
@@ -363,7 +363,7 @@ class ChatAutoScrollTest {
         )
     }
 
-    // ---------------------------------------------------------------- 粘性贴底（残余②）
+    // ---------------------------------------------------------------- Q55-04（v0.5.6）粘性贴底（残余②）
 
     // 场景：用户停在底部时流式正文增长，布局里末项底边已经被顶出视口底（raw=false），
     // 但这不是「用户上翻」，粘性贴底必须让自动跟随继续（否则回复越长越看不到新字）。
@@ -371,7 +371,7 @@ class ChatAutoScrollTest {
     private val scrolledUpLastOffset = atBottomLastOffset + 300
 
     @Test
-    fun `粘性贴底 停在底部连续多帧流式增长 持续跟随`() {
+    fun `Q55-04h 粘性贴底 停在底部连续多帧流式增长 持续跟随`() {
         // 内容增长不是用户滚动，不能刷新粘性。
         assertTrue(
             "内容增长/布局变化不刷新粘性（scrollStopped=false 时 sticky 保持）",
@@ -404,7 +404,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `长末条内部上翻停手 粘性翻为不贴底 后续流式不跟随`() {
+    fun `Q55-04i 长末条内部上翻停手 粘性翻为不贴底 后续流式不跟随`() {
         // 用户上翻 300px 后松手：滚动停手边沿用真实偏移刷新粘性 → false。
         val afterStop = StickyBottom.update(previous = true, scrollStopped = true, rawAtBottom = false)
         assertFalse("用户上翻后停手：停手边沿把粘性刷新成 false", afterStop)
@@ -433,7 +433,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `用户滚回底部停手 粘性恢复 流式增长重新跟随`() {
+    fun `Q55-04j 用户滚回底部停手 粘性恢复 流式增长重新跟随`() {
         val afterStop = StickyBottom.update(previous = false, scrollStopped = true, rawAtBottom = true)
         assertTrue("用户滚回底部停手：停手边沿把粘性刷新成 true", afterStop)
         val previous = snapshot(id = "m10", textLength = 5, messageCount = 10, itemCount = 10)
@@ -457,7 +457,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `用户滚动中不跟随 避免抢手势`() {
+    fun `Q55-04k 用户滚动中不跟随 避免抢手势`() {
         val previous = snapshot(id = "m10", textLength = 5, messageCount = 10, itemCount = 10)
         val current = snapshot(id = "m10", textLength = 12, messageCount = 10, itemCount = 10)
         assertFalse(
@@ -496,7 +496,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `他人新消息 不在底部 不跟随`() {
+    fun `Q55-04l 他人新消息 不在底部 不跟随`() {
         val previous = snapshot(id = "m9", messageCount = 9, itemCount = 9)
         val current = snapshot(id = "m10", messageCount = 10, itemCount = 10)
         assertFalse(
@@ -518,7 +518,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `群聊同形状 粘性贴底持续跟随 上翻停手不跟随`() {
+    fun `Q55-04m 群聊同形状 粘性贴底持续跟随 上翻停手不跟随`() {
         // 群聊与单聊共用同一纯函数（followAuxiliaryRow=true 只影响辅助行分支）。
         val streamPrevious = snapshot(id = "g10", textLength = 5, messageCount = 10, itemCount = 10)
         val streamCurrent = snapshot(id = "g10", textLength = 12, messageCount = 10, itemCount = 10)
@@ -596,7 +596,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `粘性刷新几何判据 未知时不清粘性`() {
+    fun `Q55-04n 粘性刷新几何判据 未知时不清粘性`() {
         assertTrue(
             "真贴底 → 粘性刷新为 true",
             ChatAutoScroll.isAtBottomByGeometry(9, atBottomLastOffset, longLastSize, 10, viewportEnd),
@@ -646,7 +646,7 @@ class ChatAutoScrollTest {
     fun `流式增长 用户上翻 不跟随`() {
         val previous = snapshot(textLength = 5)
         val current = snapshot(textLength = 12)
-        // 上翻：视口离底 ≥2 条（末条不可）。
+        // 上翻：视口离底 ≥2 条（末条不可见）。
         assertFalse(follow(previous, current, firstVisible = 0, visible = 1, total = 6))
     }
 
@@ -792,7 +792,7 @@ class ChatAutoScrollTest {
         val previous = snapshot(id = "m20", textLength = 4, messageCount = 20, itemCount = 20)
         val current = snapshot(id = "m20", textLength = 4, messageCount = 25, itemCount = 26)
         assertFalse(
-            "加载更早消息是前插，不能把正在看顶部的用户拽回底部",
+            "加载更早消息是前插，不能把正在看顶部的用户拽回底部（v0.4 D7⑤）",
             follow(previous, current, firstVisible = 0, visible = 3, total = 26),
         )
     }
@@ -857,25 +857,25 @@ class ChatAutoScrollTest {
         )
     }
 
-    // ---------------------------------------------------------------- slack 只在布局已含新 item 时给
+    // ---------------------------------------------------------------- QA-006（v0.5.3）slack 只在布局已含新 item 时给
 
     // 四格：用户位置（追加前） × layout 是否已反映新 item。
     // 场景：m2 是旧末项，状态里已追加 m3（current.itemCount=3），layoutInfo.totalItemsCount 可能还是 2。
     // 「贴底」= 视口铺到旧末项（visible=2）；「距末项一行」= 视口停在旧末项前一行（visible=1）。
 
     @Test
-    fun `距末项一行 布局还停在追加前 不跟随`() {
+    fun `QA-006a 距末项一行 布局还停在追加前 不跟随`() {
         val previous = snapshot(id = "m2", messageCount = 2, itemCount = 2)
         val current = snapshot(id = "m3", messageCount = 3, itemCount = 3)
         // total=2 < itemCount=3 → slack 必须为 0；旧规则 slack=1 会把 0+1 判成贴底并拽到底部。
         assertFalse(
-            "布局未含新 item 时给 slack，会把「距末项一行」误判成贴底",
+            "布局未含新 item 时给 slack，会把「距末项一行」误判成贴底（QA-006）",
             follow(previous, current, firstVisible = 0, visible = 1, total = 2),
         )
     }
 
     @Test
-    fun `贴底 布局还停在追加前 跟随`() {
+    fun `QA-006b 贴底 布局还停在追加前 跟随`() {
         val previous = snapshot(id = "m2", messageCount = 2, itemCount = 2)
         val current = snapshot(id = "m3", messageCount = 3, itemCount = 3)
         // total=2 且视口铺满（0+2>=2）：真贴底，slack=0 也跟随。
@@ -886,7 +886,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `贴底 布局已含新 item 跟随`() {
+    fun `QA-006c 贴底 布局已含新 item 跟随`() {
         val previous = snapshot(id = "m2", messageCount = 2, itemCount = 2)
         val current = snapshot(id = "m3", messageCount = 3, itemCount = 3)
         // total=3 已含 m3；追加前贴底的用户滚动位置没动，视口仍只铺到旧末项 → 0+2 == total-1，
@@ -898,7 +898,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `距末项一行 布局已含新 item 不跟随`() {
+    fun `QA-006d 距末项一行 布局已含新 item 不跟随`() {
         val previous = snapshot(id = "m2", messageCount = 2, itemCount = 2)
         val current = snapshot(id = "m3", messageCount = 3, itemCount = 3)
         // total=3 已含 m3，视口仍停在旧末项前一行（0+1）→ 加 slack 也只有 2 < 3，不能跟随。
@@ -909,7 +909,7 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `群聊正在写行 布局未更新时距末项一行不跟随 已更新时贴底跟随`() {
+    fun `QA-006e 群聊正在写行 布局未更新时距末项一行不跟随 已更新时贴底跟随`() {
         // 第二个 slack 调用点（群聊辅助行）：同一收紧规则必须同样生效。
         val previous = snapshot(id = "m3", messageCount = 3, itemCount = 3)
         val current = snapshot(id = "m3", messageCount = 3, itemCount = 4) // typing 行已进状态
@@ -923,27 +923,27 @@ class ChatAutoScrollTest {
         )
     }
 
-    // ---------------------------------------------------------------- 辅助行只在新增方向跟随
+    // ---------------------------------------------------------------- F05（v0.5.4）辅助行只在新增方向跟随
 
     // 场景：群聊「正在写」行出现 / 消失——`messageCount` 不变（没有新消息），只有 `itemCount` 变。
     // 「贴底」= 视口铺到旧末项；「距末项一行」= 视口停在旧末项前一行。
 
     @Test
-    fun `辅助行新增 布局未更新 贴底跟随 距末项一行不跟随`() {
+    fun `F05a 辅助行新增 布局未更新 贴底跟随 距末项一行不跟随`() {
         val previous = snapshot(id = "m3", messageCount = 3, itemCount = 3)
         val current = snapshot(id = "m3", messageCount = 3, itemCount = 4) // typing 行已进状态
         assertTrue(
-            "新增方向、布局未更新、视口已铺到旧末项，视为贴底并跟随",
+            "新增方向、布局未更新、视口已铺到旧末项 = 贴底，必须跟随（与 QA-006e 同一格）",
             follow(previous, current, firstVisible = 0, visible = 3, total = 3, followAuxiliaryRow = true),
         )
         assertFalse(
-            "新增方向、布局未更新、视口停在旧末项前一行时不跟随",
+            "新增方向、布局未更新、视口停在旧末项前一行 → 不能跟随（QA-006e 不破）",
             follow(previous, current, firstVisible = 0, visible = 2, total = 3, followAuxiliaryRow = true),
         )
     }
 
     @Test
-    fun `辅助行新增 布局已更新 贴底跟随 距末项一行不跟随`() {
+    fun `F05b 辅助行新增 布局已更新 贴底跟随 距末项一行不跟随`() {
         val previous = snapshot(id = "m3", messageCount = 3, itemCount = 3)
         val current = snapshot(id = "m3", messageCount = 3, itemCount = 4)
         assertTrue(
@@ -957,9 +957,9 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `辅助行消失 布局已更新 不跟随`() {
+    fun `F05c 辅助行消失 布局已更新 不跟随`() {
         // typing 行消失：itemCount 5→4，layoutInfo 已回到 4，视口只到前 4 项。
-        // 旧规则 slack=(4>=4)=1 → 0+4+1>=4 判贴底并主动滚； 起减少方向一律不滚
+        // 旧规则 slack=(4>=4)=1 → 0+4+1>=4 判贴底并主动滚；v0.5.4 起减少方向一律不滚
         // （行消失没有新内容要展示，视口已铺满时滚不滚用户看到的都一样，不滚更不打扰）。
         val previous = snapshot(id = "m4", messageCount = 4, itemCount = 5)
         val current = snapshot(id = "m4", messageCount = 4, itemCount = 4)
@@ -970,8 +970,8 @@ class ChatAutoScrollTest {
     }
 
     @Test
-    fun `辅助行消失 布局还停在消失前 不跟随`() {
-        // 第三方 原场景：itemCount 5→4，layoutInfo 仍是 5（旧）；视口只到前 4 项。
+    fun `F05d 辅助行消失 布局还停在消失前 不跟随`() {
+        // 第三方 F05 原场景：itemCount 5→4，layoutInfo 仍是 5（旧）；视口只到前 4 项。
         // 旧规则 slack=(5>=4)=1 → 0+4+1>=5 判贴底并主动滚到末项，把用户拽到底部。
         val previous = snapshot(id = "m4", messageCount = 4, itemCount = 5)
         val current = snapshot(id = "m4", messageCount = 4, itemCount = 4)

@@ -22,7 +22,7 @@ import org.junit.Test
  * - `server_tool_event`（`step_reasoning_done`、`call_started`、`call_completed`）；
  * - 末帧 `delta.server_tool_calls` 与 `message.server_tool_calls` 完整保留（含 `signature`）；
  * - `Finished.reasoningContent` 在存在 `server_tool_calls` 时按末个 `step_reasoning_done` 切片；
- * - `parseCitations` keeps same-URL citations with different `start_index`/`end_index` spans and preserves code point offsets.
+ * - S1：`parseCitations` 保留同 URL 不同 `start_index`/`end_index` 的重复引用并保留 code point 跨度。
  */
 class LlmClientWebToolsTest {
 

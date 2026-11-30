@@ -5,10 +5,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 头像首字按 Unicode 码点取完整字符（ 15； /）。
+ * 头像首字按 Unicode 码点取完整字符（v0.5.2 W5，15；-E / §6.1）。
  *
  * 纯 JVM：`avatarInitial` 是 `ThreadsViewModel.kt` 末尾的顶层纯函数，不依赖 Android/Compose。
- * 边界按 的 KDoc 逐条锁定；**不承诺 grapheme cluster**（组合符/ZWJ 只取第一个码点）。
+ * 边界按 §3.9 的 KDoc 逐条锁定；**不承诺 grapheme cluster**（组合符/ZWJ 只取第一个码点）。
  */
 class AvatarInitialTest {
 

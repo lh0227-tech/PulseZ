@@ -7,7 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
-/** 主按钮统一使用黑底白字配色。依据。*/
+/** 主按钮统一使用黑底白字配色。 */
 @Composable
 fun PulsezPrimaryButton(
     onClick: () -> Unit,

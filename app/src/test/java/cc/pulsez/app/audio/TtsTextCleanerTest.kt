@@ -6,10 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 朗读文本清洗。纯 JVM，不碰 Android / Robolectric。
+ * 朗读文本清洗（v0.5 WP13）。纯 JVM，不碰 Android / Robolectric。
  *
- * （「剥 [[pz:…]]、去 Markdown 记号、截断 2000 字」）、
- *（送 TTS 前必须剥协议标签，否则会被念出来）、
+ * 依据：（「剥 [[pz:…]]、去 Markdown 记号、截断 2000 字」）、
+ * （送 TTS 前必须剥协议标签，否则会被念出来）、
  * （TTS 清洗/截断必须是可测的纯函数）。
  */
 class TtsTextCleanerTest {

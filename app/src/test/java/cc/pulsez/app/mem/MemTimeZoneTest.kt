@@ -10,7 +10,7 @@ import java.time.ZoneId
 import java.util.TimeZone
 
 /**
- * 时间口径统一：
+ * 时间口径统一（v0.4 D7③，技术评审 N11）：
  * `MemTime` 解析/展示统一按**设备时区**，并与导入侧 `TextParser` 互证。
  *
  * 测试用 `TimeZone.setDefault(...)` 固定设备时区、`finally` 恢复原值；

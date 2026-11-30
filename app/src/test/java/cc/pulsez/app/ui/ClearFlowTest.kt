@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 清空结束后的落点决策。
+ * 清空结束后的落点决策（v0.5.2，`` §4.6.7）。
  *
  * `AppRoot` 里不方便做 Compose UI 测试，所以把「成功 → 回首页 / 失败 → 显示失败对话框」
  * 抽成纯函数单独锁住；重试语义用「同一函数再次求值」表达（失败的「再试一次」重跑同一个

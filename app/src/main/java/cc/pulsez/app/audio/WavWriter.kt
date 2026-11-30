@@ -13,12 +13,8 @@ import java.nio.ByteOrder
  * 再手写 44 字节 WAV 头（`encodeWav`）。Android 端等价做法是 `AudioRecord`
  * 采 PCM → 本文件拼头 → multipart 上传。
  *
- * 依据：
- * - （只收 16-bit PCM WAV / Ogg Opus、
- *   8 MiB、120 s、非流式）、§3.3.4（官方 demo 16 kHz 单声道 PCM + 手写 44 字节头；
- *   Android 等价实现 `AudioRecord` → 手写 WAV 头）；
- * - （`AudioRecord`、16000 Hz、MONO、16-bit、手写 44 字节 WAV 头）；
- * - 官方参考实现（MIT）`encodeWav()` 的字段与字节序：
+ * 参考资料：
+ * - 官方参考实现 `encodeWav()` 的字段与字节序：
  *   https://github.com/deepseek-ai/chat-demo/blob/main/src/services/speech/recorder.ts
  * - RIFF 结构（"RIFF" 的 fileSize 不含 "RIFF" 与自身 4 字节；chunk 均为小端）：
  *   https://learn.microsoft.com/en-us/windows/win32/xaudio2/resource-interchange-file-format--riff-

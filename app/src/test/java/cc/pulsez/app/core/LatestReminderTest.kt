@@ -9,7 +9,7 @@ import java.time.ZoneId
 /**
  * [LatestReminder] 格式化契约测试（纯 JVM）。
  *
- * DeepSeek protocol documentation: `https://api-docs.deepseek.com/guides/latest_reminder/`
+ * 依据：`https://api-docs.deepseek.com/guides/latest_reminder/`、`` §2：
  * 严格 5 段 `<date>,<weekday>,<location>,<platform>,<language>`，无时分秒、`location` 留空。
  */
 class LatestReminderTest {

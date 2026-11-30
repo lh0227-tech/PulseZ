@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * Markdown frontmatter 角色卡：字段映射、正文作人设、无 frontmatter 退化为纯文本。
- *。
+ * 见 。
  */
 class MarkdownParserTest {
 

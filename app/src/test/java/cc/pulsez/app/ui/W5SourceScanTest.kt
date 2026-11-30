@@ -7,15 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 更新对话框接线源码扫描。
+ * W5 接线源码扫描（v0.5.2， 末条 / §8 C5 / §10）。
  *
- * 纯 JVM 源码扫描（单测 cwd = `app/`，按单测工作目录约定 用相对 `build/...`）。
+ * 纯 JVM 源码扫描（单测 cwd = `app/`，依据 `DeepSeekRealApiTest.kt:477` 用相对 `build/...`）。
  * 只扫 `SettingsScreen.kt` / `AppRoot.kt` 两个文件（不扫全仓，避免随机红）；路径不存在时
  * 直接断言失败（不许静默跳过）。先断言源码非空，防「空串上断言恒真」静默变绿。
  *
- * 这类断言对重命名/搬文件/换行格式敏感——刻意「宁可红得早」。
+ * 这类断言对重命名/搬文件/换行格式敏感——刻意「宁可红得早」（§11-R12）。
  */
-class UpdateDialogSourceScanTest {
+class W5SourceScanTest {
 
     private companion object {
         const val APP_ROOT_PATH = "src/main/java/cc/pulsez/app/ui/AppRoot.kt"
@@ -26,12 +26,12 @@ class UpdateDialogSourceScanTest {
     private val settingsScreenText: String by lazy { File(SETTINGS_SCREEN_PATH).readText(Charsets.UTF_8) }
 
     /**
- * 函数声明 → 函数体区块（含头与体）。
- *
- * 不能用「直接配平花括号」：`UpdateAvailableDialog` 的**参数默认值**里有 `{}`，直接配平会
- * 在参数列表处就以为「函数体结束」（实测踩到）。这里先括号配平跳过参数列表，再从函数体
- * 开括号开始匹配花括号。
- */
+     * 函数声明 → 函数体区块（含头与体）。
+     *
+     * 不能用「直接配平花括号」：`UpdateAvailableDialog` 的**参数默认值**里有 `{}`，直接配平会
+     * 在参数列表处就以为「函数体结束」（实测踩到）。这里先括号配平跳过参数列表，再从函数体
+     * 开括号开始匹配花括号。
+     */
     private fun functionOf(text: String, signatureAnchor: String): String {
         val start = text.indexOf(signatureAnchor)
         assertTrue("源码里找不到函数声明：$signatureAnchor", start >= 0)
@@ -84,7 +84,7 @@ class UpdateDialogSourceScanTest {
         assertTrue("SettingsScreen.kt 应包含 UpdateAvailableDialog", settingsScreenText.contains("UpdateAvailableDialog("))
     }
 
-    // ---------------------------------------------------------------- / ：失败态做进对话框正文
+    // ---------------------------------------------------------------- C1 / C5：失败态做进对话框正文
 
     @Test
     fun `UpdateAvailableDialog 正文含地址与复制按钮 签名含 downloadFailed`() {
@@ -114,7 +114,7 @@ class UpdateDialogSourceScanTest {
         assertTrue("启动提示框接 onCopyUrl", appRootText.contains("onCopyUrl = { copyDownloadUrl("))
     }
 
-    // ---------------------------------------------------------------- ：token 换代只在 RETURN_HOME
+    // ---------------------------------------------------------------- F1：token 换代只在 RETURN_HOME
 
     @Test
     fun `AppRoot 清空成功的 token 换代恰好一次且在 RETURN_HOME 分支内`() {
@@ -137,7 +137,7 @@ class UpdateDialogSourceScanTest {
         )
     }
 
-    // ---------------------------------------------------------------- ：不再 Toast-only / 无旧私有函数
+    // ---------------------------------------------------------------- C4：不再 Toast-only / 无旧私有函数
 
     @Test
     fun `AppRoot 不含 Toast-only 失败出路与旧 openUpdateDownload`() {

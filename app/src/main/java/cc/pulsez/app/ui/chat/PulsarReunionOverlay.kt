@@ -311,7 +311,7 @@ private fun MiniPulsarIndicator(animate: Boolean) {
  * - reduceMotion：跳过急速逼近与强闪白，220ms 淡入纯白场与「进入聊天」按钮后同样停驻等待点击；
  * - 白场未定格且「进入聊天」未出现前右上角提供 ≥ 48dp「跳过」按钮，进入定格或退场后立即移除；
  * - 浮层展示期间通过内层 `BackHandler` 拦截系统返回，直接走同一退场完成重逢，不退出房间。
- * 依据：` WP-B、`ChatScreen.kt:973`、`AppRoot.kt:415`
+ * 依据：`ChatScreen.kt:973`、`AppRoot.kt:415`
  */
 @Composable
 fun PulsarReunionOverlay(

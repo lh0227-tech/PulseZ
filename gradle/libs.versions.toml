@@ -17,9 +17,9 @@ junit = "4.13.2"
 robolectric = "4.14.1"
 androidxTestCore = "1.6.1"
 androidxTestExtJunit = "1.2.1"
-# 识图：EXIF 方向读取。官方推荐用 AndroidX 版替代平台
+# v0.5 C13 识图：EXIF 方向读取。官方推荐用 AndroidX 版替代平台
 # android.media.ExifInterface（官方参考页原话：平台版 "has known issues on some versions"）。
-# 实测 R8 dex 增量为 77,744 B。
+# 依据：（实测 R8 dex +77,744 B）；。
 exifinterface = "1.4.2"
 
 [libraries]

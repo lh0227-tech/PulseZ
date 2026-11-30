@@ -14,29 +14,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 文案修复回归（纯 JVM，不碰 Android / Compose / Room）。
+ * v0.4.1 文案修复回归（纯 JVM，不碰 Android / Compose / Room）。
  *
- *
- * - 用户 反馈（首页「还没有人记得你」太冷、对女性用户不友好）；
- * - （逐条口径，本测试按该文件逐字锁定）；
- * -、。
+ * 依据：
+ * - 用户 2026-11-20 反馈（首页「还没有人记得你」太冷、对女性用户不友好）；
+ * - Lead 裁决 ``（逐条口径，本测试按该文件逐字锁定）；
+ * - `` §2/§3/§5、`` §2.3/§4.4/§5、`` 第八条。
  *
  * 覆盖范围：首页三状态 + 空态 + 角色卡、上下文溢出错误、回复失败占位、记忆分组、
  * 两处付费确认（去内部单位「片」）、设置四档值文案与行下说明。
- * 不在本测试内：Compose 页面里的静态字面量只能 grep （见）；
+ * 不在本测试内：Compose 页面里的静态字面量只能 grep 验收（见交付报告）；
  * 合规逐字稿（危机兜底 / 创作模式）由 `CreativeModeCopyTest`、`CrisisDetectorTest` 单独锁定，本修复不动。
  */
 class WarmCopyTest {
 
     companion object {
         /**
- * 禁用词（"模型""密钥""地址"是配置页允许的例外，不在此列）。
- *
- * 追加内部单位「片」：付费确认屏不许出现（ 三·）。
- */
+         * `` §3 禁用词（"模型""密钥""地址"是配置页允许的例外，不在此列）。
+         *
+         * v0.4.1 追加内部单位「片」：付费确认屏不许出现（`` 三·#8）。
+         */
         private val TECH_BANNED: List<String> = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "Embedding",
-            "记忆检索", "记忆系统", "关键词", "缓存", "片",
+            "记忆检索", "记忆系统", "关键词", "缓存", "片", "Baton", "baton",
         )
 
         /** 角色代词只允许 TA。 */
@@ -58,7 +58,7 @@ class WarmCopyTest {
             "我们",
         )
 
-        /** 本改过的全部用户可见文案（名称 → 文案），供批量断言。 */
+        /** 本工作包改过的全部用户可见文案（名称 → 文案），供批量断言。 */
         private fun allChangedCopy(): List<Pair<String, String>> = listOf(
             "首页·无角色" to HomeCopy.caption(false, 0).orEmpty(),
             "首页·0 记忆" to requireNotNull(HomeCopy.caption(true, 0)),
@@ -73,13 +73,20 @@ class WarmCopyTest {
             "导入页·付费确认" to importConsentText("¥128"),
             "设置·档位名 1" to WindowTierCopy.TIER_SAVE_MORE,
             "设置·档位名 2" to WindowTierCopy.TIER_SAVE,
-            "设置·档位名 3" to WindowTierCopy.TIER_DEFAULT,
-            "设置·档位名 4" to WindowTierCopy.TIER_MAX,
+            "设置·档位名 3" to WindowTierCopy.TIER_BALANCED,
+            "设置·档位名 4" to WindowTierCopy.TIER_DEFAULT,
+            "设置·档位名 5" to WindowTierCopy.TIER_LONG,
+            "设置·档位名 6" to WindowTierCopy.TIER_MAX,
             "设置·档位说明" to WindowTierCopy.DESCRIPTION,
+            "设置·归档安抚" to WindowTierCopy.ARCHIVE_HINT,
+            "单聊·记忆长度入口" to WindowTierCopy.THREAD_ENTRY_TITLE,
+            "单聊·跟随默认" to WindowTierCopy.FOLLOW_DEFAULT,
+            "单聊·跟随默认副文案" to WindowTierCopy.followDefaultSubtitle(128_000),
+            "单聊·弹层说明" to WindowTierCopy.THREAD_DIALOG_DESCRIPTION,
         )
     }
 
-    // ------------------------------------------------------- 首页三状态（§二）
+    // ------------------------------------------------------- 首页三状态（Lead 裁决 §二）
 
     @Test
     fun `home caption has exactly three states and hides itself without characters`() {
@@ -159,7 +166,7 @@ class WarmCopyTest {
 
     @Test
     fun `both fee confirmations drop the internal shard unit`() {
-        // 记忆面板（数字口径：只允许 字/条/时间/钱）。
+        // 记忆面板（ 数字口径：只允许 字/条/时间/钱）。
         assertEquals("整理成记忆大概 ¥1.20，继续吗？", MemoryCopy.consentText(1.2, 3))
         assertEquals("整理成记忆大概 ¥128，继续吗？", MemoryCopy.consentText(128.4, 20))
         assertFalse("记忆面板付费确认不能出现「片」", MemoryCopy.consentText(1.2, 3).contains("片"))
@@ -174,34 +181,50 @@ class WarmCopyTest {
 
     @Test
     fun `window tier labels answer how much instead of how cheap`() {
-        // 四档人话（档位名）：值文案回答「记多清楚」，不答成本词。
+        // 档位值文案：128k 为新默认，300k 改为「超长」，兼容老用户 32k「省得更多」。
         assertEquals("省得更多", WindowTierCopy.TIER_SAVE_MORE)
         assertEquals("省着用", WindowTierCopy.TIER_SAVE)
-        assertEquals("默认", WindowTierCopy.TIER_DEFAULT)
+        assertEquals("均衡", WindowTierCopy.TIER_BALANCED)
+        assertEquals("均衡（默认）", WindowTierCopy.TIER_DEFAULT)
+        assertEquals("超长", WindowTierCopy.TIER_LONG)
         assertEquals("极致", WindowTierCopy.TIER_MAX)
 
-        // 档位数值 → 值文案（当前设置行只循环 32k/64k/300k；非标准值按手填「极致」显示）。
+        // 全局设置档位数值 → 值文案（非标准值按「极致」显示）。
         assertEquals("省得更多", WindowTierCopy.label(32_000))
         assertEquals("省着用", WindowTierCopy.label(64_000))
-        assertEquals("默认", WindowTierCopy.label(300_000))
+        assertEquals("均衡（默认）", WindowTierCopy.label(128_000))
+        assertEquals("超长", WindowTierCopy.label(300_000))
         assertEquals("极致", WindowTierCopy.label(512_000))
+
+        // 单聊简标与「跟随默认」副文案。
+        assertEquals("省得更多", WindowTierCopy.shortLabel(32_000))
+        assertEquals("省着用", WindowTierCopy.shortLabel(64_000))
+        assertEquals("均衡", WindowTierCopy.shortLabel(128_000))
+        assertEquals("超长", WindowTierCopy.shortLabel(300_000))
+        assertEquals("极致", WindowTierCopy.shortLabel(512_000))
+        assertEquals("跟随默认", WindowTierCopy.threadOverrideBadge(null))
+        assertEquals("省着用", WindowTierCopy.threadOverrideBadge(64_000))
+        assertEquals("省得更多", WindowTierCopy.threadOverrideBadge(32_000))
+        assertEquals("当前全局：均衡", WindowTierCopy.followDefaultSubtitle(128_000))
+        assertEquals("发送下一句前会先把前面的对话整理归档，不会丢记忆。", WindowTierCopy.ARCHIVE_HINT)
 
         // 不再用「最省 / 省一点」这类成本词做值文案。
         val labels = listOf(
             WindowTierCopy.TIER_SAVE_MORE,
             WindowTierCopy.TIER_SAVE,
             WindowTierCopy.TIER_DEFAULT,
+            WindowTierCopy.TIER_LONG,
             WindowTierCopy.TIER_MAX,
         )
         assertFalse("值文案不能是「最省」", labels.contains("最省"))
         assertFalse("值文案不能是「省一点」", labels.contains("省一点"))
-        assertEquals("四档值文案不能重复", 4, labels.toSet().size)
+        assertEquals("五档值文案不能重复", 5, labels.toSet().size)
     }
 
     @Test
     fun `window tier description explains cost and says not changing is fine`() {
         assertEquals(
-            "点一下可切换「省得更多 / 省着用 / 默认」：档位越大，TA 越记得住最近的细节，每句也越贵。不改也行。",
+            "点一下可切换「省着用 / 均衡（默认） / 超长」：档位越大，TA 越记得住最近的细节，每句也越贵。不改也行。",
             WindowTierCopy.DESCRIPTION,
         )
         // 第八条三问：说清是什么（记得住细节）/ 代价（更贵）/ 不用会怎样（不改也行）。

@@ -7,45 +7,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 创作模式文案回归（纯 JVM，不碰 Android / Compose / Room）。
+ * v0.4 WP9b 创作模式文案回归（纯 JVM，不碰 Android / Compose / Room）。
  *
- *
- * -（文案内容，**逐字**）、 //（模式边界）；
- * -（说明页结构与反例）；
- * -（禁用词表）、（角色代词只用 TA）。
+ * 依据：
+ * 覆盖创作模式说明、角色代词、禁用词和模式边界。
  *
  * 为什么只测常量：Compose 页面里的字面量没法在纯 JVM 里反射收集（同 `CopyPolicyTest` 的做法）。
- * 所以 把用户可见文案收口到两个入口——[CreativeModeCopy]（设置行 + 首次说明）
+ * 所以 WP9b 把用户可见文案收口到两个入口——[CreativeModeCopy]（设置行 + 首次说明）
  * 与 [ChatViewModel.EXIT_CREATIVE_MODE_NOTICE]（出戏轻提示）——本测试只断言这两处。
  *
  * 边界：说明页**不含**热线号码（12356 只在真的出现风险信号时的危机兜底里，见 `CrisisDetector`，
- * 由 覆盖）；本测试反过来断言"说明里没有号码、但说了会给找人的方式"。
+ * 由 WP9a 覆盖）；本测试反过来断言"说明里没有号码、但说了会给找人的方式"。
  */
 class CreativeModeCopyTest {
 
     companion object {
-        /** 禁用词（"模型""密钥""地址"是允许的例外，这里也不该出现）。 */
+    /** 禁用词检查中不包含配置页允许的术语。 */
         private val TECH_BANNED: List<String> =
             listOf("token", "上下文", "窗口", "向量", "embedding", "缓存", "关键词", "记忆检索")
 
-        /** 角色代词只允许 TA。 */
+    /** 角色代词只使用 TA。 */
         private val PRONOUN_BANNED: List<String> = listOf("她", "他")
 
-        /** 产品/合规额外禁用：不做"成人/无限制"式暗示。 */
+    /** 不做"成人/无限制"式暗示。 */
         private val TONE_BANNED: List<String> = listOf("成人", "无限制", "我们", "系统检测")
 
-        /** 说明页不写号码（ 只给"能马上找到人的方式"）。 */
+    /** 说明页不写号码，只说明如何尽快找到帮助。 */
         private const val CRISIS_HOTLINE = "12356"
 
         /**
- * 说明每行的字数上限。
- *
- * 的三行说明实际是 21 / 32 / 17 字（第 2 句最长，32 字），
- * 这里给到 36 字的上限：既能拦住后续把说明写成长段落，又不用因为改个标点就红。
- */
+         * 说明每行的字数上限。
+         *
+     * 三行说明长度分别为 21 / 32 / 17 字（第 2 句最长，32 字），
+         * 这里给到 36 字的上限：既能拦住后续把说明写成长段落，又不用因为改个标点就红。
+         */
         private const val MAX_LINE_CHARS = 36
 
-        /** 本产出的全部用户可见文案（名称 → 文案），供批量断言禁用词。 */
+        /** 本工作包产出的全部用户可见文案（名称 → 文案），供批量断言禁用词。 */
         private fun allCopy(): List<Pair<String, String>> = listOf(
             "设置行标题" to CreativeModeCopy.SETTING_TITLE,
             "设置行说明" to CreativeModeCopy.SETTING_DESCRIPTION,
@@ -59,11 +57,11 @@ class CreativeModeCopyTest {
         )
     }
 
-    // ------------------------------------------------------------ 逐字文案
+    // ------------------------------------------------------------ 逐字定稿
 
     @Test
     fun copyIsVerbatimPerPlan() {
-        // 文案需与配置常量保持一致。
+        // 保持这里的文案与产品界面一致。
         assertEquals("创作模式", CreativeModeCopy.SETTING_TITLE)
         assertEquals("角色扮演、强冲突剧情或写长故事时打开：回复更长更入戏；平时闲聊不用开。", CreativeModeCopy.SETTING_DESCRIPTION)
         assertEquals("创作模式", CreativeModeCopy.DIALOG_TITLE)
@@ -113,14 +111,14 @@ class CreativeModeCopyTest {
 
     @Test
     fun introUsesTaAndSaysItWillNotBreakCharacter() {
-        // 第 1 句：TA 不出戏；代词必须是 TA。
+        // 第 1 句使用 TA，保持角色称呼一致。
         assertTrue("说明第 1 句要出现 TA", CreativeModeCopy.INTRO_LINE_1.contains("TA"))
         assertTrue("说明第 1 句要说明会一直在戏里", CreativeModeCopy.INTRO_LINE_1.contains("一直在戏里"))
     }
 
     @Test
     fun introExplainsTheOnlyInterruptionInPlainWordsWithoutHotline() {
-        //：第 3 句结构 = "只有在你可能伤到自己时，我会停一下，给你找人的方式"；
+        // 第 3 句只在用户可能伤害自己时打断，并说明如何找到帮助；
         // 说明页不放号码（号码留给危机兜底），也不写"承诺不伤害自己"这类无效契约。
         val line = CreativeModeCopy.INTRO_LINE_2
         assertTrue("要说明什么情况下会打断：$line", line.contains("伤害自己"))
@@ -141,7 +139,7 @@ class CreativeModeCopyTest {
                 line.length <= MAX_LINE_CHARS,
             )
         }
-        // 设置行说明是一行小字，比正文更短（"一句话能说完就别说两句"）。
+        // 设置行说明是一行小字，比正文更短。
         assertTrue(
             "设置行说明太长（${CreativeModeCopy.SETTING_DESCRIPTION.length} 字）",
             CreativeModeCopy.SETTING_DESCRIPTION.length <= MAX_LINE_CHARS,
@@ -150,7 +148,7 @@ class CreativeModeCopyTest {
 
     @Test
     fun exitNoticeIsPlainAndNeutral() {
-        // 出戏提示：说人话、不出现"模式/设置/已退出"这类系统腔；也不挽留。
+        // 出戏提示说人话，不使用系统腔，也不挽留。
         val notice = ChatViewModel.EXIT_CREATIVE_MODE_NOTICE
         assertEquals("回到平常聊天了。", notice)
         assertFalse("出戏提示不该出现'模式'：$notice", notice.contains("模式"))

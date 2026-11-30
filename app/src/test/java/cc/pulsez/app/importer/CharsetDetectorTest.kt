@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * 编码判定：BOM → 严格 UTF-8 → GB18030 → UTF-8 替换字符版。
- *。
+ * 见 。
  */
 class CharsetDetectorTest {
 
@@ -35,7 +35,7 @@ class CharsetDetectorTest {
 
     @Test
     fun `GB18030 中文能解出`() {
-        // 用 GB18030 编码字节构造；"你"的 E3 是非法 UTF-8，不会被误判成 UTF-8。
+        // 用 GB18030 编码字节构造；"你"的 C4 E3 是非法 UTF-8，不会被误判成 UTF-8。
         val text = "你叫阿淮，说话慢。"
         val bytes = text.toByteArray(Charset.forName("GB18030"))
         val result = CharsetDetector.decode(bytes)

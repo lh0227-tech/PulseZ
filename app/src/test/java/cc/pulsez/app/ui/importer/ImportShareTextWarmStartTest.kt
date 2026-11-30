@@ -26,13 +26,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 分享入口「按文本去重」的行为测试。
+ * 分享入口「按文本去重」的行为测试（v0.5.6 Q55-02，`` §1）。
  *
  * ## 这个测试证明什么
- * 有两层：① `AppRoot` 事件流把温启动的不同文本送到导入页（接线由
+ * Q55-02 有两层：① `AppRoot` 事件流把温启动的不同文本送到导入页（接线由
  * `ShareEventWiringSourceScanTest` / `ShareConsumptionTest` 锁）；② `ImportViewModel.onShareText`
  * 的第二道去重**不能再是一个实例级布尔值**——旧实现 `shareConsumed=true` 后直接 return，
- * 同一 Activity/同一 VM 上第二条**不同**文本会被静默丢掉（的第二层）。
+ * 同一 Activity/同一 VM 上第二条**不同**文本会被静默丢掉（第三方报告点名的第二层）。
  * 现在按**文本内容**比较：同一份文本不重复识别，不同文本照常识别。
  *
  * 这与 `ImportInspectEntryTest`「分享入口二次调用只识别一次」不冲突：那条用例两次传的是
@@ -45,7 +45,7 @@ import org.robolectric.annotation.Config
  *
  * **未覆盖**：真正的 `MainActivity.onNewIntent` → `StateFlow` → Compose 重组 → 压栈/注入这条
  * Android/Compose 端到端链路在这里跑不到（本仓库无 Compose UI 测试基建），由源码扫描锁接线；
- * 真机双 Activity 并存与温启动分享路由仍 UNCOVERED（已标注）。
+ * 真机双 Activity 并存与温启动分享路由仍 UNCOVERED（交付说明已标注）。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -115,7 +115,7 @@ class ImportShareTextWarmStartTest {
         assertEquals(listOf(Source.SHARE), recorder.inspectSources)
     }
 
-    // ---------------------------------------------------------------- 温启动不同文本
+    // ---------------------------------------------------------------- 温启动不同文本（Q55-02）
 
     @Test
     fun `同一 VM 上第二条不同文本照常识别（温启动事件流第二层）`() = vmTest {
@@ -130,7 +130,7 @@ class ImportShareTextWarmStartTest {
         vm.onShareText("第二份分享文本")
         advanceUntilIdle()
 
-        assertEquals("不同文本必须再次识别", 2, recorder.inspectCalls)
+        assertEquals("不同文本必须再次识别（Q55-02）", 2, recorder.inspectCalls)
         assertEquals(
             listOf(Source.SHARE, Source.SHARE),
             recorder.inspectSources,

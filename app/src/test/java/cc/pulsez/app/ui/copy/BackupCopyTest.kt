@@ -11,18 +11,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 备份相关文案回归测试。
+ * 备份相关文案回归（v0.5.2，brief §5.3.7 / §5.6.2-7）。
  *
  * 纯 JVM。三件事：
  * 1. 常量/函数**逐字**可测（导出五种回执、备份两态、孤儿跳过）；
  * 2. 数字**全部由常量运行期拼**：测试期望用 [BackupCopy.formatCount] + `BackupParser` 常量，
- * 不硬编码千分位；源码扫描 `BackupCopy.kt` 无第二份数字字面；
+ *    不硬编码千分位；源码扫描 `BackupCopy.kt` 无第二份数字字面；
  * 3. 文案纪律：禁词/角色代词 TA/确定性表述（不出现「可能恢复不了」）。
  */
 class BackupCopyTest {
 
     private companion object {
-        /** 禁用词（同 `CopyPolicyTest` 口径）。 */
+        /** `` §3 禁用词（同 `CopyPolicyTest` 口径）。 */
         val TECH_BANNED: List<String> = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "缓存", "关键词", "记忆检索",
             "亲", "小可爱", "您好",
@@ -35,7 +35,7 @@ class BackupCopyTest {
         val BACKUP_COPY_SOURCE: File = File("src/main/java/cc/pulsez/app/ui/copy/BackupCopy.kt")
         val BACKUP_PARSER_SOURCE: File = File("src/main/java/cc/pulsez/app/importer/BackupParser.kt")
 
-        /** 设置页源码：证明「导出备份」行用常量、不再硬编码 `JSON`。 */
+        /** 设置页源码：证明「导出备份」行用常量、不再硬编码 `JSON`（v0.5.4 F08）。 */
         val SETTINGS_SCREEN_SOURCE: File =
             File("src/main/java/cc/pulsez/app/ui/settings/SettingsScreen.kt")
 
@@ -75,7 +75,7 @@ class BackupCopyTest {
         assertEquals("没读到这个文件。换一个再试？", BackupCopy.READ_FILE_FAILED)
     }
 
-    // ---------------------------------------------------------------- 设置页入口
+    // ---------------------------------------------------------------- 设置页入口（v0.5.4 F08）
 
     @Test
     fun `设置页导出备份行 文案逐字且覆盖三问`() {
@@ -94,7 +94,7 @@ class BackupCopyTest {
         // 不用会怎样：不导出也能用，只是这些带不走。
         assertTrue("必须回答「不导出也能用」：$text", text.contains("不导出也能用"))
         assertTrue("必须回答不导出的后果「带不走」：$text", text.contains("带不走"))
-        // 范围排除项与导出回执 [EXPORT_SUCCESS] / 协议 同口径，逐项断言防再次漏项。
+        // 范围排除项与导出回执 [EXPORT_SUCCESS] / 协议 §4 同口径，逐项断言防再次漏项。
         listOf("图片本体和头像", "用量和花费", "服务商配置").forEach { excluded ->
             assertTrue("范围排除项必须与导出回执同口径，缺「$excluded」：$text", text.contains(excluded))
         }
@@ -109,7 +109,7 @@ class BackupCopyTest {
             "行下说明必须来自 BackupCopy.SETTINGS_DESCRIPTION",
             source.contains("BackupCopy.SETTINGS_DESCRIPTION"),
         )
-        assertFalse("设置页不得再硬编码「JSON」技术缩写", source.contains("\"JSON\""))
+        assertFalse("设置页不得再硬编码「JSON」技术缩写（F08）", source.contains("\"JSON\""))
         assertFalse(
             "「导出备份」标题只许在 BackupCopy 里定义一处（防两处文案分叉）",
             source.contains("\"导出备份\""),

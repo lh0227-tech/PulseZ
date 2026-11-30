@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
  *
  * **独立文件**（`pulsez_import`，不与 `pulsez_settings` 共用）：导入偏好是「上一次导入在哪、
  * 整理到第几片」这类过程状态，和用户设置的生命周期/清理时机不同；混在一个文件里以后任何一边
- * 清空/迁移都可能误伤另一边。依据（`ImportPrefs` 独立 DataStore）。
+ * 清空/迁移都可能误伤另一边。依据：（`ImportPrefs` 独立 DataStore）。
  */
 private val Context.importPrefsStore by preferencesDataStore(name = "pulsez_import")
 
@@ -39,12 +39,12 @@ data class LastImport(
 )
 
 /**
- * 记忆整理的续跑进度（「整理续跑：重跑只处理未完成分片，不重复记账」）。
+ * 记忆整理的续跑进度。
  *
- * ## 为什么是「分片索引集合」而不是「已尝试片数」
+ * ## 为什么按分片索引记录进度
  * 旧口径按「已尝试」推进：失败片也计入 done，于是「全部片都尝试过」就清空进度；但失败片让
  * 「已整理」标记写不下去，下次点「整理往事」只能从第 0 片重跑——**已经成功的片会再次调用模型、
- * 再次记账**，违反 ` 「不重复收费」。改成索引集合后：
+ * 再次记账。改成索引集合后：
  * - [doneShards] 中的分片**绝不会**再调用模型（续跑直接跳过）；
  * - [failedShards] 中的分片保留在断点里，下次续跑优先重试；
  * - 只有全部分片都进 [doneShards] 才算整段完成（由调用方清进度 + 写「已整理」标记）。
@@ -73,12 +73,12 @@ data class Consolidation(
 }
 
 /**
- * 导入偏好的读写。全部离线，Robolectric 可测；不涉及 API Key / 正文。
+ * 导入偏好的读写。全部离线，不涉及 API Key 或正文。
  *
- * 只存「过程状态」，不存任何聊天正文、标题、ZIP 原文（隐私收敛）。
- * 依据（`lastImport` / `consolidation`）、§6（续导指纹、整理续跑）。
+ * 只存过程状态，不存聊天正文、标题或 ZIP 原文。
+ * 保存 `lastImport` 与 `consolidation` 两类状态。
  *
- * 键名是**稳定契约**（导入 UI）与 （记忆整理）跨版本读同一份文件，不要改名。
+ * 键名是**稳定契约**：导入页与记忆整理共用同一份文件，不要改名。
  */
 class ImportPrefs(context: Context) {
 
@@ -128,7 +128,7 @@ class ImportPrefs(context: Context) {
      * 清掉上次导入指纹——**只在该指纹属于 [characterId] 时清**。
      *
      * 为什么带条件：撤销的是「这次新建的 TA」；如果期间又导入了另一份 ZIP，指纹已经换成新 TA，
-     * 撤销旧 TA 不能误清新 TA 的续导线索（不动用户已有数据）。
+     * 撤销旧 TA 不能误清新 TA 的续导线索（ 3：不动用户已有数据）。
      */
     suspend fun clearLastImport(characterId: String) {
         store.edit { prefs ->
@@ -154,7 +154,7 @@ class ImportPrefs(context: Context) {
     }
 
     /**
-     * 记下整理进度（每片后写一次；分片数由调用方按 40k token 预算算好）。
+     * 记下整理进度（每片后写一次；分片数由调用方按预算计算）。
      *
      * 写入是**整体覆盖**：进度是本机过程状态，没有合并语义；写失败（DataStore 抖动）由调用方
      * `runCatching` 兜住，不能中断已经花钱的整理。
@@ -188,7 +188,7 @@ class ImportPrefs(context: Context) {
     }
 
     /**
-     * 已经「整段整理完」的 thread 集合（` 「不重复收费」、§6「整理续跑」）。
+     * 已经完成整段整理的 thread 集合。
      *
      * 为什么需要这个标记：[clearConsolidation] 只在整段跑完时清分片进度；而导入往事
      * （`batonReason="IMPORT"` 的 SEALED 段）永不删除，光看「有没有导入段」会让记忆面板
@@ -233,9 +233,8 @@ class ImportPrefs(context: Context) {
      * 清空本文件里的全部导入偏好（含「已整理」标记：`clear()` 清全部键）。
      *
      * 正常 App 流程不要用（会丢「继续上次导入」线索）；**唯一例外是「清空所有数据」**——
-     * 用户在设置里主动清空全部数据时，导入偏好必须一起清掉（v0.5.2，
-     * `上次导入的线索、整理进度、「已整理」标记都属于用户的
-     * 「会删」清单）。这是该方法的**唯一允许的生产调用**。
+     * 用户在设置里主动清空全部数据时，导入线索、整理进度和「已整理」标记也必须一起清掉。
+     * 这是该方法的**唯一允许的生产调用**。
      *
      * 另外给单元测试在 `@Before` 里复位用（Robolectric 同一进程内 DataStore 按文件名是单例，
      * 用例间共享同一份文件，参照 `SettingsStoreTest` 用 `SettingsStore.update { it.clear() }` 复位）。
@@ -244,7 +243,7 @@ class ImportPrefs(context: Context) {
         store.edit { it.clear() }
     }
 
-    /** 稳定键名（跨版本契约 都读这一份）。*/
+     /** 稳定键名；导入与记忆整理共用。 */
     private object Keys {
         val LAST_IMPORT_ZIP_NAME = stringPreferencesKey("last_import_zip_name")
         val LAST_IMPORT_ZIP_SIZE = longPreferencesKey("last_import_zip_size")
@@ -252,10 +251,10 @@ class ImportPrefs(context: Context) {
         val LAST_IMPORT_IMPORTED_AT = longPreferencesKey("last_import_imported_at")
 
         /**
-         * 整理续跑进度的稳定编码（单键；v0.4 尚未发布，无历史键迁移负担）。
+          * 整理续跑进度的稳定编码（单键）。
          *
          * 旧实现是 3 个键（thread_id / shard_done / total_shards），口径是「已尝试片数」，
-         * 无法表达「哪些片成功、哪些片失败」→ 失败片无法精确续跑（review）。本键替换旧三键。
+          * 无法表达哪些分片成功或失败，因而无法精确续跑。本键替换旧三键。
          */
         val CONSOLIDATION_STATE = stringPreferencesKey("consolidation_state")
         val CONSOLIDATED_THREADS = stringSetPreferencesKey("consolidated_threads")
@@ -274,8 +273,7 @@ internal const val CONSOLIDATION_ENCODING_VERSION: String = "v1"
 /**
  * 分片索引的合理上限（防御脏数据/溢出）。
  *
- * 40000 token/片 × 100000 片 = 40 亿 token，远超「ZIP ≤300 MiB」能容纳的对话量
- * （` 限额）；超过这个数的编码一律当成脏数据丢弃。
+ * 超过这个上限的编码一律视为脏数据并丢弃。
  */
 internal const val MAX_CONSOLIDATION_SHARDS: Int = 100_000
 
@@ -287,8 +285,6 @@ internal const val MAX_CONSOLIDATION_SHARDS: Int = 100_000
  * - 越界索引（`<0` 或 `>=total`）不写出；[Consolidation.failedShards] 与 done 重叠的也不写出；
  * - `threadId` 放在**最后**并用 `split(limit = 5)` 解析，即使将来 id 里出现 `|` 也不会截断。
  *
- * 依据 「进度不要只存已尝试片数，改成已成功片索引集合」；
- * 「整理续跑：重跑只处理未完成分片，不重复记账」。
  */
 internal fun encodeConsolidation(state: Consolidation): String {
     val done = state.doneShards
@@ -305,7 +301,7 @@ internal fun encodeConsolidation(state: Consolidation): String {
 /**
  * [encodeConsolidation] 的逆函数；**解不出/脏数据一律返回 null**（当没有断点）。
  *
- * 容错口径（review 要求「含脏数据/空集/total 边界」）：
+ * 容错规则：
  * - null / 空串 / 版本不符 / 字段数不对 → null；
  * - total 非整数、`<=0`、`> [MAX_CONSOLIDATION_SHARDS]` → null；
  * - threadId 为空 → null；
@@ -344,16 +340,16 @@ private fun parseShardIndexes(csv: String, total: Int): Set<Int> {
 }
 
 /**
- * 一次整理是否「整段跑完」——只有这种情况才写「已整理」标记。
+ * 一次整理是否整段跑完；只有这种情况才写「已整理」标记。
  *
  * - `cancelled`：用户点停，保留断点，下次续跑（§6「整理续跑」）；
  * - `failed > 0`：本次有分片没拿到模型结果，断点已保留（失败片在 [Consolidation.failedShards]）；
- * - `shardsTotal == 0`：范围内没有可整理的内容 → **不标记**（建议）。
+ * - `shardsTotal == 0`：范围内没有可整理的内容 → **不标记**。
  *   标成「已整理」会藏掉记忆面板的入口，而面板路径只支持 90 天；全部早于 90 天的档案
  *   就再也没有入口整理全部范围。调用方会回退到 ALL 再试一次，仍 0 时给「没有可整理的旧事」提示；
  * - `shardsDone < shardsTotal`：没跑完整段（取消之外理论上不发生，兜底不给标记）。
  *
- * 依据 要求「只有 `!cancelled && failed == 0 && done == total` 才 mark」。
+ * 只有未取消、没有失败分片且全部分片完成时，才写入「已整理」标记。
  */
 internal fun ConsolidateResult.isFullyConsolidated(): Boolean =
     !cancelled && failed == 0 && shardsTotal > 0 && shardsDone >= shardsTotal

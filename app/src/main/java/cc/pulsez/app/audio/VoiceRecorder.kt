@@ -21,17 +21,11 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /**
- * 语音输入的录音参数与时长上限（v0.5.1 基建层）。
+ * 语音输入的录音参数与时长上限。
  *
- * 依据：
- * - ASR 只收 16-bit PCM WAV 或 Ogg Opus，
- *   单次上限 8 MiB、120 秒，非流式；
- * - 官方 demo 与 Android 等价实现都用 16000 Hz、单声道、
- *   ENCODING_PCM_16BIT、`AudioRecord`，录完拼 44 字节 WAV 头；
- * - 按住说话建议 60 秒自停（API 硬上限 120 秒，
- *   依据 https://api-docs.deepseek.com/zh-cn/guides/asr）；
- * - 官方参考实现 `MAX_SECONDS = 120`：
- *   https://github.com/deepseek-ai/chat-demo/blob/main/src/services/speech/recorder.ts
+ * DeepSeek 的官方 ASR 指南规定单次音频时长上限为 120 秒；应用将按住录音限制为 60 秒。
+ * 参考实现：https://github.com/deepseek-ai/chat-demo/blob/main/src/services/speech/recorder.ts
+ * 指南：https://api-docs.deepseek.com/zh-cn/guides/asr
  */
 object VoiceRecorderConfig {
 
@@ -50,7 +44,7 @@ object VoiceRecorderConfig {
     /**
      * 自限 60 秒：到点自动停并转写。
      *
-     * 60 秒是产品口径（建议值），比 API 硬上限 120 秒更短：
+     * 60 秒是产品口径（ 建议值），比 API 硬上限 120 秒更短：
      * 转写费用按时长计，且一次说 60 秒已经远超普通一句话。
      */
     const val MAX_RECORD_MS: Long = 60_000L
@@ -65,7 +59,7 @@ object VoiceRecorderConfig {
      */
     const val MIN_RECORD_MS: Long = 500L
 
-    /** 单次上传文件硬上限 8 MiB（与 `net/AsrClient` 的前置拒绝同口径）。*/
+    /** 单次上传文件硬上限 8 MiB（与 `net/AsrClient` 的前置拒绝同口径）。 */
     const val MAX_FILE_BYTES: Long = 8L * 1024L * 1024L
 }
 
@@ -277,7 +271,7 @@ interface VoiceRecorder {
  *
  * ## 参数
  * `MediaRecorder.AudioSource.VOICE_RECOGNITION`、16000 Hz、`CHANNEL_IN_MONO`、
- * `ENCODING_PCM_16BIT`（与 的最小方案一致）。
+ * `ENCODING_PCM_16BIT`（与  的最小方案一致）。
  *
  * ## 官方 API 依据
  * - `AudioRecord.getMinBufferSize(int, int, int)`：返回最小缓冲区字节数；

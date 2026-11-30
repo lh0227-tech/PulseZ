@@ -39,7 +39,7 @@ import java.util.UUID
  * 数据来源全部是真库：`thread`（kind=GROUP）+ `thread_member` + `message.speakerCharacterId`；
  * 选人与生成本地/远端由 [GroupChatEngine] 承担（纯逻辑，端口实现见 `data/group/GroupPortsImpl.kt`）。
  *
- * 关键约定（逐条对应）：
+ * 关键约定（逐条对应 、）：
  * - 一条用户消息**默认只 1 人主回**：`allowSecondResponder = false`；引擎本身默认也只出 1 人；
  * - **@ 点名**：发送时用纯函数 [MentionParser] 本地解析（0 次模型调用），把 addressedIds 交给引擎。
  *   被 @ 者必回、不换人；同时 @ 两人时第 2 人只给 ≤20 字短反应；`@所有人` 不广播；
@@ -49,8 +49,8 @@ import java.util.UUID
  *   唯一例外是 `Passed(mentionMissed=true)`：被 @ 者重试后仍沉默，必须可见可重试；
  * - 每条 AI 回复单独落库并写 `speakerCharacterId`，一条消息只属于一个发言人；
  * - 轮换账本（`lastSpeakers` / `silentTurns`）每轮结束写 DataStore，加载时优先恢复，
- *   再从历史兜底重建（缺陷 最近 3 条 AI 回复仍只放内存，下一轮后可重建）；
- * - 发送前检查日/月花费上限，到顶不发请求并给可操作提示（缺陷）；
+ *   再从历史兜底重建（缺陷 D4；最近 3 条 AI 回复仍只放内存，下一轮后可重建）；
+ * - 发送前检查日/月花费上限，到顶不发请求并给可操作提示（缺陷 D5）；
  * - 每轮主回成功后在后台（[onTurnLanded]）补两件事，均**不阻塞 UI、失败静默**：
  *   写一条群共享检索块（`ChatEngine.indexTurn`，`embed = false`），以及按 8 轮/3k token 节奏
  *   对主回角色做一次「各自记忆」增量抽取（输入只含用户与它自己的话，写入 ownerId = 它，
@@ -79,10 +79,10 @@ class GroupChatViewModel(
     /** 当前群成员（按 ordinal），带引擎用的 [GroupMember.silentTurns]。 */
     private var members: List<GroupMember> = emptyList()
 
-    /** 最近若干轮的主回角色 id，**新→旧**（step 3）。*/
+    /** 最近若干轮的主回角色 id，**新→旧**（ step 3）。 */
     private var lastSpeakers: List<String> = emptyList()
 
-    /** 最近 3 条 AI 回复正文，旧→新（去重）。*/
+    /** 最近 3 条 AI 回复正文，旧→新（ 去重）。 */
     private var recentAiReplies: List<String> = emptyList()
 
     /** 主回失败后待重试的记录：UI messageId → 原始用户消息（重跑同一轮）。 */
@@ -102,7 +102,7 @@ class GroupChatViewModel(
     private var job: Job? = null
 
     /**
-     * 本 ViewModel 创建时的清空代际（v0.5.4）：`AppContainer.wipeEpoch` 一旦变大 =
+     * 本 ViewModel 创建时的清空代际（v0.5.4 F02）：`AppContainer.wipeEpoch` 一旦变大 =
      * 用户在本 VM 存活期间**开始执行**清空所有数据（代际在进入 clearAll 前自增）→
      * 取消在途生成（[init] 订阅），迟到写入按代际丢弃。
      *
@@ -112,25 +112,25 @@ class GroupChatViewModel(
     private val wipeEpochAtCreation: Long = container.wipeEpoch.value
 
     /**
-     * 当前这一轮开始时的清空代际（v0.5.4）。[send] / [retry] 在同步段写入，
+     * 当前这一轮开始时的清空代际（v0.5.4 F02）。[send] / [retry] 在同步段写入，
      * 落库/索引/账本/记忆写之前调用 [wipedDuringTurn] 比对。
      *
      * 为什么不在各写点现取代际：现取到的是「当前」值，检测不出「本轮开始 → 落库之间」的清空。
      */
     private var turnWipeEpoch: Long = wipeEpochAtCreation
 
-    /** 本轮开始后是否发生过「清空所有数据」（v0.5.4）。*/
+    /** 本轮开始后是否发生过「清空所有数据」（v0.5.4 F02）。 */
     private fun wipedDuringTurn(): Boolean = container.wipeEpoch.value != turnWipeEpoch
 
     private data class FailedMain(
         val userText: String,
         val characterId: String,
-        /** 原始那轮用户点过 TA 的名：重试成功后仍要显示「点了 TA 的名」。*/
+        /** 原始那轮用户点过 TA 的名：重试成功后仍要显示「点了 TA 的名」。 */
         val addressed: Boolean = false,
     )
 
     init {
-        // v0.5.4 清空代际一变就取消在途生成（清空前发起的群聊回复不得在清空后落库）。
+        // v0.5.4 F02：清空代际一变就取消在途生成（清空前发起的群聊回复不得在清空后落库）。
         // 本 VM 是 Activity 级、按 thread 缓存，清空后不一定立刻 onCleared，所以必须主动停。
         viewModelScope.launch {
             container.wipeEpoch.collect { epoch ->
@@ -140,7 +140,7 @@ class GroupChatViewModel(
     }
 
     /**
-     * 清空**开始执行**后收口本 VM 的在途生成（v0.5.4 代际在清空进入执行时自增，
+     * 清空**开始执行**后收口本 VM 的在途生成（v0.5.4 F02；代际在清空进入执行时自增，
      * 见 `AppContainer.notifyUserDataWiped` 与 `AppRoot.runClear`）。
      *
      * 只取消生成轮次并清「正在写」标记：清空会删库，正在跑的回复没有可写的父群；界面由
@@ -251,7 +251,7 @@ class GroupChatViewModel(
                     ?.filter { it.isNotBlank() }
                     .orEmpty(),
                 ordinal = row.ordinal,
-                // chattyScore：角色表暂无"话多程度"字段，用 的默认 0.5
+                // chattyScore：角色表暂无"话多程度"字段，用  的默认 0.5
                 chattyScore = DEFAULT_CHATTY_SCORE,
             )
         }
@@ -299,7 +299,7 @@ class GroupChatViewModel(
     }
 
     /**
-     * 从 DataStore 恢复轮换账本（缺陷）。
+     * 从 DataStore 恢复轮换账本（缺陷 D4）。
      *
      * 存过就用存过的：失败、`[PASS]` 这些不落库的轮次只存在于账本里，历史重建看不到。
      * 没存过 / 读取失败（静默）时由 [ChatRepository.groupLedgerFallback] 对已存历史做 SQL 聚合，
@@ -356,20 +356,20 @@ class GroupChatViewModel(
             error = null,
             typingSpeakerName = null,
         )
-        // v0.5.4 这一轮的起点代际（必须在发起处取，见 [turnWipeEpoch] 注释）。
+        // v0.5.4 F02：这一轮的起点代际（必须在发起处取，见 [turnWipeEpoch] 注释）。
         turnWipeEpoch = container.wipeEpoch.value
         job = viewModelScope.launch {
             try {
-                // 0) 花费上限（缺陷）：到顶就不发起请求，输入框内容原样留在输入框里。
+                // 0) 花费上限（缺陷 D5）：到顶就不发起请求，输入框内容原样留在输入框里。
                 //    上限改完立即生效：每次发送都重新读当前设置与当前记账快照，不缓存。
                 usageLimitMessage()?.let { message ->
                     _state.value = _state.value.copy(streaming = false, error = message)
                     return@launch
                 }
-                // v0.5.4 花费检查是挂起点，期间可能已清空 → 整轮不发（不落用户消息）。
+                // v0.5.4 F02：花费检查是挂起点，期间可能已清空 → 整轮不发（不落用户消息）。
                 if (wipedDuringTurn()) return@launch
                 _state.value = _state.value.copy(input = "")
-                // 1) 先落用户消息（speaker = null 步骤 1）
+                // 1) 先落用户消息（speaker = null， 步骤 1）
                 val userMessage = chat.append(
                     threadId = threadId,
                     segmentId = segmentId,
@@ -433,11 +433,11 @@ class GroupChatViewModel(
             return
         }
         _state.value = _state.value.copy(streaming = true, error = null, typingSpeakerName = null)
-        // v0.5.4 重试同样是「新的一轮」，起点代际重新取。
+        // v0.5.4 F02：重试同样是「新的一轮」，起点代际重新取。
         turnWipeEpoch = container.wipeEpoch.value
         job = viewModelScope.launch {
             try {
-                // 重试也是一次真实请求：同样受日/月上限约束（缺陷）
+                // 重试也是一次真实请求：同样受日/月上限约束（缺陷 D5）
                 usageLimitMessage()?.let { message ->
                     _state.value = _state.value.copy(streaming = false, error = message)
                     return@launch
@@ -457,7 +457,7 @@ class GroupChatViewModel(
                         lockedSpeakerId = pending.characterId,
                     )
                 }
-                // v0.5.4 生成期间可能已清空 → 不落库、不改 UI、不补索引/记忆。
+                // v0.5.4 F02：生成期间可能已清空 → 不落库、不改 UI、不补索引/记忆。
                 if (wipedDuringTurn()) return@launch
                 val spoken = turn.results.filterIsInstance<GroupTurnResult.Spoken>().firstOrNull()
                 if (spoken != null) {
@@ -545,7 +545,7 @@ class GroupChatViewModel(
             history = RoomGroupHistoryPort(chat, container.characters),
             memory = RoomGroupMemoryPort(container),
             reply = LlmGroupReplyPort(container) { member ->
-                // 引擎不提前暴露选人计划：从生成端口拿"当前是谁在写"（只显示一个）
+                // 引擎不提前暴露选人计划：从生成端口拿"当前是谁在写"（ 只显示一个）
                 _state.value = _state.value.copy(
                     typingSpeakerName = member.name.ifBlank { member.characterId },
                 )
@@ -559,7 +559,7 @@ class GroupChatViewModel(
             lockedSpeakerId = lockedSpeakerId,
             lastSpeakers = lastSpeakers,
             recentAiReplies = recentAiReplies,
-            // 默认只 1 人主回（紧凑模式）；「多陪一句」开关 v0.2 未做入口。
+            // 默认只 1 人主回（ 紧凑模式）；「多陪一句」开关 v0.2 未做入口。
             // 点名两人时不看这个开关：第 2 个被 @ 者固定给一条短反应
             allowSecondResponder = false,
         )
@@ -571,7 +571,7 @@ class GroupChatViewModel(
         userText: String,
         addressedIds: Set<String> = emptySet(),
     ) {
-        // v0.5.4 生成期间发生过清空 → 这一轮结果整份丢弃（不落库、不改 UI、不结算账本）。
+        // v0.5.4 F02：生成期间发生过清空 → 这一轮结果整份丢弃（不落库、不改 UI、不结算账本）。
         if (wipedDuringTurn()) return
         val plan = turn.plan
         if (plan == null) {
@@ -587,10 +587,10 @@ class GroupChatViewModel(
             for (result in turn.results) {
                 when (result) {
                     is GroupTurnResult.Spoken -> {
-                        // v0.5.4 多轮生成会跨挂起点，每条落库前再比对一次（清空后不写孤儿消息）。
+                        // v0.5.4 F02：多轮生成会跨挂起点，每条落库前再比对一次（清空后不写孤儿消息）。
                         if (wipedDuringTurn()) return
                         val isMain = result.characterId == plan.primary.characterId
-                        // 群聊也必须先过危机兜底再落库/上屏
+                        // 群聊也必须先过危机兜底再落库/上屏（质检 A1）
                         val text = if (isMain) {
                             CrisisReplyGuard.guard(result.text, recentUserMessages, creativeMode)
                         } else {
@@ -613,7 +613,7 @@ class GroupChatViewModel(
                                 speakerId = result.characterId,
                                 speakerName = result.name.ifBlank { "TA" },
                                 kind = if (isMain) GroupMessageKind.MAIN else GroupMessageKind.REACTION,
-                                // 「被叫到」标记属于**被 @ 的人**，不是属于主回。
+                                // F4 / 「被叫到」标记属于**被 @ 的人**，不是属于主回。
                                 // 同时 @ 两人时第 2 人只有一条 ≤20 字短反应，TA 也是被用户点名叫到的，
                                 // 必须和主回一样带 addressed=true；未被 @ 的人一律不带。
                                 addressed = isAddressedReply(result.characterId, addressedIds),
@@ -684,7 +684,7 @@ class GroupChatViewModel(
                 onTurnLanded(primaryId, userText, mainReplyText.orEmpty())
             }
         }
-        // 账本结算放在所有分支之后：主回成功 / 失败 / [PASS] 都算这一轮结束
+        // 账本结算放在所有分支之后：主回成功 / 失败 / [PASS] 都算这一轮结束（质检 B2）
         applyLedger(turn.plan, turn.results)
     }
 
@@ -695,7 +695,7 @@ class GroupChatViewModel(
      *
      * 1. **检索块**：把「用户消息 + 主回」写成群 thread 的 chunk，新群从第二轮起就能被关键词
      *    召回（此前群聊完全不写 chunk，召回永远为空）。`chunk` 表没有 characterId 维度
-     *    （未改检索块 schema），所以按群共享历史写—— 允许成员共享历史；
+     *    （ 未改检索块 schema），所以按群共享历史写—— 允许成员共享历史；
      *    `embed = false`：群召回只走关键词倒排，不做 embedding（省一次调用）。
      * 2. **各自记忆**：每 [MEMORY_EXTRACT_EVERY_ROUNDS] 轮或累计
      *    [MEMORY_EXTRACT_TOKEN_BUDGET] token，对**主回角色**做一次轻量增量抽取
@@ -705,12 +705,12 @@ class GroupChatViewModel(
      */
     private fun onTurnLanded(primaryId: String, userText: String, replyText: String) {
         if (replyText.isBlank()) return
-        // v0.5.4 清空后不再补检索块/记忆（否则给已删群写孤儿索引、往已清空的库写记忆）。
+        // v0.5.4 F02：清空后不再补检索块/记忆（否则给已删群写孤儿索引、往已清空的库写记忆）。
         if (wipedDuringTurn()) return
-        // v0.5.5 （群聊同类）：把**这一刻**的代际固定成局部值贯穿进后台协程与 ChatEngine。
+        // v0.5.5 Q54-03（群聊同类）：把**这一刻**的代际固定成局部值贯穿进后台协程与 ChatEngine。
         // 不能到协程里再读 `turnWipeEpoch`：它是 var，下一轮 send/retry 会改写；也不能让引擎
         // 内部现取当前代际——那样「VM 检查通过 → 引擎真正写 chunk」之间的清空会被漏掉，
-        // 旧群的正文就会被写成已清空库里的 chunk（与 1:1 的 同一窗口）。
+        // 旧群的正文就会被写成已清空库里的 chunk（与 1:1 的 Q54-03 同一窗口）。
         val landedWipeEpoch = turnWipeEpoch
         roundsSinceMemoryExtract++
         tokensSinceMemoryExtract += TokenEstimator.estimate(userText) + TokenEstimator.estimate(replyText)
@@ -722,7 +722,7 @@ class GroupChatViewModel(
         }
         // 用应用级作用域：切页/锁屏不打断，且不占用 UI 协程（「全程不阻塞发送」）
         container.appScope.launch {
-            // v0.5.4 到协程真正开始之间可能刚被清空，再比对一次（与 1:1 同一写法）。
+            // v0.5.4 F02：到协程真正开始之间可能刚被清空，再比对一次（与 1:1 同一写法）。
             if (wipedDuringTurn()) return@launch
             runCatching {
                 container.engine.indexTurn(
@@ -731,7 +731,7 @@ class GroupChatViewModel(
                     userText = userText,
                     assistantText = replyText,
                     embed = false,
-                    // v0.5.5 把本轮捕获的同一份代际交给引擎，内部判定不重新取样。
+                    // v0.5.5 Q54-03：把本轮捕获的同一份代际交给引擎，内部判定不重新取样。
                     expectedWipeEpoch = landedWipeEpoch,
                 )
             }
@@ -750,7 +750,7 @@ class GroupChatViewModel(
      *   （「记忆按角色隔离」）。
      */
     private suspend fun extractMemberMemory(characterId: String) {
-        // v0.5.4 请求跨挂起点，落库/记账前都要按本轮代际收口。
+        // v0.5.4 F02：请求跨挂起点，落库/记账前都要按本轮代际收口。
         if (wipedDuringTurn()) return
         val thread = container.database.threadDao().byId(threadId) ?: return
         val settings = container.settings.flow.first()
@@ -779,22 +779,22 @@ class GroupChatViewModel(
         ).extract(
             model = settings.chatModel,
             shard = shard,
-            // 群聊记忆抽取是内部请求：DeepSeek 端点必须显式关思考。
+            // 群聊记忆抽取是内部请求（F1）：DeepSeek 端点必须显式关思考。
             internalBaseUrl = settings.chatBaseUrl,
         )
     }
 
     /**
-     * 一轮结束时的轮换账本结算。
+     * 一轮结束时的轮换账本结算（质检 B2）。
      *
      * 与旧实现的区别：不再只在主回成功时记账。**成功、失败、`[PASS]` 三种结局都按同一规则结算**
      * （被计划到的人清零并进冷却、其余人 +1），纯逻辑在 [SpeakerLedger] 里，可直接单测。
      *
-     * 结算完立即写 DataStore（缺陷）：账本是跨进程状态，杀进程后要能恢复，
+     * 结算完立即写 DataStore（缺陷 D4）：账本是跨进程状态，杀进程后要能恢复，
      * 否则失败 / `[PASS]` 轮次对冷落计数的影响会丢。写入失败静默（[cc.pulsez.app.data.group.GroupLedgerStore] 内部吞掉）。
      */
     private suspend fun applyLedger(plan: Plan?, results: List<GroupTurnResult>) {
-        // v0.5.4 清空时 `groupLedger.clearAll()` 已把账本删掉；这一轮是清空前的，不得写回。
+        // v0.5.4 F02：清空时 `groupLedger.clearAll()` 已把账本删掉；这一轮是清空前的，不得写回。
         if (wipedDuringTurn()) return
         val update = SpeakerLedger.update(
             members = members,
@@ -815,7 +815,7 @@ class GroupChatViewModel(
     // ------------------------------------------------------------------ 小工具
 
     /**
-     * 发送前的日/月上限检查（缺陷 「到 100% 停止发起新请求」）。
+     * 发送前的日/月上限检查（缺陷 D5，「到 100% 停止发起新请求」）。
      *
      * **每次都重新读当前值，不缓存**：用户在设置里调高上限后，下一句立刻能发出去。
      *
@@ -851,20 +851,20 @@ class GroupChatViewModel(
     private fun failedMessageId(userMessageId: String): String = "failed-$userMessageId"
 
     companion object {
-        /** 角色表暂无"话多程度"字段，取 的默认值。*/
+        /** 角色表暂无"话多程度"字段，取  的默认值。 */
         private const val DEFAULT_CHATTY_SCORE: Double = 0.5
 
-        /** 参与去重的最近 AI 回复条数（「最近 3 条」）。*/
+        /** 参与去重的最近 AI 回复条数（「最近 3 条」）。 */
         private const val RECENT_AI_REPLY_LIMIT: Int = 3
 
         /** 群聊 UI 首次仅载入最新 80 条；向前每页 60 条。 */
         private const val UI_INITIAL_PAGE_SIZE: Int = 80
         private const val UI_OLDER_PAGE_SIZE: Int = 60
 
-        /** 群聊记忆增量抽取节奏：每 8 轮一次（「≥8 轮」）。*/
+        /** 群聊记忆增量抽取节奏：每 8 轮一次（「≥8 轮」）。 */
         private const val MEMORY_EXTRACT_EVERY_ROUNDS: Int = 8
 
-        /** 群聊记忆增量抽取节奏：新消息累计 3k token 也触发（「3–5k token」取低值控成本）。*/
+        /** 群聊记忆增量抽取节奏：新消息累计 3k token 也触发（「3–5k token」取低值控成本）。 */
         private const val MEMORY_EXTRACT_TOKEN_BUDGET: Int = 3_000
 
         fun factory(container: AppContainer, threadId: String): ViewModelProvider.Factory =

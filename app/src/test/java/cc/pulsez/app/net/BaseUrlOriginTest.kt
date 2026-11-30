@@ -4,12 +4,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 验证 `BaseUrl.origin` 对语音输入地址的归一化及 ASR 地址拼接。
+ * `BaseUrl.origin`（v0.5.1 语音输入的地址归一化）与 ASR 地址拼接。
  *
- * DeepSeek 的 `/v1/tools/asr` 是根路径下的私有端点。聊天 base 可能是
- * `https://api.deepseek.com`、`.../v1`、`.../v1/`，也可能包含完整的
- * `.../v1/chat/completions` 路径。origin 应提取 `scheme://host[:port]`，避免拼出
+ * DeepSeek 的 `/v1/tools/asr` 是**根路径下带 /v1** 的私有端点，而聊天 base 可能是
+ * `https://api.deepseek.com`、`.../v1`、`.../v1/`，甚至用户粘进来的整个
+ * `.../v1/chat/completions`。origin 负责剥到 `scheme://host[:port]`，避免拼出
  * `.../v1/v1/tools/asr`。
+ *
+ * 依据：、§3.5.1（`/v1/tools/...` 带 /v1，`/chat/completions` 在根）。
  */
 class BaseUrlOriginTest {
 

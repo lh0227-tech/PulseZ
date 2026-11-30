@@ -8,7 +8,7 @@ import java.time.ZoneId
  * DeepSeek `latest_reminder` 场景信息格式化（[官方文档](https://api-docs.deepseek.com/guides/latest_reminder/)）。
  *
  * 格式严格为 5 段逗号分隔：`<date>,<weekday>,<location>,<platform>,<language>`。
- * - 不含小时/分钟（DeepSeek 协议不支持时刻字段，见 https://api-docs.deepseek.com/guides/latest_reminder/）；
+ * - 不含小时或分钟字段；
  * - `location` 严格留空 `""`（不申请定位权限，不基于 IP 猜城市）；
  * - 平台固定 `App`，语言固定 `中文`。
  */

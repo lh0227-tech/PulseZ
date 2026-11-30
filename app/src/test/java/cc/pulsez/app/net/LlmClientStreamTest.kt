@@ -124,7 +124,7 @@ class LlmClientStreamTest {
                     """{"choices":[{"message":{"annotations":[""" +
                         """{"type":"url_citation","url_citation":{"url":"https://example.com/a","title":"甲","start_index":0,"end_index":2}},""" +
                         """{"type":"url_citation","url_citation":{"url":"https://example.com/b","title":"乙"}},""" +
-                        // Keep citations for the same URL at different positions; de-duplicate only identical (url, start_index, end_index) entries.
+                        // 同 URL 不同位置角标必须保留（S1 修复）；完全相同的 (url, start_index, end_index) 才去重。
                         """{"type":"url_citation","url_citation":{"url":"https://example.com/a","title":"甲（重复同位置）","start_index":0,"end_index":2}},""" +
                         """{"type":"url_citation","url_citation":{"url":"https://example.com/a","title":"甲（第二处）","start_index":6,"end_index":9}},""" +
                         """{"type":"url_citation","url_citation":{"url":"https://example.com/b","title":"乙（无跨度重复）"}},""" +
@@ -408,7 +408,7 @@ class LlmClientStreamTest {
             disconnectAfterBytes < responseBodyBytes.size,
         )
 
-        // 官方源码定义该策略为写完响应体一半后断开连接：
+        // 依据：官方源码定义该策略为写完响应体一半后断开连接：
         // https://raw.githubusercontent.com/square/okhttp/parent-4.12.0/mockwebserver/src/main/kotlin/okhttp3/mockwebserver/SocketPolicy.kt
         server.enqueue(
             sseResponse(firstFrame, secondFrame)
@@ -465,12 +465,12 @@ class LlmClientStreamTest {
     }
 
     /**
- * 关键回归：首字阶段心跳**没有**启动。
- *
- * 注入 heartbeat=200ms、firstByte=1500ms，服务端只回头部、不发任何 event。
- * 如果实现错误地把心跳从请求开始就启动，200ms 后就会 Failed；
- * 正确实现会一直等到首字超时（1500ms），所以 600ms 时应当一个事件都没有。
- */
+     * 关键回归：首字阶段心跳**没有**启动。
+     *
+     * 注入 heartbeat=200ms、firstByte=1500ms，服务端只回头部、不发任何 event。
+     * 如果实现错误地把心跳从请求开始就启动，200ms 后就会 Failed；
+     * 正确实现会一直等到首字超时（1500ms），所以 600ms 时应当一个事件都没有。
+     */
     @Test
     fun `heartbeat is not armed during first byte phase`() {
         val raw = RawSseServer { socket ->
@@ -493,12 +493,12 @@ class LlmClientStreamTest {
     }
 
     /**
- * 关键回归（ 修复项）：**只有 keep-alive、没有正文时，首字超时不得触发**。
- *
- * 深度思考 / 联网搜索会出现分钟级无正文期，DeepSeek 官方靠 `: keep-alive` 注释行保活。
- * 旧实现把注释行直接 continue，不刷新首字计时，注入 300ms 首字超时就会在第一个 keep-alive
- * 之后被掐断；修复后每一行字节都续命。
- */
+     * 关键回归（v0.2.1 修复项）：**只有 keep-alive、没有正文时，首字超时不得触发**。
+     *
+     * 深度思考 / 联网搜索会出现分钟级无正文期，DeepSeek 官方靠 `: keep-alive` 注释行保活。
+     * 旧实现把注释行直接 continue，不刷新首字计时，注入 300ms 首字超时就会在第一个 keep-alive
+     * 之后被掐断；修复后每一行字节都续命。
+     */
     @Test
     fun `keep alive comments keep first byte timer alive`() {
         val raw = RawSseServer { socket ->
@@ -526,9 +526,9 @@ class LlmClientStreamTest {
     }
 
     /**
- * keep-alive 同样要给**流中心跳**续命：首帧之后长时间只有注释行（思考/搜索中途），
- * 旧实现 200ms 心跳就会判 StreamBroken。
- */
+     * keep-alive 同样要给**流中心跳**续命：首帧之后长时间只有注释行（思考/搜索中途），
+     * 旧实现 200ms 心跳就会判 StreamBroken。
+     */
     @Test
     fun `keep alive comments keep heartbeat alive after first event`() {
         val raw = RawSseServer { socket ->

@@ -66,7 +66,7 @@ fun GroupPickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    // 先播完收起动画再回调（底部弹层 260ms），避免页面一帧被硬切
+    // 先播完收起动画再回调（ 底部弹层 260ms），避免页面一帧被硬切
     val confirmAndHide: () -> Unit = {
         scope.launch { sheetState.hide() }.invokeOnCompletion { onConfirm() }
     }
@@ -124,7 +124,7 @@ fun GroupPickerSheetContent(
             else -> null
         }
         Spacer(Modifier.height(4.dp))
-        // 先说明"不吵 + 成本"，再说人数规则：用户不需要理解群聊策略（文案纪律）
+        // 先说明"不吵 + 成本"，再说人数规则：用户不需要理解群聊策略（ 文案纪律）
         Text(
             text = "选的角色越多，每条消息越贵；默认每次只有一个 TA 接你的话",
             style = MaterialTheme.typography.bodySmall,

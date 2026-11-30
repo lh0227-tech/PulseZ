@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 思考开关 / 强度 / 一次性提示的持久化（产品决定 ：
+ * 思考开关 / 强度 / 一次性提示的持久化（；产品决定 2026-11-20：
  * 思考默认开、low，引导在**第一次操作开关**时出现）。
  * Robolectric + Preferences DataStore，离线，不依真机。
  */
@@ -88,7 +88,7 @@ class SettingsStoreTest {
     fun creativeModeDefaultsOffAndSurvivesNewInstance() = runBlocking {
         val store = SettingsStore(context)
         val defaults = store.flow.first()
-        // ：用户主动开启，默认关；首次说明默认没看过。
+        // v0.4 D10：用户主动开启，默认关；首次说明默认没看过。
         assertFalse("创作模式默认关", defaults.creativeMode)
         assertFalse("创作模式首次说明默认没看过", defaults.creativeModeIntroSeen)
 
@@ -104,7 +104,7 @@ class SettingsStoreTest {
     @Test
     fun creativeModeIntroSeenPersistsIndependentlyOfTheSwitch() = runBlocking {
         val store = SettingsStore(context)
-        // 看过说明之后关掉模式，再开回来不该重复弹说明（一次性说明）。
+        // 看过说明之后关掉模式，再开回来不该重复弹说明（ 一次性说明）。
         store.setCreativeModeIntroSeen(true)
         store.setCreativeMode(true)
         store.setCreativeMode(false)
@@ -116,7 +116,7 @@ class SettingsStoreTest {
 
     @Test
     fun onlyDeepSeekEndpointsShowTheSwitches() {
-        // ：统一按 host 域名边界判定（net/DeepSeekEndpoint.kt），不用裸子串。
+        // F3：统一按 host 域名边界判定（net/DeepSeekEndpoint.kt），不用裸子串。
         assertTrue(Settings(chatBaseUrl = "https://api.deepseek.com/v1").isDeepSeekProvider())
         assertTrue(Settings(chatBaseUrl = "api.deepseek.com").isDeepSeekProvider())
         assertTrue(Settings(chatBaseUrl = "https://API.DeepSeek.com").isDeepSeekProvider())
@@ -129,5 +129,15 @@ class SettingsStoreTest {
         // 伪装域名：host 后缀是 evil.com。
         assertFalse(Settings(chatBaseUrl = "https://api.deepseek.com.evil.com/v1").isDeepSeekProvider())
         assertFalse(Settings(chatBaseUrl = "").isDeepSeekProvider())
+    }
+
+    @Test
+    fun windowTierDefaultsTo128kAndSurvivesNewInstance() = runBlocking {
+        val store = SettingsStore(context)
+        assertEquals(Settings.TIER_128K, Settings().windowTier)
+        assertEquals(Settings.TIER_128K, store.flow.first().windowTier)
+
+        store.setWindowTier(Settings.TIER_300K)
+        assertEquals(Settings.TIER_300K, SettingsStore(context).flow.first().windowTier)
     }
 }

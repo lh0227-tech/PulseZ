@@ -22,21 +22,15 @@ import java.util.concurrent.TimeUnit
  * [ProbeResult.embeddingsOk] = false（缺失是正常情况，不算错误）。
  * models 与 embeddings 的探测失败不阻断耗时更重要的 chat 结论。
  *
- * 第 2/3 步可分别用 [probe] 的 `probeChat` / `probeEmbeddings` 关掉：聊天「测一下」与
- * 「测一下找旧事」各只探自己的端点，不再互相顺带发请求/等超时（依据：
- * ）。**默认两步都开**，未传开关的既有调用点行为不变。
- *
- * 说明：`/v1/models` 按 OpenAI 规范不返回上下文长度，也探测不到价格；
- * 窗口与单价一律查内置表（优化提示）。
+ * 第 2/3 步可分别用 [probe] 的 `probeChat` / `probeEmbeddings` 关掉；聊天和向量能力可各自探测。
+ * 默认两步都开，未传开关的既有调用点行为不变。
  */
 class ModelProbe(
     private val http: OkHttpClient,
     /**
      * 端点是否 DeepSeek 官方（默认走统一 host 判定，见 [isDeepSeekEndpoint]；测试可注入）。
      *
-     * 能力探测的 `max_tokens=1` 在 DeepSeek 默认"思考开、effort=high"下会被思考全吃光，
-     * 正文为空 → 把"能聊"误判成"不能聊"。所以探测请求在 DeepSeek 端点必须显式关思考。
-
+     * 探测请求在 DeepSeek 端点显式关闭思考；其他端点保持各自默认行为。
      */
     private val deepSeekCheck: (String) -> Boolean = ::isDeepSeekEndpoint,
 ) {
@@ -49,12 +43,11 @@ class ModelProbe(
         val embeddingsOk: Boolean,
         val error: ApiError?,
         /**
-         * `GET /models` 返回的每模型能力位（`input_modalities`，v0.5.0 识图门禁用）。
+         * `GET /models` 返回的每模型能力位（`input_modalities`，用于识图能力门禁）。
          *
-         * 官方 `List Models` 对 `deepseek-flash` 返回 `["text","image"]`、对 `deepseek-v4-pro`
-         * 只返回 `["text"]`（依据 https://api-docs.deepseek.com/api/list-models）。
+         * 官方文档：https://api-docs.deepseek.com/api/list-models
          * 探测失败/服务端不返回该字段时为空 map，门禁回退**模型 id 规则**（[VisionCapability]），
-         * **绝不回退 host**。
+         * 不根据 host 回退判断。
          */
         val modelModalities: Map<String, Set<String>> = emptyMap(),
     )
@@ -96,7 +89,7 @@ class ModelProbe(
 
         // ---- 1. GET /models（8s；失败只影响模型列表，不阻断后续） ----
         // 只有聊天探测需要：挑默认模型 + 拿 `input_modalities`（识图门禁）。
-        // 找旧事探测的模型名由调用方显式给，不需要模型列表 → 跳过，省一次请求。
+        // 找旧事探测的模型名由调用方显式给，不需要模型列表 → 跳过，省一次请求（S3）。
         if (probeChat) {
             try {
                 val outcome = executeWithV1(modelsClient, base) { candidate ->
@@ -120,7 +113,7 @@ class ModelProbe(
             }
         }
 
-        // ---- 2. 1 token 的 chat 试探（只有聊天测试需要） ----
+        // ---- 2. 1 token 的 chat 试探（只有聊天测试需要，S3） ----
         if (probeChat) {
             val chosenModel = model?.trim()?.takeIf { it.isNotEmpty() }
                 ?: models.firstOrNull { !it.contains("embed", ignoreCase = true) }
@@ -134,7 +127,7 @@ class ModelProbe(
                 stream = false,
                 jsonMode = false,
                 includeUsage = false,
-                // 内部请求显式关思考：探测只用 1 个输出 token，不能给思考留预算。
+        // 探测请求只用少量输出 token，因此显式关闭思考。
                 thinking = internalThinkingFor(baseUrl, deepSeekCheck),
             )
             try {
@@ -163,7 +156,7 @@ class ModelProbe(
         }
 
         // ---- 3. embeddings 8 字符试探（缺失是正常情况，不产生 error） ----
-        // 只有找旧事测试需要；聊天测试不探。
+        // 只有找旧事测试需要；聊天测试不探（S3）。
         if (probeEmbeddings) {
             try {
                 val outcome = executeWithV1(probeClient, base) { candidate ->
@@ -236,7 +229,7 @@ class ModelProbe(
     private fun clientWithTimeout(timeoutMs: Long): OkHttpClient =
         http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
 
-    /** `/models` 的一条：id + `input_modalities`（v0.5.0 识图门禁；老服务商没有该字段就是空集）。*/
+    /** `/models` 的一条：id + `input_modalities`（v0.5.0 识图门禁；老服务商没有该字段就是空集）。 */
     private data class ProbeModel(val id: String, val modalities: Set<String>)
 
     private fun parseModels(body: String?): List<ProbeModel> {
@@ -284,18 +277,15 @@ class ModelProbe(
 }
 
 /**
- * 识图能力门禁（v0.5.0 ` §3.3；`）。
+ * 识图能力门禁。
  *
  * 判定优先级（**绝不回退 host**）：
- * 1. 端点必须是 DeepSeek 官方（[isDeepSeekEndpoint]），否则入口隐藏——第三方端点对
- *    `image_url` 内容块的行为未核实，且产品口径是"这些功能只对 DeepSeek 的地址有效"
- *    ；
+ * 1. 端点必须是 DeepSeek 官方（[isDeepSeekEndpoint]），否则入口隐藏；第三方端点的
+ *    `image_url` 行为未核实；
  * 2. `/models` 给了 `input_modalities` 且包含 `image` → 能看图；只含 `text` → 不能；
  * 3. 探测失败 / 无缓存 / 模型不在列表 → 回退**模型 id 规则**（[byModelId]）。
  *
- * 依据：官方 `GET /models` 返回 `input_modalities`（` #6；
- * https://api-docs.deepseek.com/api/list-models）；`deepseek-v4-pro` 只有 `["text"]`、
- * `deepseek-flash` 为 `["text","image"]`。
+ * 官方 `GET /models` 字段说明：https://api-docs.deepseek.com/api/list-models
  *
  * 纯 Kotlin、无 Android 依赖：可直接 JVM 单测（`VisionCapabilityTest`）。
  */
@@ -308,8 +298,8 @@ object VisionCapability {
      * 模型 id 回退规则：`deepseek-flash` 系列能看图（v0.5.0 唯一官方支持 vision 的模型）。
      *
      * 刻意**不**用"包含 deepseek 就允许"：`deepseek-v4-pro` / `deepseek-chat` 都不支持，
-     * 按包含匹配会把不能看图的模型放进来（"假开关"）。
-     * 依据「图片支持的模型：只有 deepseek-flash」。
+     * 按包含匹配会把不能看图的模型放进来（B5 的"假开关"）。
+     * 依据：「图片支持的模型：只有 deepseek-flash」。
      */
     fun byModelId(model: String): Boolean {
         val key = model.trim().lowercase()

@@ -19,13 +19,13 @@ internal class ImportIndexCheckpointReadException(cause: Throwable) :
     IllegalStateException("unable to read import index checkpoint", cause)
 
 /**
- * 导入消息的最小表示（本地索引 / 记忆整理的输入）。
+ * 用于本地索引和记忆整理的导入消息最小表示。
  *
- * 刻意与 `data.db.MessageEntity` 解耦 只依赖这两个纯 Kotlin 类型，全部 IO 走注入
+ * 刻意与 `data.db.MessageEntity` 解耦：该模块只依赖这两个纯 Kotlin 类型，全部 IO 走注入
  * lambda，因此本包的两个类都能在纯 JVM 单测里跑（不启动 Android）。
  *
  * @property id `message.id`（导入时是确定性 id，见 `ImportRepository.messageIdFor`）
- * @property role `user` / `assistant`（导入往事只有这两种，见 映射表）
+ * @property role `user` / `assistant`（导入往事只有这两种，见  映射表）
  * @property text 正文
  * @property at 源消息投递时间（毫秒；**禁止**用 `now` 顶替）
  */
@@ -45,7 +45,7 @@ data class ImportMessage(
 }
 
 /**
- * 向量端口（v0.4.1「向量/embedding 正式化」：`）。
+ * 向量嵌入端口。
  *
  * 为什么单独抽一个窄接口：`ImportIndexer` 与记忆面板的「补建」都只依赖它，**不依赖 HTTP /
  * Android / AppContainer**，所以这两条花钱路径都能在纯 JVM 单测里用 fake 跑
@@ -58,23 +58,22 @@ data class ImportMessage(
  * - 返回 `null` = 未配置 / 本次不可用（调用方直接跳过，不重试、不阻断导入）；
  * - 抛异常 = 调用失败（调用方整批重试 2 次，仍失败则跳过该批，chunk 仍按关键词索引写入）。
  *
- * 依据：`「批大小 16；失败重试 2 次，仍失败就跳过」、
- * ` （导入历史也建向量），向量量化见 `mem/VectorMath.quantizeInt8`。
+ * 向量量化见 `mem/VectorMath.quantizeInt8`。
  */
 fun interface EmbedPort {
     suspend fun embed(texts: List<String>): List<FloatArray>?
 }
 
 /**
- * 导入往事的检索索引器（本地关键词 + 向量，v0.4.1）。
+ * 为导入的消息建立关键词与向量检索索引。
  *
  * 导入落库（`ImportRepository` 返回的 [ImportedSegment]）之后，把每个段里的消息按
  * 「用户一句 + TA 一句」打包成检索块，写 `chunk` + `chunk_term`：
  * - **关键词**：永远写（`chunk_term` 二元组倒排），没配置也能召回；
  * - **向量**：注入了可用的 [EmbedPort] 且调用方同意（[index] 的 `embedEnabled`）时，
  *   按批（[EMBED_BATCH_SIZE] ≤16）调用「找旧事」服务，`VectorMath.quantizeInt8` 后写
- *   `dim / vec / scale`、`model = 用户的 embedModel`，让导入的旧事能被**按意思**召回
- *   （` 查询侧沿用 `ChatEngine.embedQuery`，见 §15）。
+ *   `dim / vec / scale`、`model = 用户的 embedModel`，让导入的旧事能被按意思召回；
+ *   查询侧使用 `ChatEngine.embedQuery`。
  *
  * ## 与 `ChatEngine.indexTurn` 的相同与不同（都是故意的）
  * 1. **不写向量的分支仍然存在**：未配置「找旧事」/用户关掉「顺便按意思找旧事」时固定
@@ -85,7 +84,7 @@ fun interface EmbedPort {
  * 3. **确定性 `chunkId`**：重复导入同一份 ZIP 不能多出行；见 [chunkIdFor]。
  *    重跑时 `saveChunks` 走 REPLACE，向量也会被刷新成当前模型的结果。
  * 4. **时间用源消息时间**：`firstMessageAt/lastMessageAt/createdAt` 全部取源消息
- *    `createdAt`，不用 `now`（否则时间窗召回会把旧事当刚发生）。
+ *    `createdAt`，不用 `now`（；否则时间窗召回会把旧事当刚发生）。
  * 5. **不抛异常**：导入后的后处理不该打断用户；单块/单批失败只记 [Result.skipped] 后继续。
  *
  * ## 分块规则（「一来一回打包、≤300 token」的导入版）
@@ -95,8 +94,8 @@ fun interface EmbedPort {
  * - 打包后超 300 token 就拆成两块单条块；单条块仍超 300 token 再用
  *   [TokenEstimator.truncateToTokens] 截到 300（保证 `chunk.text` 估算 ≤300）。
  *
- * 依据 §6（chunk 幂等/源时间）、§15 （导入也建向量、批 16、失败重试 2 次、
- * 剩余跳过、进度回调） 阶段 A（`messageIds` 必填、复用 `BigramIndex.terms`）；
+ * 依据：、§6（chunk 幂等/源时间）、§15 V2（导入也建向量、批 16、失败重试 2 次、
+ * 剩余跳过、进度回调）； 阶段 A（`messageIds` 必填、复用 `BigramIndex.terms`）；
  * （一来一回 ≤300 token、批 16 / 重试 2 次）。
  *
  * @param loadMessages 按 id 批量读导入消息（每批 ≤500 个 id；由调用方保证）
@@ -104,7 +103,7 @@ fun interface EmbedPort {
  * @param embed 向量端口；默认返回 null（不联网），保持 v0.4.0 的旧调用兼容
  * @param embedModel 写进 `chunk.model` 的「找旧事」模型名；未配置时返回空串
  * @param embedConfigured 「找旧事」服务是否配置齐全（地址 + 模型 + 密钥）；
- *   未配置时**一次向量调用都不发**（验收 2：未配置 = 零网络）
+ *   未配置时**一次向量调用都不发**（未配置 = 零网络）
  */
 class ImportIndexer(
     private val loadMessages: suspend (ids: List<String>) -> List<ImportMessage>,
@@ -201,7 +200,7 @@ class ImportIndexer(
         progress(0, total)
 
         // 是否真的建向量：用户同意 + 服务配置齐全 + 有模型名。任一不满足都保持 v0.4.0 行为
-        // （dim=0 / model="none"），且**一次网络调用都不发**（验收 2）。
+        // （dim=0 / model="none"），且**一次网络调用都不发**。
         val vectorModel = if (embedEnabled && embeddingReady()) {
             try {
                 embedModel()
@@ -226,7 +225,7 @@ class ImportIndexer(
             ""
         }
 
-        // 进度口径：用**消息条数**做分子/分母，不用批数——总消息数一开始就知道
+         // 进度用**消息条数**做分子和分母，不用批数——总消息数一开始就知道
         // （`ImportedSegment.messageIds`），每批处理完把这一批覆盖的消息数累加上去即可；
         // 批数要先加载完全部消息才知道（导入包可能很大，不能为进度把整包读进内存）。
         val totalMessages = segments.sumOf { it.messageIds.size }
@@ -236,7 +235,7 @@ class ImportIndexer(
             ensureIndexActive(isCancelled)
             var segmentSkipped = 0
             var segmentEmbedded = 0
-            // 整段读取/切块失败：只影响这一段，绝不打断用户（「导入后处理不应打断用户」）。
+             // 整段读取或切块失败只影响这一段，不打断用户。
             val blocks = try {
                 if (segment.messageIds.isEmpty()) {
                     emptyList()
@@ -414,8 +413,8 @@ class ImportIndexer(
     /**
      * 写一个检索块（chunk + 该块的关键词 term）；带 [vector] 时量化后写 `dim/vec/scale/model`。
      *
-     * `chunkId` 确定性（[chunkIdFor]）+ `ChunkDao.insertAll` 是 REPLACE：重跑幂等，
-     * 且重跑时向量会刷新成当前模型的结果（`「换模型要重建索引」）。
+      * `chunkId` 确定性（[chunkIdFor]）+ `ChunkDao.insertAll` 是 REPLACE：重跑幂等，
+      * 重跑时向量会更新为当前模型的结果。
      */
     private fun chunkForBlock(
         threadId: String,
@@ -509,7 +508,7 @@ class ImportIndexer(
             cached.model != MODEL_NONE
 
     companion object {
-        /** 单块 token 上限（一来一回打包 ≤300 token）。*/
+        /** 单块 token 上限（一来一回打包 ≤300 token）。 */
         const val MAX_BLOCK_TOKENS: Int = 300
 
         /** 单条消息进块时的截断字数（与 `ChatEngine.indexTurn` 的 `take(200)` 一致）。 */
@@ -521,21 +520,21 @@ class ImportIndexer(
         /** 没有向量的块用的占位模型名（关键词-only；老数据「补建」按它 + `dim=0` 识别）。 */
         const val MODEL_NONE: String = "none"
 
-        /** 每批向量化的文本条数（批大小 16）。*/
+        /** 每批向量化的文本条数（批大小 16）。 */
         const val EMBED_BATCH_SIZE: Int = 16
 
-        /** 一批失败后的重试次数（不含首次「失败重试 2 次，仍失败就跳过」）。*/
+        /** 一批失败后的重试次数（不含首次；「失败重试 2 次，仍失败就跳过」）。 */
         const val EMBED_MAX_RETRIES: Int = 2
 
-        /** `SELECT ... IN (...)` 每批参数上限（每批 ≤500）。*/
+        /** `SELECT ... IN (...)` 每批参数上限（每批 ≤500）。 */
         const val SQLITE_VARIABLE_BATCH: Int = 500
 
         /**
-         * 确定性 chunkId（原式）：
+         * 确定性 chunkId（ 原式）：
          * `UUID.nameUUIDFromBytes("deepseek-chunk:<threadId>:<firstMessageId>:<lastMessageId>")`。
          *
          * 同一段消息重复索引必然得到同一个 id（`ChunkDao.insertAll` 是 REPLACE），
-         * 所以「重复导入 chunk 数不变」（验收）。
+         * 所以「重复导入 chunk 数不变」（ 验收）。
          */
         fun chunkIdFor(threadId: String, firstMessageId: String, lastMessageId: String): String =
             UUID.nameUUIDFromBytes(
@@ -545,9 +544,9 @@ class ImportIndexer(
 }
 
 /**
- * 一批文本的向量化 + 重试（`ImportIndexer` 与记忆面板「补建」共用）。
+ * 一批文本的向量化与重试；`ImportIndexer` 和记忆面板共用。
  *
- * 语义严格按 `**整批**调用；失败（抛异常 / 返回 null / 尺寸或维度不对）
+ * 按整批调用；失败（抛异常 / 返回 null / 尺寸或维度不对）
  * 重试 [ImportIndexer.EMBED_MAX_RETRIES] 次（即最多 3 次尝试），仍失败返回 null，
  * 由调用方跳过该批（不阻断导入/补建，已成功的批保留）。取消会原样传播且在每次请求前检查，
  * 不会把取消误作可重试的服务失败。批量导入可延后成功响应后的协作停止检查，以便先原子落盘该响应。
@@ -586,7 +585,7 @@ internal suspend fun embedWithRetry(
  * 校验一批向量是否可用：条数对、每条非空、同批维度一致。
  *
  * 维度不一致的向量写进 DB 会让召回侧 `VectorMath.cosine` 的 `require(dim)` 抛异常
- * （v0.4 阻断 的同类问题），所以这里当作「这批失败」跳过，而不是写入。
+ * （v0.4 阻断 B1 的同类问题），所以这里当作「这批失败」跳过，而不是写入。
  */
 private fun isUsableVectors(vectors: List<FloatArray>?, expectedSize: Int): Boolean {
     if (vectors == null || vectors.size != expectedSize) return false
@@ -630,7 +629,7 @@ internal data class ImportBlockDraft(
  * 顺序保证：按 `segment.messageIds` 的写入顺序（= 源顺序）来，不按文本重排；
  * 覆盖保证：每条能读到的消息恰好出现在一个块里（同角色连续时各自成块）。
  *
- * @param threadId 目标会话 id（仅为与 契约签名一致；chunkId 在 [ImportIndexer.index] 里算）
+ * @param threadId 目标会话 id（chunkId 在 [ImportIndexer.index] 里计算）
  * @param segment 导入段；`messageIds` 同时是顺序真相源
  * @param loaded 从 DB 读回的消息（顺序任意；缺行=并发被删，直接跳过不炸整段）
  */

@@ -36,19 +36,19 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 旧备份两态 + 兼容默认值 + 归属异常分支（ T2）。
+ * 旧备份两态 + 兼容默认值 + 归属异常分支（W3b，brief §6.7.3 T2）。
  *
- * 夹具纪律（返修，写死）：**只用于旧格式/异常分支**，新路径必须用真实导出（T1）；
+ * 夹具纪律（Lead 返修 B4，写死）：**只用于旧格式/异常分支**，新路径必须用真实导出（T1）；
  * E-1～E-6 与 C-3/C-4 的**每条用例各自从基础 JSON 重新派生一份独立副本**，禁止同一条用例
  * 先加 ghost 会话又加 ghost 成员——否则期望计数会互相污染。
  *
- * 用历史导出样本验证向后兼容：
+ * 形状来源（`git show de643ad`/`deae929` 的旧导出现场）：
  * - `v0_5_x`（schema 3 老）：有 `attachments`、`character` 无 `styleSamples`、
- * `message` 无 `segmentId/tokens`、`segment` 无时间/tokenSum/batonReason、`memory` 无新字段、
- * 顶层无 `skippedOrphanThreads`；
+ *   `message` 无 `segmentId/tokens`、`segment` 无时间/tokenSum/batonReason、`memory` 无新字段、
+ *   顶层无 `skippedOrphanThreads`；
  * - `v0_2_v0_4`（schema 2）：无 `attachments`；
  * - `v0_1`（schema 1）：`thread` 无 `kind/title/members`、`message` 无 `speakerCharacterId`、
- * `memory` 无 `characterId`。
+ *   `memory` 无 `characterId`。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -202,7 +202,7 @@ class BackupRestoreLegacyTest {
         if (skippedOrphanThreads != null) put("skippedOrphanThreads", skippedOrphanThreads)
     }.toString()
 
-    /** .x 老形状的单聊会话：2 条消息都没有 `segmentId`，段只有 id/ordinal/summary/state。 */
+    /** v0.5.x 老形状的单聊会话：2 条消息都没有 `segmentId`，段只有 id/ordinal/summary/state。 */
     private fun v05Thread(): JsonObject = threadJson(
         messages = buildJsonArray {
             add(messageJson("m1", "user", "第一句", base + 1_000))
@@ -659,7 +659,7 @@ class BackupRestoreLegacyTest {
             put("thread", buildJsonArray { })
         }.toString()
         val inspection = BackupParser.inspect(tooManyCharacters, Source.FILE)
-        assertTrue("超上限必须拒收，实际=$inspection", inspection is BackupInspection.Rejected)
+        assertTrue("超上限必须拒收（W3a 准入判据），实际=$inspection", inspection is BackupInspection.Rejected)
         assertEquals(
             BackupIssue.TOO_MANY_CHARACTERS,
             (inspection as BackupInspection.Rejected).issue,

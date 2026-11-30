@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [MentionParser] 的行为锁死（ 第 7 条）。
+ * [MentionParser] 的行为锁死。
  *
  * 覆盖：中文最长匹配、全角 `＠`、标点/无空格后缀、重复 @、`@所有人` 不广播、
  * 未知名字不阻断、名字互为前缀、最多 2 个且按正文出现顺序。
@@ -53,7 +53,7 @@ class MentionParserTest {
 
     @Test
     fun noSpaceChineseSuffixStillMatches() {
-        // 中文没有空格：@林野你觉得呢 必须命中（规则 3）
+        // 中文没有空格：@林野你觉得呢 必须命中
         assertEquals(listOf("b"), MentionParser.parse("@林野你觉得呢", members).addressedIds)
     }
 
@@ -163,7 +163,7 @@ class MentionParserTest {
 
     @Test
     fun duplicateNamesFallBackToSmallestOrdinal() {
-        // 建群时禁止同名；历史脏数据里若真有同名，取 ordinal 最小的，结果稳定（规则 5）
+        // 建群时禁止同名；历史脏数据里若真有同名，取 ordinal 最小的，结果稳定
         val first = member("x", "同名", ordinal = 1)
         val second = member("y", "同名", ordinal = 2)
         val result = MentionParser.parse("@同名 你好", listOf(second, first))

@@ -5,9 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * vision 费用预估。
+ * vision 费用预估（，`` §3.5；）。
  *
- * 口径：官方按输入 token 计费、每张图最多 1024 token；
+ * 口径：官方按输入 token 计费、每张图最多 1024 token（`` §3.1.4）；
  * 这里按未命中价保守估算，界面上永远标「预估，以账单为准」。
  */
 class PricingVisionTest {

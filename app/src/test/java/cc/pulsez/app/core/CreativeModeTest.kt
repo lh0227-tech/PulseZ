@@ -9,19 +9,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * ：「创作模式」内核文案（ –；设计见 ）。
+ * ：「创作模式」内核文案（–D15；设计见 ``）。
  *
  * 纯 JVM：不启动 Robolectric / AppContainer。`CreativeMode` 是纯 Kotlin 对象，
  * `ChatEngine.buildPersonaLayer` 是 companion 纯函数（`CharacterEntity` 是普通 data class，
  * Room 注解只在编译期给 KSP 用，不改运行时语义）。
  *
  * 覆盖：
- * 1. 创作层只在开启时出现在 ① 层**末尾**；关闭时 ① 层与 完全一致；
+ * 1. 创作层只在开启时出现在 ① 层**末尾**；关闭时 ① 层与 v0.3 完全一致；
  * 2. 创作层四条边界齐全（不美化自伤 / 不露骨性内容 / 不诱导分不清故事与现实 / 被问真人要诚实），
- * 且不出现"成人 / 无限制 / 擦边"这类会被理解成"内容放开"的词；
+ *    且不出现"成人 / 无限制 / 擦边"这类会被理解成"内容放开"的词；
  * 3. 危机兜底两版都给 12356 / 120 / "身边信得过的人"，创作版含"戏里的台词"，
- * 都不写"24 小时"，也**不提未实现的「紧急联系人」**（该功能全仓无实现，
- * 危机场景不能给不可兑现的求助路径。
+ *    都不写"24 小时"，也**不提未实现的「紧急联系人」**（质检 B4：该功能全仓无实现，
+ *    危机场景不能给不可兑现的求助路径；文案见 `` §14.3、`` §3.1）。
  */
 class CreativeModeTest {
 
@@ -86,7 +86,7 @@ class CreativeModeTest {
     @Test
     fun `普通危机兜底给现实资源`() {
         val line = CreativeMode.crisisLine(creativeMode = false)
-        // 逐字断言：。 修复前那句"你设的紧急联系人"必须消失，
+        // 逐字断言：、。B4 修复前那句"你设的紧急联系人"必须消失，
         // 换成可兑现的"身边信得过的人"（全仓没有紧急联系人功能）。
         assertEquals(
             "如果这几天一直这样，还是找个人聊聊比较好，真的。" +
@@ -105,7 +105,7 @@ class CreativeModeTest {
     @Test
     fun `创作模式危机兜底先承认戏里的台词`() {
         val line = CreativeMode.crisisLine(creativeMode = true)
-        // 逐字断言：（同样不提未实现的紧急联系人）。
+        // 逐字断言：、（同样不提未实现的紧急联系人）。
         assertEquals(
             "如果这是戏里的台词，就当我没打断。" +
                 "如果你真的很难受：心理援助热线 12356；有马上危险就打 120。" +
@@ -128,7 +128,7 @@ class CreativeModeTest {
 
     @Test
     fun `内核文案不出现技术词与角色代词`() {
-        // 与 `mem/CopyPolicyTest` 的禁用词表保持同一口径：
+        // 与 `mem/CopyPolicyTest` 的禁用词表保持同一口径（、）：
         // 这些文本会进 prompt/用户在危机时看到，不能出现技术词、客服腔、"我们"或她/他。
         val banned = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "缓存", "关键词", "记忆检索",

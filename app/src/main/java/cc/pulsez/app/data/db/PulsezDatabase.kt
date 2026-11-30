@@ -16,6 +16,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import cc.pulsez.app.script.ScriptSearchTokenizer
+import cc.pulsez.app.script.ScriptSectionContentCodec
 
 // ---------------------------------------------------------------- 实体
 // 字段语义见 。这里先落全表，DAO 随里程碑补齐。
@@ -77,22 +79,23 @@ data class ThreadEntity(
     val kind: String = ThreadKind.SINGLE,
     /**
      * Updated only for a successfully stored live user message in this non-archived single chat.
-     * 依据 方案 B；事件写入边界按本轮任务 。
+     * Event write boundaries are enforced within the owning transaction.
      */
     val lastSingleChatActivityAt: Long? = null,
+    val windowTierOverride: Int? = null,
 )
 
-/** `thread.kind` 取值。*/
+/** `thread.kind` 取值。 */
 object ThreadKind {
     const val SINGLE: String = "SINGLE"
     const val GROUP: String = "GROUP"
 }
 
 /**
- * 群成员（thread_member）。
+ * 群成员（ thread_member）。
  *
  * 复合主键 `(threadId, characterId)` 保证同一角色在同群只出现一次；
- * `ordinal` 是发言顺序（0 起 步骤 3 按它串行生成）。
+ * `ordinal` 是发言顺序（0 起， 步骤 3 按它串行生成）。
  *
  * 注意：契约没有给本表声明外键，故这里不加 ForeignKey，
  * 由仓储层 `createGroupThread` 在写库前校验角色存在，避免悬空成员。
@@ -200,6 +203,13 @@ data class ImportBatchGroupEntity(
     val importLastMessageAt: Long?,
     val importMessageCount: Int,
     val errorCode: String?,
+    /** 导入模式：CHAT（日常往事）| SCRIPT（大剧本分流，v12 为包 D 预留）。 */
+    @ColumnInfo(defaultValue = "CHAT")
+    val importMode: String = "CHAT",
+    /** 当 importMode == SCRIPT 时关联的剧本 ID（v12）。 */
+    val importedScriptId: String? = null,
+    /** 当 importMode == SCRIPT 时保留的尾部最近几轮日常段 ID（v12）。 */
+    val tailSegmentId: String? = null,
 )
 
 /** Preview and user assignments are durable; null groupId means the user explicitly skipped that source. */
@@ -265,7 +275,7 @@ data class MemoryItemEntity(
     val sourceMessageIds: String?,
     val status: String,
     val supersededBy: String?,
-    // v2 新增：群聊里按角色隔离记忆；单聊为 null（沿用 thread 维度）。
+     // v2 新增：群聊里按角色隔离记忆；单聊为 null（沿用 thread 维度）。
     val characterId: String? = null,
 )
 
@@ -288,6 +298,8 @@ data class ThreadStateEntity(
         Index("threadId", "createdAt"),
         Index("threadId", "lastMessageAt"),
         Index("threadId", "model"),
+        Index("threadId", "sourceKind"),
+        Index("scriptSectionId"),
     ],
 )
 data class ChunkEntity(
@@ -307,12 +319,151 @@ data class ChunkEntity(
     /** SHA-256 of the non-secret embedding endpoint identity and model; empty means legacy/unknown. */
     @ColumnInfo(defaultValue = "''")
     val embeddingConfigFingerprint: String = "",
+    /** 检索块来源类型：CHAT（日常对话/导入往事）| SCRIPT（剧本片段）。 */
+    @ColumnInfo(defaultValue = "CHAT")
+    val sourceKind: String = ChunkSourceKind.CHAT,
+    /** 当 sourceKind == SCRIPT 时指向 script_section.id；日常对话恒为 null。 */
+    val scriptSectionId: String? = null,
+)
+
+/** `chunk.sourceKind` 取值。 */
+object ChunkSourceKind {
+    const val CHAT: String = "CHAT"
+    const val SCRIPT: String = "SCRIPT"
+}
+
+/** `script_doc.status` 取值（v12）。 */
+object ScriptDocStatus {
+    const val ACTIVE: String = "ACTIVE"
+    const val STAGING: String = "STAGING"
+}
+
+/** `script_doc.retrievalMode` 取值（v12）。 */
+object ScriptRetrievalMode {
+    const val SCENE: String = "SCENE"
+    const val LIBRARY: String = "LIBRARY"
+}
+
+/** `script_doc.aiRoleMode` 取值（v12）。 */
+object ScriptAiRoleMode {
+    const val KEEP_SELF: String = "KEEP_SELF"
+    const val PLAY_CHARACTER: String = "PLAY_CHARACTER"
+    const val DIRECTOR: String = "DIRECTOR"
+}
+
+/** 单聊专属剧本主文档（v0.7.0 DB v11；v0.8.0 DB v12 扩展状态与检索/角色模式，单聊唯一 ACTIVE 由触发器保障）。 */
+@Entity(
+    tableName = "script_doc",
+    indices = [
+        Index(value = ["threadId"]),
+    ],
+)
+data class ScriptDocEntity(
+    @PrimaryKey val id: String,
+    val threadId: String,
+    val title: String,
+    val sourceFileName: String?,
+    /** 来源格式：TXT / MD / DOCX / PASTE */
+    val sourceFormat: String,
+    /** 用户选填的补充总纲；null 表示未填写 */
+    val extraOutline: String? = null,
+    /** 当前正在演的幕序号（对应 script_section.orderIndex，从 0 起） */
+    @ColumnInfo(defaultValue = "0")
+    val currentSectionIndex: Int = 0,
+    /** 自动翻页开关，默认开启（true = 1） */
+    @ColumnInfo(defaultValue = "1")
+    val autoAdvance: Boolean = true,
+    /** 翻页节律保护计数：翻页/跳转时归 0，每轮正常对话结束 +1 */
+    @ColumnInfo(defaultValue = "0")
+    val turnsSinceAdvance: Int = 0,
+    /** 最近一次触发自动翻页的助手消息 id（用于重新生成时回退到 previousSectionIndex） */
+    val lastAdvanceAssistantMessageId: String? = null,
+    /** 最近一次自动翻页前的幕序号 */
+    val previousSectionIndex: Int? = null,
+    val createdAt: Long,
+    val updatedAt: Long,
+    /** 文档状态：ACTIVE | STAGING（v12，流式导入隔离半成品）。 */
+    @ColumnInfo(defaultValue = "ACTIVE")
+    val status: String = ScriptDocStatus.ACTIVE,
+    /** 检索模式：SCENE（按幕演防剧透）| LIBRARY（资料库全本检索）。 */
+    @ColumnInfo(defaultValue = "SCENE")
+    val retrievalMode: String = ScriptRetrievalMode.SCENE,
+    /** AI 角色分工：KEEP_SELF | PLAY_CHARACTER | DIRECTOR。 */
+    @ColumnInfo(defaultValue = "KEEP_SELF")
+    val aiRoleMode: String = ScriptAiRoleMode.KEEP_SELF,
+    /** 当 aiRoleMode == PLAY_CHARACTER 时的目标角色名。 */
+    val aiRoleName: String? = null,
+    /** 用户在剧本中扮演的角色名（可选）。 */
+    val userRoleName: String? = null,
+)
+
+/** 单聊专属剧本分段/幕（v0.7.0 DB v11；v0.8.0 DB v12 新增 GZIP 压缩列 contentBlob）。 */
+@Entity(
+    tableName = "script_section",
+    indices = [
+        Index(value = ["scriptId", "orderIndex"], unique = true),
+        Index(value = ["threadId", "orderIndex"]),
+        Index(value = ["scriptId", "isOutline"]),
+    ],
+)
+data class ScriptSectionEntity(
+    @PrimaryKey val id: String,
+    val scriptId: String,
+    val threadId: String,
+    val orderIndex: Int,
+    val title: String,
+    val content: String = "",
+    val charCount: Int,
+    @ColumnInfo(defaultValue = "0")
+    val isOutline: Boolean = false,
+    val createdAt: Long,
+    /** GZIP 压缩后的 UTF-8 正文；非空时优先于 [content] 解压读取（v12）。 */
+    val contentBlob: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ScriptSectionEntity) return false
+        return id == other.id &&
+            scriptId == other.scriptId &&
+            threadId == other.threadId &&
+            orderIndex == other.orderIndex &&
+            title == other.title &&
+            content == other.content &&
+            charCount == other.charCount &&
+            isOutline == other.isOutline &&
+            createdAt == other.createdAt &&
+            contentBlob.contentEquals(other.contentBlob)
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + scriptId.hashCode()
+        result = 31 * result + threadId.hashCode()
+        result = 31 * result + orderIndex
+        result = 31 * result + title.hashCode()
+        result = 31 * result + content.hashCode()
+        result = 31 * result + charCount
+        result = 31 * result + isOutline.hashCode()
+        result = 31 * result + createdAt.hashCode()
+        result = 31 * result + (contentBlob?.contentHashCode() ?: 0)
+        return result
+    }
+}
+
+/** 目录展示与标题检索轻量投影（绝不查 `content` / `contentBlob` 列）。 */
+data class ScriptSectionMeta(
+    val id: String,
+    val scriptId: String,
+    val orderIndex: Int,
+    val title: String,
+    val charCount: Int,
+    val isOutline: Boolean,
 )
 
 @Entity(
     tableName = "chunk_term",
     primaryKeys = ["term", "chunkId"],
-    indices = [Index("chunkId")],
+    indices = [Index("chunkId"), Index(value = ["threadId", "term"])],
 )
 data class ChunkTermEntity(
     val term: String,
@@ -322,23 +473,19 @@ data class ChunkTermEntity(
 )
 
 /**
- * 附件（v0.5.0 新增，DB v3）。
+ * 附件元数据。
  *
- * 契约：`（字段与索引逐字对齐）、`（附件段落
- * 由文档代理在 v0.5 同步）。设计要点：
+ * 设计要点：
  * - `messageId` 可空：草稿（DRAFT）还没有 message 行；发送成功后才由
- *   `AttachmentRepository.bindToMessage` 绑定（旧稿把 messageId 定成非空，草稿无法落库）。
+ *   `AttachmentRepository.bindToMessage` 绑定。
  * - `deletedAt` 软删：查询一律过滤 `deletedAt IS NULL`。删除传播的仓储层入口已备
- *   （`AttachmentRepository.softDeleteForMessage`），但 **message 软删接线时必须与附件软删
- *   放同一事务**——当前尚未接线，「同事务」尚未成立，不能当作已实现
- *   （` 规则 6、`「软删」行；依据：`）。
+ *   （`AttachmentRepository.softDeleteForMessage`）；删除消息和附件时应在同一事务中软删两者。
  * - 刻意**不加** `messageId → message.id` 外键：草稿期 messageId 为 null 且 message 行尚不存在，
  *   FK 只保护硬删而本版没有 message 硬删；软删传播 + 启动清理（`PulsezApp`）已覆盖
- *   （依据：` 「若不加 FK，至少加 sweeper」）。
- *   ** 补充**：启动孤儿清理的 keep 集合含 DRAFT/FAILED 活行，
+ *   启动孤儿清理的 keep 集合含 DRAFT/FAILED 活行，
  *   单靠它回收不掉「删草稿/绑定失败」留下的行，所以另有 `staleUnboundDrafts` +
  *   `AttachmentRepository.sweepStaleDrafts`（24h TTL）先把它们软删，孤儿清理才看得到文件。
- * - `remoteFileId` / `expiresAt`：v0.6 文件能力用，v0.5 恒 null。
+ * - `remoteFileId` / `expiresAt`：未使用时为 null。
  * - `localPath` 是 **app 私有目录相对路径**（`attachments/<id>.<ext>`），绝不导出；
  *   文件名只用 id，不用用户原名（防路径穿越，见 `AttachmentStore`）。
  */
@@ -347,7 +494,7 @@ data class AttachmentEntity(
     @PrimaryKey val id: String,
     /** 草稿期为 null；发送后绑定到 [MessageEntity.id]。 */
     val messageId: String?,
-    /** [AttachmentKind] 之一；v0.5.0 只有 IMAGE。*/
+    /** [AttachmentKind] 之一；v0.5.0 只有 IMAGE。 */
     val kind: String,
     val mime: String,
     /** `filesDir` 下的相对路径，如 `attachments/<id>.jpg`；导出时不含（隐私）。 */
@@ -361,11 +508,11 @@ data class AttachmentEntity(
     val status: String,
     /** 失败原因码（可读错误，UI 换人话）；成功/草稿为 null。 */
     val errorKind: String?,
-    /** 已尝试发送/上传次数（v0.6 文件重试用；v0.5 由图片发送链路维护）。*/
+    /** 已尝试发送/上传次数（v0.6 文件重试用；v0.5 由图片发送链路维护）。 */
     val attempts: Int = 0,
-    /** 服务商文件句柄（v0.6）；v0.5 恒 null，且**不导出**。*/
+    /** 服务商文件句柄（v0.6）；v0.5 恒 null，且**不导出**。 */
     val remoteFileId: String?,
-    /** 服务商文件过期时间（v0.6）；v0.5 恒 null。*/
+    /** 服务商文件过期时间（v0.6）；v0.5 恒 null。 */
     val expiresAt: Long?,
     /** 软删时间；null = 未删。 */
     val deletedAt: Long?,
@@ -399,13 +546,13 @@ data class PendingAttachmentDeleteEntity(
     val lastAttemptAt: Long? = null,
 )
 
-/** `attachment.kind` 取值；v8 起支持 FILE。 */
+/** `attachment.kind` 取值（；v8 起扩展 FILE）。 */
 object AttachmentKind {
     const val IMAGE: String = "IMAGE"
     const val FILE: String = "FILE"
 }
 
-/** `attachment.status` 取值。*/
+/** `attachment.status` 取值。 */
 object AttachmentStatus {
     const val DRAFT: String = "DRAFT"
     const val READY: String = "READY"
@@ -444,10 +591,10 @@ interface CharacterDao {
     suspend fun softDelete(id: String, at: Long)
 
     /**
-     * 定向更新「最近改动时间」（导入收尾用 第 5 条）。
+     * 定向更新「最近改动时间」（导入收尾用， 第 5 条）。
      *
      * 用定向 `UPDATE` 而不是整行 upsert：导入期间用户可能同时在聊天/改角色，
-     * 整行写回会用导入开始时的旧快照覆盖并发写入（不动用户已有数据）。
+     * 整行写回会用导入开始时的旧快照覆盖并发写入（ 3：不动用户已有数据）。
      */
     @Query("UPDATE character SET updatedAt = :at WHERE id = :id")
     suspend fun touchUpdatedAt(id: String, at: Long)
@@ -506,7 +653,10 @@ interface ThreadDao {
     @Query("UPDATE thread SET activeSegmentId = :segmentId, segmentOrdinal = :ordinal WHERE id = :id")
     suspend fun setActiveSegment(id: String, segmentId: String, ordinal: Int)
 
-    // ---- v0.4 导入落库（第 5 条 / §6）----
+    @Query("UPDATE thread SET windowTierOverride = :tier WHERE id = :threadId")
+    suspend fun updateWindowTierOverride(threadId: String, tier: Int?)
+
+    // ---- v0.4 导入落库（ 第 5 条 / §6）----
     // 一律用定向 UPDATE，不用整行 upsert：导入是长任务、和用户的聊天可能并发，
     // 整行写回会用旧快照覆盖用户刚写入的计数/时间。
 
@@ -519,7 +669,7 @@ interface ThreadDao {
     suspend fun bumpLastMessageAt(id: String, at: Long)
 
     /**
-     * 只在更晚时推进 `lastExtractAt`（自动抽取隔离）。
+      * 只在更晚时推进 `lastExtractAt`（隔离自动抽取）。
      *
      * `ChatEngine.extractIfDue` 用 `after(lastExtractAt)` 取待抽取消息；导入收尾把它推到
      * 「最后一条导入消息时间」，导入的往事就不会被下一次自动抽取当成新对话读走。
@@ -539,7 +689,7 @@ interface ThreadDao {
     @Query("UPDATE thread SET kind = :kind WHERE id = :id")
     suspend fun setKind(id: String, kind: String)
 
-    /** 群名复用 thread.title（title 复用；null 表示用默认「你们几个」）。*/
+    /** 群名复用 thread.title（title 复用；null 表示用默认「你们几个」）。 */
     @Query("UPDATE thread SET title = :title WHERE id = :id")
     suspend fun setTitle(id: String, title: String?)
 
@@ -553,7 +703,7 @@ interface ThreadDao {
     suspend fun singleThreadIdsForCharacter(characterId: String): List<String>
 }
 
-/** 群成员读写（thread_member）。*/
+/** 群成员读写（ thread_member）。 */
 @Dao
 interface ThreadMemberDao {
 
@@ -628,8 +778,14 @@ interface MessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(message: MessageEntity)
 
+    @Query(
+        "SELECT COALESCE(SUM(CASE WHEN tokens > LENGTH(content) / 2 THEN tokens ELSE LENGTH(content) / 2 END), 0) " +
+            "FROM message WHERE segmentId = :segmentId AND deletedAt IS NULL AND status = 'OK'",
+    )
+    suspend fun openSegmentEstimatedTokens(segmentId: String): Int
+
     // 倒序 + 主键兜底：同一毫秒的多条消息（群聊一轮里有多个角色）也要稳定排序；
-    // 否则上一条/下一条翻页会漂移（v0.4）。
+     // 否则上一条/下一条翻页会漂移。
     @Query(
         "SELECT * FROM message WHERE threadId = :threadId AND deletedAt IS NULL " +
             "ORDER BY createdAt DESC, id DESC LIMIT :limit",
@@ -649,7 +805,7 @@ interface MessageDao {
     suspend fun chatTailInSegmentOrder(threadId: String, limit: Int): List<MessageWithSegmentOrdinal>
 
     /**
-     * 批量插入，主键冲突就跳过（导入幂等兜底）。
+      * 批量插入，主键冲突就跳过（保证导入幂等）。
      *
      * **不要用返回值做幂等计数**：`OnConflictStrategy.IGNORE` 下 Room 对被忽略的行返回 -1，
      * 语义脆；幂等计数以同事务的 [existingIds] 为准（「不依赖 IGNORE 返回值语义」）。
@@ -664,7 +820,7 @@ interface MessageDao {
     @Query("SELECT id FROM message WHERE threadId = :threadId AND deletedAt IS NULL AND status = 'OK' AND id IN (:ids)")
     suspend fun existingIdsForThread(threadId: String, ids: List<String>): List<String>
 
-    /** 按 id 批量取消息（记忆整理 用 作用域）。*/
+     /** 按 id 批量取消息。 */
     @Query("SELECT * FROM message WHERE id IN (:ids)")
     suspend fun byIds(ids: List<String>): List<MessageEntity>
 
@@ -672,10 +828,9 @@ interface MessageDao {
     suspend fun byId(id: String): MessageEntity?
 
     /**
-     * 聊天页「查看更早」的游标分页（v0.4 消费）。
+      * 聊天页「查看更早」的游标分页。
      *
      * 游标是 `(createdAt, id)`：同一毫秒的消息用主键兜底，翻页不重不漏。
-     * 依据 §8 作用域。
      */
     @Query(
         "SELECT * FROM message WHERE threadId = :threadId AND deletedAt IS NULL " +
@@ -992,14 +1147,14 @@ interface MessageDao {
 
     // 群聊/单聊共用的正序历史。同一毫秒内的多条消息用主键兜底排序，保证多次查询结果稳定
     //（群聊一轮里多个角色可能落在同一毫秒；真正的发言顺序由 ChatRepository.groupHistory
-    // 再按 thread_member.ordinal 兜底，见 步骤 3）。
+    // 再按 thread_member.ordinal 兜底，见  步骤 3）。
     @Query("SELECT * FROM message WHERE threadId = :threadId AND deletedAt IS NULL ORDER BY createdAt ASC, id ASC")
     suspend fun allForThread(threadId: String): List<MessageEntity>
 
     @Query("SELECT * FROM message WHERE threadId = :threadId ORDER BY createdAt ASC, id ASC")
     suspend fun allIncludingDeletedForThread(threadId: String): List<MessageEntity>
 
-    /** 群聊里按发言人过滤（`speakerCharacterId`）；正序、稳定。*/
+    /** 群聊里按发言人过滤（ `speakerCharacterId`）；正序、稳定。 */
     @Query(
         "SELECT * FROM message WHERE threadId = :threadId AND speakerCharacterId = :speakerCharacterId " +
             "AND deletedAt IS NULL ORDER BY createdAt ASC, id ASC",
@@ -1077,7 +1232,7 @@ interface SegmentDao {
     suspend fun byId(id: String): SegmentEntity?
 
     /**
-     * 把当前 OPEN 段的 ordinal 上移（导入事务用 第 3 条）。
+     * 把当前 OPEN 段的 ordinal 上移（导入事务用； 第 3 条）。
      *
      * 带 `state = 'OPEN'` 条件：如果这一瞬间段已被交接/其它路径封存（异常并发），返回 0，
      * 由调用方抛错回滚整个会话事务 —— 绝不把一条已封存的段再改一遍。
@@ -1238,7 +1393,7 @@ interface MemoryDao {
         if (items.isNotEmpty()) insertAll(items)
     }
 
-    /** 只替换某个 owner 维度的行：单聊传 null，群聊传 characterId。*/
+    /** 只替换某个 owner 维度的行：单聊传 null，群聊传 characterId。 */
     @androidx.room.Transaction
     suspend fun replaceForOwner(threadId: String, ownerId: String?, items: List<MemoryItemEntity>) {
         deleteForOwner(threadId, ownerId)
@@ -1270,6 +1425,14 @@ interface ChunkDao {
 
     @Query("SELECT * FROM chunk WHERE threadId = :threadId AND deletedAt IS NULL ORDER BY lastMessageAt DESC LIMIT :limit")
     suspend fun recent(threadId: String, limit: Int): List<ChunkEntity>
+
+    /** 分页读取全历史未删检索块的轻量向量元数据（不含正文，避免大历史 OOM）。 */
+    @Query(
+        "SELECT id, dim, vec, scale, lastMessageAt, sourceKind, scriptSectionId FROM chunk " +
+            "WHERE threadId = :threadId AND deletedAt IS NULL " +
+            "ORDER BY lastMessageAt DESC, id DESC LIMIT :limit OFFSET :offset",
+    )
+    suspend fun vectorMetaPage(threadId: String, limit: Int, offset: Int): List<ChunkVectorMeta>
 
     /** 按 id 批量取检索块（群聊召回：关键词先出 id，再取原文，避免全表载入向量）。 */
     @Query("SELECT * FROM chunk WHERE id IN (:ids) AND deletedAt IS NULL")
@@ -1303,6 +1466,15 @@ interface ChunkDao {
     )
     suspend fun searchTerms(threadId: String, terms: List<String>, limit: Int): List<ChunkScore>
 
+    /** 全历史未删检索块的关键词倒排查询（过滤 chunk.deletedAt IS NULL）。 */
+    @Query(
+        "SELECT t.chunkId AS chunkId, SUM(t.weight) AS score FROM chunk_term t " +
+            "INNER JOIN chunk c ON t.chunkId = c.id " +
+            "WHERE t.threadId = :threadId AND c.deletedAt IS NULL AND t.term IN (:terms) " +
+            "GROUP BY t.chunkId ORDER BY score DESC LIMIT :limit",
+    )
+    suspend fun searchLiveTerms(threadId: String, terms: List<String>, limit: Int): List<ChunkScore>
+
     @Query("DELETE FROM chunk_term WHERE chunkId IN (:chunkIds)")
     suspend fun deleteTerms(chunkIds: List<String>)
 
@@ -1311,18 +1483,207 @@ interface ChunkDao {
 
     @Query("DELETE FROM chunk_term WHERE chunkId IN (SELECT id FROM chunk WHERE segmentId = :segmentId)")
     suspend fun deleteTermsForSegment(segmentId: String)
+
+    @Query("DELETE FROM chunk_term WHERE chunkId IN (SELECT id FROM chunk WHERE threadId = :threadId AND sourceKind = 'SCRIPT')")
+    suspend fun deleteScriptTermsForThread(threadId: String)
+
+    @Query("DELETE FROM chunk WHERE threadId = :threadId AND sourceKind = 'SCRIPT'")
+    suspend fun deleteScriptChunksForThread(threadId: String)
+
+    @Query(
+        "SELECT * FROM chunk WHERE threadId = :threadId AND sourceKind = 'SCRIPT' " +
+            "AND deletedAt IS NULL AND dim = 0 ORDER BY createdAt ASC, id ASC",
+    )
+    suspend fun scriptChunksPendingVector(threadId: String): List<ChunkEntity>
+
+    /** 全历史未删检索块的关键词倒排查询（排除指定剧本分段，供总纲/当前幕排重）。 */
+    @Query(
+        "SELECT t.chunkId AS chunkId, SUM(t.weight) AS score FROM chunk_term t " +
+            "INNER JOIN chunk c ON t.chunkId = c.id " +
+            "WHERE t.threadId = :threadId AND c.deletedAt IS NULL " +
+            "AND (c.scriptSectionId IS NULL OR c.scriptSectionId NOT IN (:excludedSectionIds)) " +
+            "AND t.term IN (:terms) " +
+            "GROUP BY t.chunkId ORDER BY score DESC LIMIT :limit",
+    )
+    suspend fun searchLiveTermsExcludingSections(
+        threadId: String,
+        terms: List<String>,
+        excludedSectionIds: List<String>,
+        limit: Int,
+    ): List<ChunkScore>
 }
 
 data class ChunkScore(val chunkId: String, val score: Int)
 
+data class ChunkVectorMeta(
+    val id: String,
+    val dim: Int,
+    val vec: ByteArray,
+    val scale: Float,
+    val lastMessageAt: Long,
+    val sourceKind: String,
+    val scriptSectionId: String?,
+)
+
+@Dao
+interface ScriptDao {
+    @Query("SELECT * FROM script_doc WHERE threadId = :threadId AND status = 'ACTIVE' LIMIT 1")
+    suspend fun docByThread(threadId: String): ScriptDocEntity?
+
+    @Query("SELECT * FROM script_doc WHERE id = :scriptId LIMIT 1")
+    suspend fun docById(scriptId: String): ScriptDocEntity?
+
+    @Query("SELECT * FROM script_section WHERE scriptId = :scriptId ORDER BY orderIndex ASC")
+    suspend fun sectionsForScript(scriptId: String): List<ScriptSectionEntity>
+
+    @Query("SELECT * FROM script_section WHERE threadId = :threadId ORDER BY orderIndex ASC")
+    suspend fun sectionsForThread(threadId: String): List<ScriptSectionEntity>
+
+    @Query("SELECT * FROM script_section WHERE scriptId = :scriptId AND orderIndex = :orderIndex LIMIT 1")
+    suspend fun sectionByOrder(scriptId: String, orderIndex: Int): ScriptSectionEntity?
+
+    @Query("SELECT * FROM script_section WHERE id IN (:ids) ORDER BY orderIndex ASC")
+    suspend fun sectionsByIds(ids: List<String>): List<ScriptSectionEntity>
+
+    @Query("SELECT * FROM script_section WHERE scriptId = :scriptId AND isOutline = 1 ORDER BY orderIndex ASC")
+    suspend fun outlineSections(scriptId: String): List<ScriptSectionEntity>
+
+    @Query("SELECT id FROM script_section WHERE scriptId = :scriptId AND isOutline = 1 ORDER BY orderIndex ASC")
+    suspend fun outlineSectionIds(scriptId: String): List<String>
+
+    @Query("SELECT COUNT(*) FROM script_section WHERE scriptId = :scriptId")
+    suspend fun sectionCount(scriptId: String): Int
+
+    @Query(
+        "SELECT id, scriptId, orderIndex, title, charCount, isOutline " +
+            "FROM script_section WHERE scriptId = :scriptId ORDER BY orderIndex ASC",
+    )
+    suspend fun sectionMetasByScript(scriptId: String): List<ScriptSectionMeta>
+
+    @Query(
+        "SELECT id, scriptId, orderIndex, title, charCount, isOutline " +
+            "FROM script_section WHERE scriptId = :scriptId " +
+            "AND title LIKE '%' || :keyword || '%' ESCAPE '\\' " +
+            "ORDER BY orderIndex ASC LIMIT :limit",
+    )
+    suspend fun searchSectionMetas(
+        scriptId: String,
+        keyword: String,
+        limit: Int = 200,
+    ): List<ScriptSectionMeta>
+
+    @Query(
+        """
+        SELECT id, scriptId, orderIndex, title, charCount, isOutline
+        FROM script_section
+        WHERE scriptId = :scriptId AND id IN (:ids)
+        ORDER BY orderIndex ASC
+        """,
+    )
+    suspend fun sectionMetasByIds(scriptId: String, ids: List<String>): List<ScriptSectionMeta>
+
+    @Query("SELECT * FROM script_section WHERE id = :sectionId LIMIT 1")
+    suspend fun sectionById(sectionId: String): ScriptSectionEntity?
+
+    @Query("SELECT * FROM script_doc WHERE threadId = :threadId AND status = 'STAGING' ORDER BY createdAt ASC")
+    suspend fun stagingDocsByThread(threadId: String): List<ScriptDocEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertDoc(doc: ScriptDocEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSections(sections: List<ScriptSectionEntity>)
+
+    @Query(
+        "UPDATE script_doc SET currentSectionIndex = :currentSectionIndex, " +
+            "turnsSinceAdvance = :turnsSinceAdvance, " +
+            "lastAdvanceAssistantMessageId = :lastAdvanceAssistantMessageId, " +
+            "previousSectionIndex = :previousSectionIndex, " +
+            "updatedAt = :updatedAt WHERE id = :scriptId",
+    )
+    suspend fun updateProgress(
+        scriptId: String,
+        currentSectionIndex: Int,
+        turnsSinceAdvance: Int,
+        lastAdvanceAssistantMessageId: String?,
+        previousSectionIndex: Int?,
+        updatedAt: Long,
+    ): Int
+
+    @Query("UPDATE script_doc SET autoAdvance = :enabled, updatedAt = :updatedAt WHERE id = :scriptId")
+    suspend fun setAutoAdvance(scriptId: String, enabled: Boolean, updatedAt: Long): Int
+
+    @Query("UPDATE script_doc SET extraOutline = :extraOutline, updatedAt = :updatedAt WHERE id = :scriptId")
+    suspend fun updateExtraOutline(scriptId: String, extraOutline: String?, updatedAt: Long): Int
+
+    @Query("UPDATE script_doc SET updatedAt = :updatedAt WHERE id = :scriptId")
+    suspend fun touchUpdatedAt(scriptId: String, updatedAt: Long): Int
+
+    @Query("UPDATE script_doc SET status = :status, updatedAt = :updatedAt WHERE id = :scriptId")
+    suspend fun updateDocStatus(scriptId: String, status: String, updatedAt: Long): Int
+
+    @Query("UPDATE script_doc SET title = :title, sourceFormat = :sourceFormat, updatedAt = :updatedAt WHERE id = :scriptId")
+    suspend fun updateDocTitleAndFormat(scriptId: String, title: String, sourceFormat: String, updatedAt: Long): Int
+
+    @Query(
+        "UPDATE script_doc SET title = :title, extraOutline = :extraOutline, " +
+            "retrievalMode = :retrievalMode, aiRoleMode = :aiRoleMode, " +
+            "aiRoleName = :aiRoleName, userRoleName = :userRoleName, " +
+            "status = 'ACTIVE', updatedAt = :updatedAt WHERE id = :scriptId",
+    )
+    suspend fun activateDoc(
+        scriptId: String,
+        title: String,
+        extraOutline: String?,
+        retrievalMode: String,
+        aiRoleMode: String,
+        aiRoleName: String?,
+        userRoleName: String?,
+        updatedAt: Long,
+    ): Int
+
+    @Query("UPDATE script_section SET isOutline = :isOutline WHERE id = :sectionId")
+    suspend fun setSectionOutline(sectionId: String, isOutline: Boolean): Int
+
+    @Query("UPDATE script_section SET isOutline = :isOutline WHERE id IN (:sectionIds)")
+    suspend fun setSectionsOutline(sectionIds: List<String>, isOutline: Boolean): Int
+
+    @Query(
+        "UPDATE script_section SET title = :title, content = :content, " +
+            "contentBlob = :contentBlob, charCount = :charCount WHERE id = :sectionId",
+    )
+    suspend fun updateSectionContent(
+        sectionId: String,
+        title: String,
+        content: String,
+        contentBlob: ByteArray?,
+        charCount: Int,
+    ): Int
+
+    @Query("SELECT scriptId FROM script_section WHERE id = :sectionId LIMIT 1")
+    suspend fun scriptIdForSection(sectionId: String): String?
+
+    @Query("DELETE FROM script_section WHERE threadId = :threadId")
+    suspend fun deleteSectionsForThread(threadId: String)
+
+    @Query("DELETE FROM script_doc WHERE threadId = :threadId")
+    suspend fun deleteDocForThread(threadId: String)
+
+    @Query("DELETE FROM script_section WHERE scriptId = :scriptId")
+    suspend fun deleteSectionsForScript(scriptId: String)
+
+    @Query("DELETE FROM script_doc WHERE id = :scriptId")
+    suspend fun deleteDocById(scriptId: String)
+}
+
 /**
- * 附件读写（v0.5.0）。
+ * 附件读写。
  *
  * 约定：
  * - 所有「对外可见」查询都过滤 `deletedAt IS NULL`；
  * - 软删只改标记，不删文件——文件由调用方 `AttachmentStore.delete(localPath)` 或启动/清空时的
  *   孤儿清理回收（`AttachmentRepository` 文档里写清这层分工）；陈旧草稿/失败态/未绑定 READY 由
- *   `AttachmentRepository.sweepStaleDrafts` 先软删，再由孤儿清理删文件；
+  *   `AttachmentRepository.sweepStaleDrafts` 先软删，再由孤儿清理删文件；
  * - `bindToMessage` 带 `deletedAt IS NULL` 条件，绑定失败返回 0，由仓储层抛可读异常并回滚事务。
  */
 @Dao
@@ -1335,7 +1696,6 @@ interface AttachmentDao {
      *
      * 不过滤 `deletedAt`：可能返回**已软删**行（仓储在状态机推进/绑定后复核用）。
      * 不要拿它做 UI 展示数据源；未来 UI 需要按 id 展示时另加 `byIdLive()`（过滤 `deletedAt IS NULL`）。
-     * 依据：` 建议 7。
      */
     @Query("SELECT * FROM attachment WHERE id = :id")
     suspend fun byId(id: String): AttachmentEntity?
@@ -1347,7 +1707,7 @@ interface AttachmentDao {
     )
     suspend fun byMessageId(messageId: String): List<AttachmentEntity>
 
-    /** 草稿箱：尚未绑定消息的 DRAFT（` 草稿可空 messageId）。*/
+     /** 草稿箱：尚未绑定消息的 DRAFT。 */
     @Query(
         "SELECT * FROM attachment WHERE status = 'DRAFT' AND messageId IS NULL AND deletedAt IS NULL " +
             "ORDER BY createdAt ASC, id ASC",
@@ -1355,8 +1715,7 @@ interface AttachmentDao {
     suspend fun listDraft(): List<AttachmentEntity>
 
     /**
-     * 启动维护用：**陈旧且未绑定**的草稿/失败态/READY 行
-     * （v0.5.0 ` 扩面，`）。
+     * 启动维护用：**陈旧且未绑定**的草稿/失败态/READY 行。
      *
      * 为什么需要它：启动孤儿文件清理的 keep 集合是 `deletedAt IS NULL` 的**活行**，而
      * 删草稿/绑定失败/导入中删除等路径留下的行仍是活行，孤儿清理永远不会回收它们 →
@@ -1366,13 +1725,13 @@ interface AttachmentDao {
      * 条件刻意收窄（不误删）：
      * - `messageId IS NULL`：已绑定到消息的附件属于某轮对话，不在清理面；
      * - `status IN ('DRAFT','FAILED','READY')`：SENT/SENDING 与已绑定行不动。
-     *   **READY 必须包含在内（依据：`）**：生产代码从不写
+     *   **READY 必须包含在内**：生产代码从不写
      *   [AttachmentStatus.FAILED]（全仓只有读取过滤），`AttachmentRepository.bindToMessage`
      *   整批回滚后行仍是 READY；「选图成功即 READY、没发就离开/进程被杀」也留下 READY
      *   未绑定行。旧条件 `('DRAFT','FAILED')` 永远扫不到它们 → 永久活行 + 永久文件；
      * - `createdAt < :cutoff`：只清 TTL 之外的，新鲜草稿必须保下来（用户可能正在选图/打字）。
      *
-     * 扩到 READY 的安全性（依据：`）：本查询只在**启动**时由
+     * 扩到 READY 的安全性：本查询只在**启动**时由
      * `PulsezApp` 后台的 `sweepStaleDrafts` 调用；草稿只存在于内存、跨进程不恢复
      * （`ChatViewModel.load()` 不恢复草稿，`listDraft()` 无生产调用），所以启动时刻不存在
      * 「马上就要发的 READY 内存草稿」；24h TTL 远大于正常选图→发送间隔，TTL 内新鲜 READY 保留。
@@ -1389,8 +1748,7 @@ interface AttachmentDao {
      * 用带条件的 UPDATE 而不是先查后删：查询与删除之间可能有别的流程把行绑定到消息
      * （用户恰好这时点发送），条件不满足时更新 0 行，调用方据此**不删文件**。
      *
-     * READY 在条件里：绑定失败回滚后行仍是 READY（生产从不写 FAILED），
-     * 依据 ` 理由与安全性见 [staleUnboundDrafts]。
+     * READY 在条件里：绑定失败回滚后行仍可能是 READY；理由与安全性见 [staleUnboundDrafts]。
      *
      * @return 1 = 本次软删成功；0 = 行已不在条件内（已绑定/已软删/还新鲜）
      */
@@ -1428,8 +1786,7 @@ interface AttachmentDao {
     /**
      * 物理清掉已软删行（可选维护操作，按需调用；不自动跑）。
      *
-     * **预留（v0.5.1+，`）**：目前生产代码无调用（软删行保留是为了可追溯，
-     * 也避免在维护动作里做硬删）。保留给「压缩/重置数据库」类维护动作；不要当死代码删掉。
+     * 软删行会保留以便追溯；此方法不自动调用。
      */
     @Query("DELETE FROM attachment WHERE deletedAt IS NOT NULL")
     suspend fun clearSoftDeleted(): Int
@@ -1462,7 +1819,7 @@ interface AttachmentDao {
     )
     suspend fun liveRemoteFileReferences(): List<RemoteFileReference>
 
-    /** 仍在使用的附件 id（启动孤儿文件清理的 keep 集合）。 */
+     /** 仍在使用的附件 id，供启动时清理孤儿文件。 */
     @Query("SELECT id FROM attachment WHERE deletedAt IS NULL")
     suspend fun idsInUse(): List<String>
 }
@@ -1501,9 +1858,14 @@ interface PendingAttachmentDeleteDao {
         ImportSourceSessionEntity::class,
         DeletedCharacterEntity::class,
         PendingAttachmentDeleteEntity::class,
+        ScriptDocEntity::class,
+        ScriptSectionEntity::class,
     ],
     // v9: local credential binding for remote attachment cleanup; raw queue is installed by migration/callback.
-    version = 9,
+    // v10: thread.windowTierOverride + index on chunk_term(threadId, term).
+    // v11: script_doc, script_section, and chunk sourceKind/scriptSectionId for single-chat script mode.
+    // v12: script_doc status/retrieval/role modes + script_section.contentBlob + import_batch_group script routing + FTS4 script_fts.
+    version = 12,
     exportSchema = true,
 )
 abstract class PulsezDatabase : RoomDatabase() {
@@ -1519,20 +1881,21 @@ abstract class PulsezDatabase : RoomDatabase() {
     abstract fun importBatchDao(): ImportBatchDao
     abstract fun deletedCharacterDao(): DeletedCharacterDao
     abstract fun pendingAttachmentDeleteDao(): PendingAttachmentDeleteDao
+    abstract fun scriptDao(): ScriptDao
 
     companion object {
         /**
          * v1 → v2 迁移。
          *
-         * 按 给出的 SQL 执行；唯一必要偏离是 `thread` 表：
+         * 按  给出的 SQL 执行；唯一必要偏离是 `thread` 表：
          * v2 要求 `characterId` 可空，而 SQLite 无法把已有列从 NOT NULL 改成可空
          * （`ALTER TABLE ... ALTER COLUMN ... DROP NOT NULL` 到 SQLite 3.53.0 才出现，
-         * Android 12 / API 31 自带的是 3.32，见 与
+         * Android 12 / API 31 自带的是 3.32，见  与
          * https://www.sqlite.org/lang_altertable.html 、
          * https://developer.android.com/reference/android/database/sqlite/package-summary）。
          * 因此 `thread` 用官方推荐的「新建表 → 拷数据 → 删旧表 → 改名 → 重建索引」12 步法，
          * 顺带在同一张新表里带上 `kind` 列（默认 'SINGLE'，旧行语义不变）。
-         * 其余表严格按 的 ALTER/CREATE 执行。
+         * 其余表严格按  的 ALTER/CREATE 执行。
          *
          * 整个过程由 SQLiteOpenHelper 包在事务里（Room 迁移失败会抛
          * "Migration didn't properly handle"），不会留下半迁移状态。
@@ -1595,10 +1958,10 @@ abstract class PulsezDatabase : RoomDatabase() {
         }
 
         /**
-         * v2 → v3 迁移（v0.5.0）。
+         * v2 → v3 迁移。
          *
          * **只新增 `attachment` 一张表 + 两个索引**，不重建、不修改任何 v2 旧表/旧列——
-         * 所以 v2 用户的聊天、记忆、检索块、群成员数据一条都不动。
+         * 所以 v2 用户的聊天、记忆、检索块、群成员数据一条都不动（ 3）。
          *
          * SQL 必须与 Room 编译期从 [AttachmentEntity] 生成的建表语句逐列一致
          * （类型 / NOT NULL / 默认值 / 主键 / 索引），否则 Room 的
@@ -1641,7 +2004,7 @@ abstract class PulsezDatabase : RoomDatabase() {
 
         /**
          * v3 → v4: persist per-source provenance, assignments and batch status for atomic grouped imports.
-         * ` confirms the archive has a source-session ID but no
+         * `res/investigation-multiwindow-import.md` confirms the archive has a source-session ID but no
          * TA identity. Keep the historical per-target unique index so old/backup duplicate rows survive;
          * new imports check provenance and exact deterministic message IDs inside the group transaction.
          */
@@ -1689,7 +2052,7 @@ abstract class PulsezDatabase : RoomDatabase() {
 
         /**
          * v4 → v5: only add nullable storage; historical message/import timestamps cannot identify a live event.
-         * 依据 方案 B 与本轮任务的“不回填”约束。
+         * 依据：res/investigation-multicharacter-home.md §4 方案 B 与本轮任务的“不回填”约束。
          */
         val MIGRATION_4_5: Migration = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -1769,6 +2132,234 @@ abstract class PulsezDatabase : RoomDatabase() {
                         "WHERE a.`deletedAt` IS NOT NULL AND a.`remoteFileId` IS NOT NULL)",
                 )
             }
+        }
+
+        val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `thread` ADD COLUMN `windowTierOverride` INTEGER DEFAULT NULL")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_chunk_term_threadId_term` ON `chunk_term` (`threadId`, `term`)",
+                )
+            }
+        }
+
+        val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `script_doc` (" +
+                        "`id` TEXT NOT NULL, " +
+                        "`threadId` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`sourceFileName` TEXT, " +
+                        "`sourceFormat` TEXT NOT NULL, " +
+                        "`extraOutline` TEXT, " +
+                        "`currentSectionIndex` INTEGER NOT NULL DEFAULT 0, " +
+                        "`autoAdvance` INTEGER NOT NULL DEFAULT 1, " +
+                        "`turnsSinceAdvance` INTEGER NOT NULL DEFAULT 0, " +
+                        "`lastAdvanceAssistantMessageId` TEXT, " +
+                        "`previousSectionIndex` INTEGER, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_script_doc_threadId` " +
+                        "ON `script_doc` (`threadId`)",
+                )
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `script_section` (" +
+                        "`id` TEXT NOT NULL, " +
+                        "`scriptId` TEXT NOT NULL, " +
+                        "`threadId` TEXT NOT NULL, " +
+                        "`orderIndex` INTEGER NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`content` TEXT NOT NULL, " +
+                        "`charCount` INTEGER NOT NULL, " +
+                        "`isOutline` INTEGER NOT NULL DEFAULT 0, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_script_section_scriptId_orderIndex` " +
+                        "ON `script_section` (`scriptId`, `orderIndex`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_script_section_threadId_orderIndex` " +
+                        "ON `script_section` (`threadId`, `orderIndex`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_script_section_scriptId_isOutline` " +
+                        "ON `script_section` (`scriptId`, `isOutline`)",
+                )
+
+                db.execSQL(
+                    "ALTER TABLE `chunk` ADD COLUMN `sourceKind` TEXT NOT NULL DEFAULT 'CHAT'",
+                )
+                db.execSQL(
+                    "ALTER TABLE `chunk` ADD COLUMN `scriptSectionId` TEXT",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_chunk_threadId_sourceKind` " +
+                        "ON `chunk` (`threadId`, `sourceKind`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_chunk_scriptSectionId` " +
+                        "ON `chunk` (`scriptSectionId`)",
+                )
+
+                installScriptFts(db)
+                installScriptDeletionGuards(db)
+            }
+        }
+
+        val MIGRATION_11_12: Migration = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `script_doc` ADD COLUMN `status` TEXT NOT NULL DEFAULT 'ACTIVE'")
+                db.execSQL("ALTER TABLE `script_doc` ADD COLUMN `retrievalMode` TEXT NOT NULL DEFAULT 'SCENE'")
+                db.execSQL("ALTER TABLE `script_doc` ADD COLUMN `aiRoleMode` TEXT NOT NULL DEFAULT 'KEEP_SELF'")
+                db.execSQL("ALTER TABLE `script_doc` ADD COLUMN `aiRoleName` TEXT")
+                db.execSQL("ALTER TABLE `script_doc` ADD COLUMN `userRoleName` TEXT")
+                db.execSQL("DROP INDEX IF EXISTS `index_script_doc_threadId`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_script_doc_threadId` ON `script_doc` (`threadId`)")
+
+                db.execSQL("ALTER TABLE `script_section` ADD COLUMN `contentBlob` BLOB")
+
+                db.execSQL("ALTER TABLE `import_batch_group` ADD COLUMN `importMode` TEXT NOT NULL DEFAULT 'CHAT'")
+                db.execSQL("ALTER TABLE `import_batch_group` ADD COLUMN `importedScriptId` TEXT")
+                db.execSQL("ALTER TABLE `import_batch_group` ADD COLUMN `tailSegmentId` TEXT")
+
+                // 清理旧版 SCRIPT chunk/term，保留全部 CHAT 记忆。
+                db.execSQL(
+                    "DELETE FROM `chunk_term` WHERE `chunkId` IN (SELECT `id` FROM `chunk` WHERE `sourceKind` = 'SCRIPT')",
+                )
+                db.execSQL("DELETE FROM `chunk` WHERE `sourceKind` = 'SCRIPT'")
+
+                installScriptFts(db)
+                db.execSQL("DROP TRIGGER IF EXISTS `guard_live_script_chunk_insert`")
+                installScriptDeletionGuards(db)
+
+                // 将存量 v11 剧本章节索引至新 FTS4 虚表，避免升级后既有剧本失搜。
+                backfillV11SectionsToFts(db)
+            }
+        }
+
+        private const val FTS_BACKFILL_BATCH_SIZE = 20
+
+        private fun backfillV11SectionsToFts(db: SupportSQLiteDatabase) {
+            db.compileStatement(
+                "INSERT INTO `script_fts` (`sectionId`, `scriptId`, `threadId`, `orderIndex`, `isOutline`, `tokens`) " +
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+            ).use { stmt ->
+                var lastRowId = 0L
+                val batch = ArrayList<Array<String>>(FTS_BACKFILL_BATCH_SIZE)
+                while (true) {
+                    batch.clear()
+                    var fetchedCount = 0
+                    db.query(
+                        "SELECT `rowid`, `id`, `scriptId`, `threadId`, `orderIndex`, `isOutline`, `title`, `content`, `contentBlob` " +
+                            "FROM `script_section` WHERE `rowid` > ? ORDER BY `rowid` ASC LIMIT $FTS_BACKFILL_BATCH_SIZE",
+                        arrayOf<Any>(lastRowId),
+                    ).use { cursor ->
+                        val rowIdIdx = cursor.getColumnIndexOrThrow("rowid")
+                        val idIdx = cursor.getColumnIndexOrThrow("id")
+                        val scriptIdx = cursor.getColumnIndexOrThrow("scriptId")
+                        val threadIdx = cursor.getColumnIndexOrThrow("threadId")
+                        val orderIdx = cursor.getColumnIndexOrThrow("orderIndex")
+                        val outlineIdx = cursor.getColumnIndexOrThrow("isOutline")
+                        val titleIdx = cursor.getColumnIndexOrThrow("title")
+                        val contentIdx = cursor.getColumnIndexOrThrow("content")
+                        val blobIdx = cursor.getColumnIndexOrThrow("contentBlob")
+                        while (cursor.moveToNext()) {
+                            fetchedCount++
+                            lastRowId = cursor.getLong(rowIdIdx)
+                            val title = cursor.getString(titleIdx)
+                            val content = cursor.getString(contentIdx)
+                            val blob = if (cursor.isNull(blobIdx)) null else cursor.getBlob(blobIdx)
+                            val decoded = ScriptSectionContentCodec.decode(content, blob)
+                            val tokens = ScriptSearchTokenizer.tokenizeForIndex(title, decoded)
+                            if (tokens.isEmpty()) continue
+                            batch.add(
+                                arrayOf(
+                                    cursor.getString(idIdx),
+                                    cursor.getString(scriptIdx),
+                                    cursor.getString(threadIdx),
+                                    cursor.getInt(orderIdx).toString(),
+                                    if (cursor.getInt(outlineIdx) != 0) "1" else "0",
+                                    tokens,
+                                ),
+                            )
+                        }
+                    }
+                    for (row in batch) {
+                        stmt.clearBindings()
+                        stmt.bindString(1, row[0])
+                        stmt.bindString(2, row[1])
+                        stmt.bindString(3, row[2])
+                        stmt.bindString(4, row[3])
+                        stmt.bindString(5, row[4])
+                        stmt.bindString(6, row[5])
+                        stmt.executeInsert()
+                    }
+                    if (fetchedCount < FTS_BACKFILL_BATCH_SIZE) break
+                }
+            }
+        }
+
+        /** 原生 FTS4 剧本检索虚表（不注册进 @Database(entities)，沿用 remote_file_cleanup 先例）。 */
+        internal fun installScriptFts(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS `script_fts` USING fts4(" +
+                    "`sectionId`, " +
+                    "`scriptId`, " +
+                    "`threadId`, " +
+                    "`orderIndex`, " +
+                    "`isOutline`, " +
+                    "`tokens`, " +
+                    "notindexed=`sectionId`, " +
+                    "notindexed=`scriptId`, " +
+                    "notindexed=`threadId`, " +
+                    "notindexed=`orderIndex`, " +
+                    "notindexed=`isOutline`" +
+                    ")",
+            )
+        }
+
+        /**
+         * Script-table orphan, unique-ACTIVE, retired-SCRIPT-chunk & FTS cleanup guards; kept separate
+         * from [installRoleDeletionGuards] so v5->v12 chained migrations do not reference script tables before v11.
+         */
+        internal fun installScriptDeletionGuards(db: SupportSQLiteDatabase) {
+            installScriptFts(db)
+            val statements = listOf(
+                "CREATE TRIGGER IF NOT EXISTS `guard_live_script_doc_insert` BEFORE INSERT ON `script_doc` " +
+                    "WHEN NOT EXISTS(SELECT 1 FROM `thread` WHERE `id` = NEW.`threadId` AND `kind` = 'SINGLE') OR " +
+                    "EXISTS(SELECT 1 FROM `thread` JOIN `deleted_character` ON `thread`.`characterId` = `deleted_character`.`characterId` " +
+                        "WHERE `thread`.`id` = NEW.`threadId` AND `thread`.`kind` = 'SINGLE') " +
+                    "BEGIN SELECT RAISE(ABORT, 'single chat deleted or invalid'); END",
+                "CREATE TRIGGER IF NOT EXISTS `guard_unique_active_script_doc_insert` BEFORE INSERT ON `script_doc` " +
+                    "WHEN NEW.`status` = 'ACTIVE' AND EXISTS(" +
+                        "SELECT 1 FROM `script_doc` WHERE `threadId` = NEW.`threadId` AND `status` = 'ACTIVE'" +
+                    ") BEGIN SELECT RAISE(ABORT, 'active script already exists for thread'); END",
+                "CREATE TRIGGER IF NOT EXISTS `guard_unique_active_script_doc_update` BEFORE UPDATE OF `status`, `threadId` ON `script_doc` " +
+                    "WHEN NEW.`status` = 'ACTIVE' AND EXISTS(" +
+                        "SELECT 1 FROM `script_doc` WHERE `threadId` = NEW.`threadId` AND `status` = 'ACTIVE' AND `id` != OLD.`id`" +
+                    ") BEGIN SELECT RAISE(ABORT, 'active script already exists for thread'); END",
+                "CREATE TRIGGER IF NOT EXISTS `guard_live_script_section_insert` BEFORE INSERT ON `script_section` " +
+                    "WHEN NOT EXISTS(SELECT 1 FROM `script_doc` WHERE `id` = NEW.`scriptId` AND `threadId` = NEW.`threadId`) OR " +
+                    "NOT EXISTS(SELECT 1 FROM `thread` WHERE `id` = NEW.`threadId` AND `kind` = 'SINGLE') OR " +
+                    "EXISTS(SELECT 1 FROM `thread` JOIN `deleted_character` ON `thread`.`characterId` = `deleted_character`.`characterId` " +
+                        "WHERE `thread`.`id` = NEW.`threadId` AND `thread`.`kind` = 'SINGLE') " +
+                    "BEGIN SELECT RAISE(ABORT, 'script or chat deleted'); END",
+                "CREATE TRIGGER IF NOT EXISTS `guard_live_script_chunk_insert` BEFORE INSERT ON `chunk` " +
+                    "WHEN NEW.`sourceKind` = 'SCRIPT' " +
+                    "BEGIN SELECT RAISE(ABORT, 'script chunks retired in v12'); END",
+                "CREATE TRIGGER IF NOT EXISTS `cleanup_script_fts_after_doc_delete` AFTER DELETE ON `script_doc` " +
+                    "BEGIN DELETE FROM `script_fts` WHERE `scriptId` = OLD.`id`; END",
+                "CREATE TRIGGER IF NOT EXISTS `cleanup_script_fts_after_thread_delete` AFTER DELETE ON `thread` " +
+                    "BEGIN DELETE FROM `script_fts` WHERE `threadId` = OLD.`id`; END",
+            )
+            statements.forEach(db::execSQL)
         }
 
         /** Database-level gates also cover existing ViewModels and workers that finish after deletion. */
@@ -1959,17 +2550,20 @@ abstract class PulsezDatabase : RoomDatabase() {
         private val DATABASE_INVARIANTS_CALLBACK = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 installRoleDeletionGuards(db)
+                installScriptFts(db)
+                installScriptDeletionGuards(db)
                 installRemoteFileCleanupQueue(db)
             }
 
             override fun onOpen(db: SupportSQLiteDatabase) {
+                if (db.isReadOnly) return
                 installRemoteFileCleanupQueue(db)
             }
         }
 
         fun create(context: Context): PulsezDatabase =
             Room.databaseBuilder(context, PulsezDatabase::class.java, "pulsez.db")
-                // v1→...→v8→v9 链式迁移必须全部注册；历史数据均由增量迁移保留。
+                // v1→...→v11→v12 链式迁移必须全部注册；历史数据均由增量迁移保留。
                 // 刻意不加 fallbackToDestructiveMigration：宁可迁移失败暴露问题，也不静默清空用户数据。
                 .addMigrations(
                     MIGRATION_1_2,
@@ -1980,6 +2574,9 @@ abstract class PulsezDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
                 )
                 .addCallback(DATABASE_INVARIANTS_CALLBACK)
                 .build()

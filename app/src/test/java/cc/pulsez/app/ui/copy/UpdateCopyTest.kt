@@ -10,19 +10,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「检查更新」文案回归（-A；纯 JVM，不碰 Android/Compose）。
+ * 「检查更新」文案回归（v0.5.1，D1-A；纯 JVM，不碰 Android/Compose）。
  *
- *
- * -（设置页顶部行状态与文案草案）、（对话框逐字草案）、
- *（手动检查失败一句）、（更新检查的隐私口径）；
- * -（禁用词、全角标点、按钮 ≤20 字）；（三问：是什么 /
- * 要不要用 / 不用会怎样；角色代词只用 TA；不制造不存在的功能）；
- * - ：不出现「必须/强制」；**不承诺 App 内下载安装**，只说打开浏览器下载。
+ * 依据：
+ * - （设置页顶部行状态与文案草案）（对话框逐字草案）、
+ *   §4.6（手动检查失败一句）、§4.8/§6.3（更新检查的隐私口径）；
+ * - （禁用词、全角标点、按钮 ≤20 字）；（三问：是什么 /
+ *   要不要用 / 不用会怎样；角色代词只用 TA；不制造不存在的功能）；
+ * - 任务书：不出现「必须/强制」；**不承诺 App 内下载安装**，只说打开浏览器下载。
  */
 class UpdateCopyTest {
 
     private companion object {
-        /** 禁用词 + 本轮额外口径（不承诺不存在的能力）。 */
+        /**  禁用词 + 本轮额外口径（不承诺不存在的能力）。 */
         private val BANNED: List<String> = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "Embedding", "缓存",
             "API Key", "记忆检索", "关键词",
@@ -32,7 +32,7 @@ class UpdateCopyTest {
             "自动安装", "静默安装",
         )
 
-        /** 角色代词只允许 TA。 */
+        /** 角色代词只允许 TA（）。 */
         private val PRONOUN_BANNED: List<String> = listOf("她", "他")
 
         /** 便于批量断言的全部用户可见文案（名称 → 文本）。 */
@@ -112,7 +112,7 @@ class UpdateCopyTest {
             "0.5.0 · 有新版本 0.5.2",
             UpdateCopy.rowValue(UpdateUiState.Available(manifest()), installed),
         )
-        // 07：已跳过必须如实显示「有新版本 X · 已跳过」，不得显示「已是最新」。
+        // 评审 07：已跳过必须如实显示「有新版本 X · 已跳过」，不得显示「已是最新」。
         assertEquals(
             "0.5.0 · 有新版本 0.5.2 · 已跳过",
             UpdateCopy.rowValue(UpdateUiState.Ignored(manifest(), 1L), installed),
@@ -288,7 +288,7 @@ class UpdateCopyTest {
 
     @Test
     fun `浏览器打不开给可执行的下一步`() {
-        // 13：文案必须与界面行为一致——地址就在对话框里显示（下面），旁边能复制；
+        // 评审 13：文案必须与界面行为一致——地址就在对话框里显示（下面），旁边能复制；
         // 不再让用户「去复制」却找不到入口（旧的「试试」式无入口指令）。
         assertEquals(
             "这台手机没找到能打开网页的浏览器。下载地址在下面，复制后粘到浏览器里打开。",
@@ -326,7 +326,7 @@ class UpdateCopyTest {
         }
         allCopy().forEach { (name, text) ->
             assertFalse("「$name」用了 ASCII 省略号 ...", text.contains("..."))
-            //：省略号用 `……`；不允许单点 `…`。
+            // 省略号用 `……`；不允许单点 `…`。
             if (text.contains("…")) {
                 assertTrue("「$name」省略号必须是 ……", text.contains("……"))
             }

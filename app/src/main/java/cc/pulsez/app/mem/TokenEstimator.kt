@@ -3,10 +3,10 @@ package cc.pulsez.app.mem
 import kotlin.math.ceil
 
 /**
- * 本地 token 估算器：写入时冻结估算值、事后可按 usage 校准（02 §1.7、03 §2 / §9）。
+ * 本地 token 估算器：写入时冻结估算值、事后可按服务端 usage 校准。
  *
- * 估算口径（文档给定的起步值，可由 [calibrate] 用真实 usage 在线修正）：
- * - CJK 字符（含中文标点 / 全角符号）：0.7 token / 字（03 §2.1、§9 的 `memory_render_tokens` 口径）
+ * 本地估算权重（可由 [calibrate] 用真实 usage 在线修正）：
+ * - CJK 字符（含中文标点 / 全角符号）：0.7 token / 字
  * - 拉丁字母：4 字符 / token（0.25 token / 字符）
  * - ASCII 数字：0.5 token / 字符（数字串单独计价，避免按字母低估）
  * - ASCII 标点：0.25 token / 字符（标点单独处理）
@@ -14,25 +14,23 @@ import kotlin.math.ceil
  * - 其它（emoji、其它文字）：1 token / code point
  * 总权重向上取整；空串返回 0。
  *
- * 对应文档：03 §2 / §9、10 §4.3（缓存前缀断言依赖本估算器）、02 §1.7。
+ * 该结果用于本地预算估算，不替代服务端 usage。
  */
 object TokenEstimator {
 
-    /** 每条消息的固定结构开销（03 §3.1 的 role / 分隔符粗略开销）。 */
+    /** 每条消息的固定结构开销，粗略估算 role 与分隔符。 */
     const val MESSAGE_OVERHEAD_TOKENS: Int = 4
 
-    /** 校准系数下界（03 §9 / 本模块约定）。 */
+    /** 校准系数下界。 */
     const val MIN_CALIBRATION_FACTOR: Double = 0.7
 
     /** 校准系数上界。 */
     const val MAX_CALIBRATION_FACTOR: Double = 1.5
 
     /**
-     * 一张图片按多少 token 估算（v0.5.0 识图，`）。
+     * 一张图片按多少 token 估算（v0.5.0 识图）。
      *
-     * 官方口径：图片按尺寸折算成输入 token，缩放后**每张最多 1024 token**
-     * （`Vision › Token Usage）。
-     * 这里取上限当估算值：**标"估算"，不是账单**；精确值以响应 `usage` 为准。
+     * 本地估算采用每张最多 1024 token 的上限：**标"估算"，不是账单**；精确值以响应 `usage` 为准。
      * 保守取上限的原因：多轮里"当前 + 最近 1 轮带图"每轮都会重算这笔输入，
      * 低估会让用户以为便宜。
      */
@@ -48,7 +46,7 @@ object TokenEstimator {
     /**
      * 估算一段文本的 token 数。
      *
-     * 对应文档：03 §2（预算模型）、§9（参数表）、10 §4.3。
+     * 使用本地估算权重和固定结构开销。
      *
      * @param text 任意文本
      * @return token 估算值；空串为 0
@@ -63,13 +61,13 @@ object TokenEstimator {
     /**
      * 估算单条消息（正文 + 每条固定开销）。
      *
-     * 对应文档：03 §3.1。
+     * 使用本地估算权重和固定结构开销。
      */
     fun estimateMessage(message: MemMessage): Int =
         estimate(message.content) + MESSAGE_OVERHEAD_TOKENS
 
     /**
-     * 估算消息列表：每条正文估算 + 4 token 结构开销（03 §3.1）。
+     * 估算消息列表：每条正文估算 + 4 token 结构开销。
      */
     fun estimateMessages(messages: List<MemMessage>): Int {
         var total = 0
@@ -84,7 +82,7 @@ object TokenEstimator {
      *
      * 用途：首字超时放大（`LlmClient.estimatePromptTokens`）、总上下文保守估算、
      * 图片花费预估（`Pricing.visionEstimateYuan`）。**不占 ⑤ 段文本预算**
-     * （`PromptAssembler.USER_MESSAGE_MAX_TOKENS` 只管正文；依据 `）。
+     * （`PromptAssembler.USER_MESSAGE_MAX_TOKENS` 只管正文）。
      */
     fun estimateImages(imageCount: Int): Int =
         if (imageCount <= 0) 0 else imageCount * VISION_TOKENS_PER_IMAGE
@@ -96,7 +94,7 @@ object TokenEstimator {
     /**
      * 用外部校准系数修正估算值：`raw * factor`，系数被钳位到 [MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR]。
      *
-     * 对应文档：02 §1.7（token 估算写入时冻结、可用真实 usage 校准）。
+     * 校准结果用于修正后续本地估算。
      *
      * @param raw 原始本地估算
      * @param factor 校准系数，默认 1.0（不校准）
@@ -114,7 +112,7 @@ object TokenEstimator {
      * 系数按比例放大；结果钳位到 [MIN_CALIBRATION_FACTOR, MAX_CALIBRATION_FACTOR]，
      * 避免单次异常用量把估算器带偏。
      *
-     * 对应文档：02 §1.7、03 §2。
+     * 系数只在 [MIN_CALIBRATION_FACTOR] 到 [MAX_CALIBRATION_FACTOR] 之间调整。
      *
      * @param estimated 本次请求的本地估算 token
      * @param actual 服务端返回的 prompt_tokens（或 usage 中的实际值）
@@ -131,7 +129,7 @@ object TokenEstimator {
     }
 
     /**
-     * 按 token 预算截断文本（保留开头），用于 ④/⑤ 段封顶（03 §3.3 硬规则、§9）。
+     * 按 token 预算截断文本（保留开头），用于 ④/⑤ 段封顶。
      *
      * 截断后 [estimate] 一定不大于 `maxTokens`；短于预算的文本原样返回。
      *

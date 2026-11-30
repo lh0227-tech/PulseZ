@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 附件仓储：把「文件落盘」（[AttachmentStore]）与「DB 元数据」（`attachment` 表）绑成一套
- * 可测、错误不吞的 API（v0.5.0）。
+ * 可测、错误不吞的 API。
  *
  * 分工与不变量：
  * - **文件先落盘、DB 行后写**：DB 写失败会把刚落的文件删掉（避免「库里有行、盘上没文件」）；
@@ -25,8 +25,7 @@ import kotlinx.coroutines.withContext
  * - **清空**：`clearAll(store)` 先软删所有行、再清目录；目录清不掉会抛 `STORE_IO`（不静默）；
  * - **孤儿清理**：DB 里 `deletedAt IS NULL` 的 id 是 keep 集合，其余文件（含 `.part`）删掉；
  *   **陈旧草稿/失败态/未绑定 READY**（删草稿、绑定失败、选图后进程被杀等留下的活行）由
- *   [sweepStaleDrafts] 按 24h TTL 先软删，再回收文件（v0.5.0 `
- *   扩面 ` ）；
+ *   [sweepStaleDrafts] 按 24h TTL 先软删，再回收文件；
  * - 所有失败都抛 [AttachmentException]（带 [AttachmentErrorCodes] 码），不返回 null 吞掉。
  *
  * 线程：本类是 `suspend`，文件 IO 都在 `Dispatchers.IO`；Room 的 suspend DAO 自己调度。
@@ -198,7 +197,7 @@ class AttachmentRepository(private val db: PulsezDatabase) {
     /**
      * 把一批草稿绑定到刚落的用户消息（`messageId`），整个事务：任一 id 不存在/已删则全部回滚。
      *
-     * v0.5.0 绑定成功同时把状态推进到 [AttachmentStatus.SENT]（这一轮已经发出去了）。
+      * 绑定成功后同时把状态推进到 [AttachmentStatus.SENT]（表示这一轮已经发出）。
      * 状态推进放在同一事务里：UI 的"图片已发送/还能重发"与 DB 不会出现"绑定了但还是 DRAFT"。
      *
      * @return 绑定后的附件行（顺序与 [ids] 去重后一致）
@@ -226,7 +225,7 @@ class AttachmentRepository(private val db: PulsezDatabase) {
     }
 
     /**
-     * 丢弃一个还没发送的草稿（v0.5.0 草稿行上点删除/导入失败回滚用）。
+      * 丢弃一个还没发送的草稿；用于删除草稿或回滚导入失败。
      *
      * 顺序：先软删 DB（即使文件删失败，也不会再被当成"在用"），再删文件；
      * 文件删不掉不抛（下次启动孤儿清理会回收）。
@@ -256,7 +255,7 @@ class AttachmentRepository(private val db: PulsezDatabase) {
     }
 
     /**
-     * 消息删除时软删它的全部附件（` 规则 6「删除要传播」）。
+     * 消息删除时软删它的全部附件。
      *
      * 只改 DB 标记；返回被软删行的 `localPath`，调用方按需删文件（或留给孤儿清理）。
      *
@@ -316,7 +315,7 @@ class AttachmentRepository(private val db: PulsezDatabase) {
      *
      * 注意：keep 集合是 `deletedAt IS NULL` 的**活行**，所以它本身回收不了「用户删掉草稿 /
      * 绑定失败 / 选图后进程被杀」留下的未绑定活行；那类行由 [sweepStaleDrafts] 先按 TTL 软删
-     * 。启动维护里两者要一起跑。
+     * 两个步骤在启动维护期间要一起运行。
      *
      * @return 删掉的文件数
      */
@@ -327,7 +326,7 @@ class AttachmentRepository(private val db: PulsezDatabase) {
 
     /**
      * 回收「陈旧且未绑定」的草稿/失败态/READY 附件
-     * （v0.5.0 ` 扩面，`）。
+     * 清理陈旧的 DRAFT、FAILED 与未绑定 READY 行。
      *
      * 为什么需要：删草稿、绑定失败、导入中删除、选图后没发就离开/进程被杀等路径留下的行在
      * DB 里是**活行**（`deletedAt` 为 null），启动孤儿文件清理的 keep 集合包含它们 →
@@ -335,7 +334,7 @@ class AttachmentRepository(private val db: PulsezDatabase) {
      * 任何消息」的 DRAFT、FAILED、READY 行软删，并顺手删文件；下一轮（或同一轮后面的）
      * [cleanupOrphans] 也能兜住删失败的文件。
      *
-     * **为什么必须包含 READY（依据：`）**：生产代码从不写
+     * **为什么必须包含 READY**：生产代码从不写
      * `AttachmentStatus.FAILED`（全仓只有读取过滤），绑定失败时 [bindToMessage] 的整批事务回滚，
      * DB 行仍是 READY；「选图成功即 READY、没发就进程被杀」同样留下 READY 未绑定行。
      * 旧条件（只认 DRAFT/FAILED）永远扫不到它们 → 永久 DB 行 + 永久文件。
@@ -351,7 +350,7 @@ class AttachmentRepository(private val db: PulsezDatabase) {
      * - **不删** SENT/SENDING 与已绑定的行（`messageId IS NULL` 已排除已绑定；READY 必须未绑定才清）。
      *
      * 线程：软删走 Room，删文件在 `Dispatchers.IO`；文件删失败不抛（best-effort，下次启动再试）。
-     * 不打印路径/正文（隐私纪律）。
+     * 不打印路径/正文（隐私纪律， 4）。
      *
      * @param store 附件文件仓库
      * @param now 当前时间（毫秒；测试可注入）
@@ -392,7 +391,7 @@ class AttachmentRepository(private val db: PulsezDatabase) {
     companion object {
         /**
          * 陈旧草稿/失败态/未绑定 READY 附件的回收 TTL：24 小时
-         * （v0.5.0 ` 扩面，`）。
+         * 清理陈旧的 DRAFT、FAILED 与未绑定 READY 附件。
          *
          * 取值依据：草稿只存在于当前页面（不跨进程恢复），一天足够覆盖"选中图后离开/杀进程/
          * 绑定失败"等各种停顿；再久就是既不再被引用、也不可能被用户恢复的垃圾。

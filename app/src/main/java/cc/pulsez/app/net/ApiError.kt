@@ -52,7 +52,7 @@ sealed class ApiError(
     /** 400 + content filter。06 §5.4「内容被拦」，换说法或换服务商。 */
     class Filtered(httpCode: Int? = null, raw: String? = null) : ApiError(Kind.FILTERED, httpCode, raw)
 
-    /** 5xx。退避重试 2 次。*/
+    /** 5xx。退避重试 2 次。 */
     class Server(httpCode: Int? = null, raw: String? = null) : ApiError(Kind.SERVER, httpCode, raw)
 
     /** IOException / 首字超时。06 §5.4「没网」「超时」。 */
@@ -78,14 +78,14 @@ sealed class ApiError(
 /**
  * HTTP 状态码 / 异常 → [ApiError]。
  *
- * 规则严格按
+ * 规则严格按 ：
  * 401/403 Auth；402/429 Quota；404+model ModelNotFound；
  * 400+context|length|token ContextOverflow；400+content filter Filtered；
  * 5xx Server；IOException Network；解析失败 BadResponse。
  */
 object ApiErrorMapper {
 
-    /** 06 §5.4 展示用「body 只保留前 200 字用于显示」。*/
+    /** 06 §5.4 展示用；「body 只保留前 200 字用于显示」。 */
     private const val MAX_RAW_CHARS = 200
 
     fun fromHttp(code: Int, body: String?): ApiError {
@@ -150,7 +150,7 @@ class ApiException(val error: ApiError) : Exception(
     },
 )
 
-/** 错误体 / 错误帧的前 200 字。*/
+/** 错误体 / 错误帧的前 200 字。 */
 internal fun errorSnippet(body: String?): String? {
     val text = body?.trim().orEmpty()
     return text.take(MAX_ERROR_RAW_CHARS).takeIf { it.isNotEmpty() }

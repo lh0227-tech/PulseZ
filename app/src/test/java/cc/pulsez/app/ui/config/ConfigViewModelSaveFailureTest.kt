@@ -29,16 +29,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 容器级「保存第③步失败 / 第④步回读不一致」用例。
+ * 容器级「保存第③步失败 / 第④步回读不一致」用例（v0.5.2 W1b R5 + R7）。
  *
- * 为什么必须**容器级**：`CredentialSaveWorkflowTest` 只测协议本身；
- * 要求的是「从 `ConfigViewModel.saveChat` 走一圈生产接线后，持久态不可用、
- * `saved==false`、零请求」。 只交了第②步（写密文失败），③/④ 缺失。
+ * 为什么必须**容器级**：`CredentialSaveWorkflowTest` 只测协议本身；``
+ * §3.6.5 要求的是「从 `ConfigViewModel.saveChat()` 走一圈生产接线后，持久态不可用、
+ * `saved==false`、零请求」。W1 只交了第②步（写密文失败），③/④ 缺失。
  *
  * 失败点注入走 `AppContainer(chatBoundEndpointWriterForTest = ...)` 这个**仅测试缝**
  * （生产默认 null）。Robolectric 里 AndroidKeyStore 不可用，密钥同样用注入的内存实现。
  *
- * 的断言另加一条**精确性**对照：③失败但 endpoint 没变时，仍然有效的识图探测结论不该被清。
+ * R7 的断言另加一条**精确性**对照：③失败但 endpoint 没变时，仍然有效的识图探测结论不该被清。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -51,7 +51,7 @@ class ConfigViewModelSaveFailureTest {
 
         const val CHAT_KEY_NAME = "chat_api_key"
 
-        /** 占位密钥（绝不使用真实密钥）。 */
+        /** 占位密钥（绝不使用真实密钥； 4）。 */
         const val PLACEHOLDER_KEY_A = "test-key-A"
         const val PLACEHOLDER_KEY_B = "test-key-B"
     }
@@ -116,7 +116,7 @@ class ConfigViewModelSaveFailureTest {
         stream = false,
     )
 
-    // ---------------------------------------------------------------- 第③步写绑定失败
+    // ---------------------------------------------------------------- R5 第③步写绑定失败
 
     @Test
     fun `第③步写绑定失败 保存失败且持久态不可用`() = runBlocking {
@@ -149,7 +149,7 @@ class ConfigViewModelSaveFailureTest {
         assertEquals("保存失败不能产生任何请求", 0, server.requestCount)
     }
 
-    // ---------------------------------------------------------------- 第④步回读不一致 +
+    // ---------------------------------------------------------------- R5 第④步回读不一致 + R7
 
     @Test
     fun `第④步回读不一致 回滚且清识图探测结论`() = runBlocking {
@@ -186,7 +186,7 @@ class ConfigViewModelSaveFailureTest {
         assertEquals("保存失败不能产生任何请求", 0, server.requestCount)
     }
 
-    // ---------------------------------------------------------------- 精确性（不清仍有效的结论）
+    // ---------------------------------------------------------------- R7 精确性（不清仍有效的结论）
 
     @Test
     fun `第③步失败但 endpoint 没变 不清识图探测结论`() = runBlocking {

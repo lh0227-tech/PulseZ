@@ -17,9 +17,9 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * ：**搜索多轮 400 降级**。
+ * F2 验收：**搜索多轮 400 降级**。
  *
- * 背景：请求带 `tools` 时，历史轮必须回传 `reasoning_content`
+ * 背景（、§3.4）：请求带 `tools` 时，历史轮必须回传 `reasoning_content`
  * （缺了 400）与 `server_tool_calls`（缺了静默丢页面）。pulsez 目前不存/不回传思考，
  * 所以开「智能搜索」后多轮必 400。这里加**一次**降级重试：去掉 tools 再发一遍，
  * 保留思考设置；成功后 UI 给轻提示「这次没能联网，先按普通回答」。
@@ -68,7 +68,7 @@ class WebSearchFallbackTest {
         val second = bodyOf(server.takeRequest())
         assertTrue("第一次请求必须带 tools，实际=$first", "tools" in first)
         assertFalse("降级重试必须去掉 tools，实际=$second", "tools" in second)
-        // 保留思考设置（「保留思考设置」）。
+        // 保留思考设置（任务书 F2：「保留思考设置」）。
         assertEquals("enabled", thinkingType(first))
         assertEquals("enabled", thinkingType(second))
         assertEquals("low", second["reasoning_effort"]?.jsonPrimitive?.content)
@@ -152,7 +152,7 @@ class WebSearchFallbackTest {
         server.enqueue(rejection)
         server.enqueue(sseResponse())
 
-        // includeUsage=false：避免 stream_options 的既有 400 回退混进来，专测 只降级一次。
+        // includeUsage=false：避免 stream_options 的既有 400 回退混进来，专测 F2 只降级一次。
         val events = runBlocking {
             client().stream(request(includeUsage = false)).toList()
         }

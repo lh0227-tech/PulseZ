@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * 导入任务执行器的抽象（依赖倒置，v0.4 建议）。
+ * 导入任务执行器的抽象（WP5a 依赖倒置，v0.4 质检建议 A5）。
  *
  * 生产实现是 [DeepSeekImporter]；测试用 fake 实现即可在**不构造 Room/AppContainer** 的前提下
  * 驱动 [ImportTaskStore] 的完整状态机（预检/导入/确认/整理/取消/重置）。
@@ -83,7 +83,7 @@ interface BatchImportRunner {
 }
 
 /**
- * 进程级导入任务状态（`「appScope 单例任务」、§4.7）。
+ * 进程级导入任务状态（appScope 单例任务）。
  *
  * 语义（计划 §4.7「规则」）：
  * - 同一时刻只允许一个导入/预检任务（[busy] 单槽 + 协作式取消）；
@@ -121,7 +121,7 @@ sealed interface ImportTaskState {
     }
 
     /**
-     * 费用计划超过阈值，等用户确认（` 「>¥1 或超日上限二次确认」）。
+     * 费用计划超过阈值，等用户确认（>¥1 或超日上限二次确认）。
      *
      * 此时导入与索引已完成，**整理费用尚未发生**；确认后 store 用 importer 保存的上下文继续。
      */
@@ -142,7 +142,7 @@ sealed interface ImportTaskState {
     data class Failed(val code: String, val detail: String?) : ImportTaskState
 }
 
-/** 「开始导入」的参数（确认屏收集，` 确认屏）。*/
+/** 「开始导入」的参数（确认屏收集）。 */
 data class ImportStartParams(
     val zip: File,
     val zipName: String,
@@ -155,13 +155,13 @@ data class ImportStartParams(
 )
 
 /**
- * 导入任务的进程级单例。
+ * 导入任务的进程级单例（WP5a）。
  *
  * 并发模型：`busy`（AtomicBoolean）相当于单槽 Mutex + 「job.isActive」的组合——预检/导入/
- * 确认后整理三者互斥；重复点击直接忽略（验收「双击不重复启动」）。
- * 取消是协作式的：`cancel()` 只置标志，importer 在会话/分片边界检查，已提交的数据保留。
+ * 确认后整理三者互斥；重复点击直接忽略（计划 §8 WP5 验收「双击不重复启动」）。
+ * 取消是协作式的：`cancel()` 只置标志，importer WP4 在会话/分片边界检查，已提交的数据保留。
  *
- * ## cache ZIP 生命周期（v0.4 建议 `「清理」行）
+ * ## cache ZIP 生命周期（清理）
  * cache 里的临时 ZIP 由本类统一持有并在**终态**清理，不依赖页面 ViewModel 存活：
  * - [ImportTaskState.Done]（成功 / 用户放弃整理 / 停止整理后完成）→ 删；
  * - 用户取消（[ImportTaskState.Failed]，code=`CANCELLED`）→ 删（结果页不再提供「再试一次」）；
@@ -172,7 +172,7 @@ data class ImportStartParams(
  *
  * **顺序约束**：所有"删 ZIP"必须发生在发布对应终态**之前**（同一协程内先删文件、后写 StateFlow）。
  * 反过来写会留下竞态：`state.first { it is Done }` 的收集方可能在删除语句执行前就被唤醒，
- * 因此收集到 Done 时，临时 ZIP 必须已经删除。
+ * 看到 Done 时文件还在（v0.4 Lead 回归的 3 个失败用例正是这个原因）。
  *
  * @param requiresConsent 调用方的额外确认规则（例如「计划金额超过当日剩余额度」）。
  *   **¥1 规则由 importer 判定**；这里返回 true 时同样进 [ImportTaskState.AwaitingConsent]。
@@ -198,7 +198,7 @@ class ImportTaskStore(
      * 当前任务对应的 cache ZIP（[inspect] / [start] 时记下，终态清理）。
      *
      * 进程级持有：即使导入页 ViewModel 被销毁（离开页面、任务继续跑），成功/取消后仍能删掉
-     * 临时文件（v0.4 建议 旧实现只有 ViewModel 删，重进页面拿不到 File 就永远不删）。
+     * 临时文件（v0.4 质检建议 A4：旧实现只有 ViewModel 删，重进页面拿不到 File 就永远不删）。
      */
     @Volatile
     private var currentZip: File? = null
@@ -258,7 +258,8 @@ class ImportTaskStore(
                 finishTask()
                 if (!suppressResults) {
                     // 先删 ZIP、再发布终态：调用方看到 Failed(CANCELLED) 时文件必须已删，
-                    // 不能先发布状态再删文件，否则异步收集方可能先收到终态、后看到文件删除。
+                    // 不能"先发状态、下一句再删文件"（v0.4 Lead 回归：终态与删除的发布顺序
+                    // 在异步 job 里存在唤醒竞态，3 个用例因此断言文件仍存在）。
                     if (cancelRequested.get()) deleteCurrentZip()
                     _state.value = if (cancelRequested.get()) {
                         cancelledState()
@@ -395,7 +396,7 @@ class ImportTaskStore(
 
                     else -> {
                         // 成功终态：先删 ZIP 再发布 Done。调用方（结果页/测试）看到 Done 时
-                        // 文件必须已不存在，避免收集方在终态发布后仍看到临时文件。
+                        // 文件必须已不存在——不能"先发状态、下一句再删"（v0.4 Lead 回归竞态）。
                         deleteCurrentZip()
                         _state.value = ImportTaskState.Done(
                             summary = outcome.summary,
@@ -429,7 +430,7 @@ class ImportTaskStore(
     // ------------------------------------------------------------------ 确认 / 取消 / 重置
 
     /**
-     * 用户对 `AwaitingConsent` 的决定：`true` = 继续整理（跑 的 run），`false` = 放弃整理。
+     * 用户对 `AwaitingConsent` 的决定：`true` = 继续整理（跑 WP4 的 run），`false` = 放弃整理。
      *
      * 只消费一次；非 [ImportTaskState.AwaitingConsent] 状态调用直接忽略。
      */
@@ -511,7 +512,7 @@ class ImportTaskStore(
     }
 
     /**
-     * 协作式取消：只置取消标志，交给 importer 在会话/分片边界停下。
+     * 协作式取消：只置取消标志，交给 importer/WP4 在会话/分片边界停下。
      *
      * - 导入中：在途 job 结束后进 [ImportTaskState.Failed]（`CANCELLED`）；已提交数据保留，
      *   cache ZIP 删除（结果页对 CANCELLED 不提供「再试一次」，见类注释「cache ZIP 生命周期」）。
@@ -544,24 +545,25 @@ class ImportTaskStore(
      * 回 Idle（结果页「完成」/重新选包前/清空所有数据时调用）。在途任务的结果会被抑制，
      * 不会覆盖 Idle。
      *
-     * v0.5.4：除「抑制结果」外**还要真的取消在途 job**
-     * （[activeJob]）。只设置协作式取消标志和 `suppressResults` 时，任务仍会运行到 importer
-     * 的下一个检查点；清空期间如果它随后写入，就可能把导入内容写回已清空的数据库。因此这里
+     * v0.5.4（F01）：除「抑制结果」外**还要真的取消在途 job**
+     * （[activeJob]）。旧实现只置协作式取消标志 + `suppressResults`，任务会继续跑到 importer
+     * 自己的检查点；清空所有数据后再落库的导入内容属于「清空后重新写回」，第三方报告 F01 指
+     * 「进程级 ZIP 导入任务状态未复位」正是这个窗口。清空语义要求「清完就是干净的」，所以这里
      * 直接 `cancel()`：已提交的数据保留（与协作式取消同口径），不会写回已清空的库。
      *
-     * `AppRoot.runClear` 在**进入执行的那一刻**调用此方法（早于
+     * 调用时机（Lead 2026-11-22 决定）：`AppRoot.runClear` **进入执行的那一刻**就调（早于
      * `ExportService.clearAll`），不是成功后；这样 clearAll 执行期间在途导入也已被取消，
      * 不会出现「DB 清完、导入 job 又写回」。清空失败时**可能已部分删除**（分步执行、无统一回滚），导入任务仍回到 Idle。
      *
      * 同时删掉当前任务对应的 cache ZIP：离开页面（包括 Ready 还没开始、导入中被放弃）时
-     * 不应把完整导出包留在 cache 里。
+     * 不该把完整导出包留在 cache 里（「清理」行；v0.4 质检建议 A4）。
      */
     fun reset() {
         // 无条件置抑制：任何迟到的 Done/Failed/进度都不得覆盖本次 reset 之后的 Idle。
         // （beginTask() 会在下一个任务开始时把它复位为 false，不影响正常路径。）
         suppressResults = true
         cancelRequested.set(true)
-        // 真的停掉在途协程（v0.5.4）；它自己的 CancellationException 分支被 suppressResults
+        // 真的停掉在途协程（v0.5.4 F01）；它自己的 CancellationException 分支被 suppressResults
         // 挡住，不会再发布 Failed。finishTask() 在 finally 里把 busy/activeJob 清干净。
         activeJob?.cancel()
         // 在途 job 在 POSIX 上已打开的句柄不受删除影响；未打开时它会因 NOT_FOUND 静默失败，
@@ -595,7 +597,7 @@ class ImportTaskStore(
      * 删掉当前任务的 cache ZIP 并清掉引用（幂等）。
      *
      * 只在**终态**调用（Done / 用户取消 / reset）；普通 [ImportTaskState.Failed] 保留文件，
-     * 让「再试一次」能用同一份 ZIP 幂等重跑（`「清理」行、v0.4 建议）。
+     * 让「再试一次」能用同一份 ZIP 幂等重跑。
      */
     private fun deleteCurrentZip() {
         val zip = currentZip ?: return
@@ -627,7 +629,7 @@ class ImportTaskStore(
 }
 
 /**
- * 错误码 → 人话（` 错误码表；UI 若已有同一套映射可直接用码，detail 只作兜底）。
+ * 错误码 → 人话（UI 若已有同一套映射可直接用码，detail 只作兜底）。
  *
  * 文案纪律：说人话、不出现 token / 上下文 / 窗口 / 向量。
  */

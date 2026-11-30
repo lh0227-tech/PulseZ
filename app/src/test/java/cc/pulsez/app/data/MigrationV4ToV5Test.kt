@@ -48,7 +48,7 @@ class MigrationV4ToV5Test {
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals("夹具先从当前 v9 schema 还原", 9, latest.openHelper.writableDatabase.version)
+            assertEquals("夹具先从当前 v12 schema 还原", 12, latest.openHelper.writableDatabase.version)
             latest.characterDao().upsert(
                 CharacterEntity(
                     id = "legacy-role",
@@ -151,12 +151,15 @@ class MigrationV4ToV5Test {
                 PulsezDatabase.MIGRATION_6_7,
                 PulsezDatabase.MIGRATION_7_8,
                 PulsezDatabase.MIGRATION_8_9,
+                PulsezDatabase.MIGRATION_9_10,
+                PulsezDatabase.MIGRATION_10_11,
+                PulsezDatabase.MIGRATION_11_12,
             )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals("v4 旧库必须沿生产链升级到当前 v9", 9, migrated.openHelper.writableDatabase.version)
+            assertEquals("v4 旧库必须沿生产链升级到当前 v12", 12, migrated.openHelper.writableDatabase.version)
             assertEquals("legacy-role", migrated.characterDao().byId("legacy-role")?.id)
             assertEquals(listOf("legacy-message"), migrated.messageDao().allForThread("legacy-thread").map { it.id })
             assertEquals(99_999L, migrated.threadDao().byId("legacy-thread")?.lastMessageAt)
@@ -183,6 +186,29 @@ class MigrationV4ToV5Test {
                 }
                 triggerNames.forEach { raw.execSQL("DROP TRIGGER IF EXISTS `$it`") }
             }
+            raw.execSQL("DROP TABLE IF EXISTS `script_fts`")
+            raw.execSQL("DROP TABLE IF EXISTS `script_section`")
+            raw.execSQL("DROP TABLE IF EXISTS `script_doc`")
+            raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_batchId`")
+            raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_targetCharacterId`")
+            raw.execSQL("DROP INDEX IF EXISTS `index_import_batch_group_targetThreadId`")
+            raw.execSQL(
+                "CREATE TABLE `import_batch_group_v4` (" +
+                    "`id` TEXT NOT NULL, `batchId` TEXT NOT NULL, `targetCharacterId` TEXT, `targetThreadId` TEXT, " +
+                    "`isNewCharacter` INTEGER NOT NULL, `name` TEXT NOT NULL, `persona` TEXT, `status` TEXT NOT NULL, " +
+                    "`memoryFingerprint` TEXT, `beforeLastMessageAt` INTEGER, `beforeLastExtractAt` INTEGER, " +
+                    "`beforeCharacterUpdatedAt` INTEGER, `importLastMessageAt` INTEGER, `importMessageCount` INTEGER NOT NULL, " +
+                    "`errorCode` TEXT, PRIMARY KEY(`id`))",
+            )
+            raw.execSQL(
+                "INSERT INTO `import_batch_group_v4` (`id`,`batchId`,`targetCharacterId`,`targetThreadId`,`isNewCharacter`,`name`,`persona`,`status`,`memoryFingerprint`,`beforeLastMessageAt`,`beforeLastExtractAt`,`beforeCharacterUpdatedAt`,`importLastMessageAt`,`importMessageCount`,`errorCode`) " +
+                    "SELECT `id`,`batchId`,`targetCharacterId`,`targetThreadId`,`isNewCharacter`,`name`,`persona`,`status`,`memoryFingerprint`,`beforeLastMessageAt`,`beforeLastExtractAt`,`beforeCharacterUpdatedAt`,`importLastMessageAt`,`importMessageCount`,`errorCode` FROM `import_batch_group`",
+            )
+            raw.execSQL("DROP TABLE `import_batch_group`")
+            raw.execSQL("ALTER TABLE `import_batch_group_v4` RENAME TO `import_batch_group`")
+            raw.execSQL("CREATE INDEX `index_import_batch_group_batchId` ON `import_batch_group` (`batchId`)")
+            raw.execSQL("CREATE INDEX `index_import_batch_group_targetCharacterId` ON `import_batch_group` (`targetCharacterId`)")
+            raw.execSQL("CREATE INDEX `index_import_batch_group_targetThreadId` ON `import_batch_group` (`targetThreadId`)")
             raw.execSQL("DROP INDEX IF EXISTS `index_attachment_ownerThreadId`")
             raw.execSQL("DROP TABLE IF EXISTS `deleted_character`")
             raw.execSQL("DROP TABLE IF EXISTS `pending_attachment_delete`")

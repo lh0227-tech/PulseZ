@@ -7,17 +7,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * `BackupParser.inspect` 识别判据（ 建立， /； 强化）。
+ * `BackupParser.inspect` 识别判据（v0.5.2 建立，brief §5.2-C / §5.6.2-1；v0.5.3 QA-005 强化）。
  *
  * 纯 JVM（不碰 Android/Room/网络）。覆盖四层：
  * 1. **正例**：真备份（BOM/前导空白/旧 schema）→ Preview，计数正确；
- * 2. **反例**：形状命中后 app/schema/数组/JSON 坏 → 一律 Rejected，**绝不降级 Normal**；
- * 3. ** 强标识兜底**：以 `{` 开头且出现 `"app":"pulsez"` 的缺键/截断文本 →
- * Rejected(DAMAGED)，不再 Normal；普通 JSON/普通文本不误伤；完整备份仍 Preview；
+ * 2. **反例（B1 的关闭点）**：形状命中后 app/schema/数组/JSON 坏 → 一律 Rejected，**绝不降级 Normal**；
+ * 3. **QA-005 强标识兜底（v0.5.3）**：以 `{` 开头且出现 `"app":"pulsez"` 的缺键/截断文本 →
+ *    Rejected(DAMAGED)，不再 Normal；普通 JSON/普通文本不误伤；完整备份仍 Preview；
  * 4. **残余锁定**：截断在 app 值之前 / 前缀 → Normal（本修法明确的接受残余，见 `BackupParser`
- * 类注释第 ③ 步；不许为了让这几条变绿而放松判据）。
+ *    类注释第 ③ 步；不许为了让这几条变绿而放松判据）。
  *
- * 大字符串用例（16.7M 与 6M 字符）在注释里标注内存/耗时，属 允许范围。
+ * 大字符串用例（16.7M 与 6M 字符）在注释里标注内存/耗时，属 brief 允许范围。
  */
 class BackupParserInspectTest {
 
@@ -141,12 +141,12 @@ class BackupParserInspectTest {
         assertEquals("原因必须互不相同", 3, causes.distinct().size)
     }
 
-    // ---------------------------------------------------------------- ：强标识兜底
+    // ---------------------------------------------------------------- QA-005：强标识兜底（v0.5.3）
 
     @Test
     fun `四键不齐但带 PulseZ 强标识 是 DAMAGED 不是 Normal`() {
-        // 原始形态：`{"schema":3,"app":"pulsez","character":[...`——缺 thread、JSON 被截断。
-        // （只认强特征 `"app":"pulsez"`，命中即 Rejected(DAMAGED)）。
+        // QA-005 原始形态：`{"schema":3,"app":"pulsez","character":[...`——缺 thread、JSON 被截断。
+        // 依据：`25`（Lead 裁决：只认强特征 `"app":"pulsez"`，命中即 Rejected(DAMAGED)）。
         val truncated = "{\"schema\":3,\"app\":\"pulsez\",\"character\":[{\"id\":\"c1\",\"name\":\"阿淮\",\"persona\":\"温和\"}"
         assertEquals(BackupIssue.DAMAGED, issues(truncated))
         // 只缺一个键、JSON 完整：同样不得降级（`messages` 不是形状键，四键不齐）。
@@ -176,7 +176,7 @@ class BackupParserInspectTest {
     }
 
     @Test
-    fun `普通 JSON 与普通文本不误伤（不扩大拒绝面）`() {
+    fun `普通 JSON 与普通文本不误伤（QA-005 不扩大拒绝面）`() {
         val normals = listOf(
             // 普通 JSON：`app` 不是 pulsez，也没有四键碎片 → Normal。
             "{\"name\":\"阿淮\",\"app\":\"other\",\"character\":[]}",
@@ -210,7 +210,7 @@ class BackupParserInspectTest {
     // ---------------------------------------------------------------- 误判/漏判残余锁定
 
     @Test
-    fun `截断在 app 值之前 仍走 Normal（明确接受的残余）`() {
+    fun `截断在 app 值之前 仍走 Normal（QA-005 明确接受的残余）`() {
         // 强标识是完整的 `"app":"pulsez"`；在它出现之前截断就认不出是 PulseZ 备份。
         // 导出里 app 是第 2 个顶层字段（`data/ExportService.kt:273-278`），残余窗口只在文件头，
         // 但不清零——照实锁定；不许为了让这条变绿而放宽/收紧判据。
@@ -227,7 +227,7 @@ class BackupParserInspectTest {
 
     @Test
     fun `普通 JSON 里恰好出现强标识 按安全方向 DAMAGED（接受的误伤方向）`() {
-        // 强标识是字面量判据（与 同一安全方向）：不是 PulseZ 备份、但以 `{` 开头且含
+        // 强标识是字面量判据（与 C12 同一安全方向）：不是 PulseZ 备份、但以 `{` 开头且含
         // 完整 `"app":"pulsez"` 的普通 JSON 会被判「这份备份读不了」；比把原文当人设安全。
         // 不以 `{` 开头的普通文本不受影响（见上方「普通 JSON 与普通文本不误伤」用例）。
         assertEquals(BackupIssue.DAMAGED, issues("{\"note\":\"app 字段\",\"meta\":{\"app\":\"pulsez\"}}"))
@@ -235,14 +235,14 @@ class BackupParserInspectTest {
 
     @Test
     fun `形状命中但不是 PulseZ 备份的普通 JSON 是 DAMAGED 不是 Normal`() {
-        // ：安全方向锁定——宁可显示「这份备份读不了」，也绝不当人设。
+        // C12：安全方向锁定——宁可显示「这份备份读不了」，也绝不当人设。
         val lookalike = "{\"schema\":{\"app\":1},\"app\":{\"character\":2},\"character\":{\"thread\":3},\"thread\":4}"
         assertEquals(BackupIssue.DAMAGED, issues(lookalike))
     }
 
     @Test
     fun `备份前带非空白前缀 走 Normal（明确接受的前缀漏判残余）`() {
-        // ：不做前缀剥离（剥离会把「以说明文字开头的普通导入」误判成备份，风险更大）。
+        // C13：不做前缀剥离（剥离会把「以说明文字开头的普通导入」误判成备份，风险更大）。
         assertEquals(BackupInspection.Normal, BackupParser.inspect("备份如下：\n" + backupJson(), Source.FILE))
     }
 
@@ -268,7 +268,7 @@ class BackupParserInspectTest {
     @Test
     fun `非 FILE 形状命中且真实字节超限 先判 TOO_LARGE 不进 JSON 解析`() {
         // 形状四键都在文件头；尾部故意不是合法 JSON。若实现先解析，会得到 DAMAGED。
-        // 内存：约 16.7M 字符 ≈ 33 MB（允许，已在用例内注明）。
+        // 内存：约 16.7M 字符 ≈ 33 MB（brief §5.6.2-1 允许，已在用例内注明）。
         val head = "{\"schema\":3,\"app\":\"pulsez\",\"character\":[],\"thread\":[]"
         val text = head + "x".repeat(BackupParser.FILE_MAX_BYTES.toInt() - head.length + 8)
         assertTrue(text.length.toLong() > BackupParser.FILE_MAX_BYTES)
@@ -281,7 +281,7 @@ class BackupParserInspectTest {
     @Test
     fun `同一份约 6MB 合法备份 FILE 与 PASTE 都预览`() {
         // E7：真实 UTF-8 字节 < 16 MiB，不再按字符上界误拒。
-        // 内存：约 6.3M 字符 ≈ 13 MB + PASTE 编码副本 6 MB（已注明）。
+        // 内存：约 6.3M 字符 ≈ 13 MB + PASTE 编码副本 6 MB（brief §5.6.2-1 已注明）。
         val pad = "x".repeat(6 * 1024 * 1024)
         val json = "{\"schema\":3,\"app\":\"pulsez\",\"character\":[],\"thread\":[]," +
             "\"attachments\":[],\"pad\":\"$pad\"}"

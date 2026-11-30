@@ -137,7 +137,7 @@ class ChatViewModelAlignmentTest {
         assertTrue("等待 ChatViewModel 状态超时：${vm.state.value}", predicate(vm.state.value))
     }
 
-    // AttachmentDao.byId is a suspending query; wait for the soft-delete to appear in the database.
+    // 依据：AttachmentDao.byId 是挂起查询（PulsezDatabase.kt:1341），软删除需从数据库异步轮询确认。
     private suspend fun waitForAttachmentSoftDelete(attachmentId: String) {
         val deadline = System.currentTimeMillis() + 8_000L
         while (System.currentTimeMillis() < deadline) {

@@ -1,11 +1,11 @@
 package cc.pulsez.app.audio
 
 /**
- * 自动朗读的「页面 + 前台」可见性门（修）。
+ * 自动朗读的「页面 + 前台」可见性门（C12b 修 ）。
  *
  * 为什么需要它：`ChatViewModel` 在 `LlmEvent.Finished` 里触发自动朗读，但它在 ViewModel 里
  * 看不到「当前是否在**这个角色**的 1:1 聊天页」「App 是否在前台」——离开聊天页/退后台/锁屏/
- * 切到另一个角色之后才完成的回复，原先仍会开始朗读（隐私与体验问题，违反
+ * 避免切到另一个角色后才完成的回复仍开始朗读。
  * 「AppRoot 页面切换时 stop」与 §6 验收 4「切页/发消息停止」的用户预期）。
  *
  * 写入方（都只写不读）：
@@ -17,7 +17,7 @@ package cc.pulsez.app.audio
  * 读取方：`ChatViewModel.maybeAutoRead`（先 [canAutoRead]，再把 [snapshot] 交给
  * [ReadPolicy.planForFinishedReply] 用**最新**快照再判一次）。
  *
- * 线程模型（依据 说明选择理由）：
+ * 线程模型（依据 ，说明选择理由）：
  * - 写入只在主线程（Lifecycle 回调与 Compose `LaunchedEffect`）；读取也在主线程
  *   （`maybeAutoRead` 跑在 `viewModelScope` = `Dispatchers.Main.immediate`），本来没有并发；
  * - 仍然用 `@Volatile` 保存**一个不可变快照**而不是两个布尔字段：

@@ -11,9 +11,9 @@ internal object TestManifests {
     const val SHA256: String = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
     /**
- * 拼一份最小合法 `version.json` 文本；参数原样拼进 JSON（调用方自己带引号），
- * 便于构造「类型错 / 缺字段 / 非法值」等用例。
- */
+     * 拼一份最小合法 `version.json` 文本；参数原样拼进 JSON（调用方自己带引号），
+     * 便于构造「类型错 / 缺字段 / 非法值」等用例。
+     */
     fun json(
         schema: String = "1",
         channel: String = "\"stable\"",

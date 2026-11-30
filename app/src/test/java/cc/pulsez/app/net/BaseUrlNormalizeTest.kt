@@ -9,12 +9,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 验证 `BaseUrl.normalize` 的地址归一化行为，尤其是 query、fragment 与接口路径同时存在时，
- * 请求路径仍按 URL 结构追加，而不是把接口后缀拼入 query 值。
+ * `BaseUrl.normalize` / `isV1` / `withV1` 的 URL 感知回归（v0.5.6 Q55-03，P2）。
+ *
+ * 缺陷（第三方报告 Q55-03 / E07 `577-614`）：旧 `normalize` 对
+ * **整串** `trimEnd('/')` + 整串端点后缀 `endsWith`，`isV1` 也是整串尾判，于是：
+ * 1. `/v1?route=foo/` 丢掉 query 值末尾斜线；`/v1?route=/models` 变成 `?route=`；
+ * 2. 粘贴 `/v1/chat/completions?api-version=1`（或带 `#fragment`）时后缀剥不掉 → `endpoint`
+ *    再追加一次 `/chat/completions`；
+ * 3. 无协议历史值 `/v1?api-version=1` 的 `isV1` 判 false → 404 重试把 `/v1` 拼进 query。
+ *
+ * 修后行为（`net/BaseUrl.kt`，`` §1 Q55-03）：
+ * - 可解析地址（含 `://`，或无协议补 `https://` 后可解析且 Host 合法）**只操作 path**：
+ *   去尾 `/`、剥端点后缀、再去尾 `/`；**保留 query**、**丢弃 fragment**；
+ * - 重组保持原串前缀 → 无协议输入仍无协议（`initial` 缓存键语义不变）；
+ * - 解析失败回退旧字符串行为；
+ * - `isV1` 解析后只看 path 是否以 `/v1` 结尾（有无 query 都成立）；
+ * - 无 query / fragment 的标准地址输出与 v0.5.5 逐字符一致（本文件锁定，防回归）。
  */
 class BaseUrlNormalizeTest {
 
-    // ------------------------------------------------------------ 五组反例
+    // ------------------------------------------------------------ E07 五组反例
 
     @Test
     fun `E07 一 query 末尾斜线保留 端点后缀进路径`() {
@@ -177,7 +191,7 @@ class BaseUrlNormalizeTest {
     @Test
     fun `带 query 且已 v1 的地址 404 重试链不再产生错误路径`() {
         // 真实链路：normalize → initial → endpoint（首发）→ 404 → isV1 判 true → 不再 withV1。
-        // 修前 isV1 字符串尾判为 false，withV1 对可解析地址虽正确（已修），但无协议
+        // 修前 isV1 字符串尾判为 false，withV1 对可解析地址虽正确（v0.5.5 已修），但无协议
         // 历史值仍会把 /v1 拼进 query；修后 isV1 直接为 true → 同一 URL 的重复 POST 不再发生。
         val normalized = BaseUrl.normalize("https://example.invalid/v1?api-version=1")
         assertTrue("404 补 /v1 分支（LlmClient.kt:209/442）靠它短路", BaseUrl.isV1(normalized))
@@ -200,7 +214,7 @@ class BaseUrlNormalizeTest {
 
     @Test
     fun `标准地址归一化输出与 v0_5_5 逐字符一致`() {
-        // 这些断言值就是 （修复前）的实际输出，锁住「只修 query/fragment 输入」。
+        // 这些断言值就是 v0.5.5（修复前）的实际输出，锁住「只修 query/fragment 输入」。
         assertEquals("https://api.x.com/v1", BaseUrl.normalize("https://api.x.com/v1"))
         assertEquals("https://api.x.com/v1", BaseUrl.normalize("https://api.x.com/v1/"))
         assertEquals("https://api.x.com", BaseUrl.normalize("https://api.x.com"))

@@ -19,13 +19,20 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 验证 `ChatEngine.prepare` 将消息正确组装为 parts。
+ * `ChatEngine.prepare` → 消息 parts 的**接线**断言（v0.5.0 C13c，`` §4 建议 1）。
  *
- * `OutgoingMessagesTest` 覆盖生产纯函数，`ImageContentPartsTest` 覆盖网络层；两者都不经过
- * `prepare`。本测试用 Robolectric、Room 和 `AppContainer` 跑通「落库用户消息 → 附件绑定 →
- * prepare」链路，检查当轮图文消息与纯图片消息的 parts。
+ * 背景：`OutgoingMessagesTest` 从生产纯函数 `buildOutgoingMessages` 出发，`ImageContentPartsTest`
+ * 走网络层；两者都不经过 `prepare`，所以「删掉 `prepare` 里的 `buildOutgoingMessages` 调用」
+ * 或「`historyStart` / `recentImageHistoryIndex` 传错」时测试仍全绿（review-c13b §4-1 指出的
+ * 唯一未锁环节）。本测试用 Robolectric + 真实文件库 Room + `AppContainer`，把
+ * 「落库用户消息 → 附件绑定 → prepare」整条生产链路跑一遍，断言当轮 ⑤ 段的 parts 形态。
  *
- * 最近一个带图用户轮的组装由 `OutgoingMessagesTest` 覆盖；本测试集中检查当轮消息。
+ * 只覆盖当轮（⑤ 段）两根主线：图文同发 = `[text, image]`；纯图 = 只有 `[image]`（不发占位）。
+ * 不覆盖「最近 1 个带图用户轮」的接线（需要更多历史 fixture，纯函数层已由
+ * `OutgoingMessagesTest` 锁住）。
+ *
+ * 设施：Robolectric + `AppContainer`（Room 落真实文件名库、DataStore 读默认设置），
+ * 附件目录用 `TemporaryFolder` 注入并 `AttachmentStore.install`；全部离线，不连网/不连真机。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -102,9 +109,9 @@ class ChatEnginePrepareImageTest {
     // ------------------------------------------------------------------
 
     /**
- * 造「角色 + thread + 本轮用户消息 + 一张 READY 且绑定到该消息的图」，
- * 再走**生产接线** `ChatEngine.prepare(excludeMessageId = 本轮用户消息 id)`。
- */
+     * 造「角色 + thread + 本轮用户消息 + 一张 READY 且绑定到该消息的图」，
+     * 再走**生产接线** `ChatEngine.prepare(excludeMessageId = 本轮用户消息 id)`。
+     */
     private suspend fun prepareWithBoundImage(text: String): ChatEngine.Prepared {
         val app = AppContainer(context)
         container = app

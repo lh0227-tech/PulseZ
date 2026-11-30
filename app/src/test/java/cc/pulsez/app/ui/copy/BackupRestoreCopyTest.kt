@@ -8,19 +8,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 恢复文案 + 「不得残留」+ 接线的源码扫描（ T6，纯 JVM）。
+ * 恢复文案 + 「不得残留」+ 接线的源码扫描（W3b，brief §6.7.7 T6，纯 JVM）。
  *
  * 三件事：
  * 1. 新常量/函数**逐字**可测（数字一律走 `formatCount`，不硬编码千分位）；
  * 2. 文案纪律：`CopyPolicyTest.TECH_BANNED` 全扫 + 角色代词只 TA + 不出现「可能恢复不了」；
- * `restoreIndexMissing` 按 rev8 用「以后可能找不全」「可能会补上」如实说明局限但**零禁词**；
+ *    `restoreIndexMissing` 按 rev8 裁决用「以后可能找不全」「可能会补上」如实说明局限但**零禁词**；
  * 3. 源码扫描：中间态 `PREVIEW_NOT_READY` 零残留、恢复三段文案真的被 UI 用上（不是只定义）、
- * `AppRoot` 调用点 +2 行、恢复仓库结构上零网络（`embedEnabled = false`）。
+ *    `AppRoot` 调用点 +2 行、恢复仓库结构上零网络（`embedEnabled = false`）。
  */
 class BackupRestoreCopyTest {
 
     private companion object {
-        /** 禁用词（同 `CopyPolicyTest` 口径，**不开任何例外**）。 */
+        /** `` §3 禁用词（同 `CopyPolicyTest` 口径，**不开任何例外**）。 */
         val TECH_BANNED: List<String> = listOf(
             "token", "上下文", "窗口", "向量", "embedding", "缓存", "关键词", "记忆检索",
             "亲", "小可爱", "您好",

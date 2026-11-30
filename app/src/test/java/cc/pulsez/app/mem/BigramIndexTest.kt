@@ -8,13 +8,13 @@ import org.junit.Test
 /**
  * [BigramIndex] 的中文二元组、英文分词、停用词与命中打分测试。
  *
- * 对应文档：02 chunk_term、03、02 DAO 关键词召回。
+ * 对应文档：02 §3 chunk_term、03 §7.4、02 §7 DAO 关键词召回。
  */
 class BigramIndexTest {
 
     @Test
     fun chineseBigramsPerDocExample() {
-        // 02："杭州的雨" → 杭州 / 州的 / 的雨
+        // 02 §3："杭州的雨" → 杭州 / 州的 / 的雨
         assertEquals(setOf("杭州", "州的", "的雨"), BigramIndex.terms("杭州的雨"))
     }
 

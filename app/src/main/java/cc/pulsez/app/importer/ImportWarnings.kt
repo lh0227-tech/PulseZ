@@ -39,6 +39,6 @@ object ImportWarnings {
     /** 有对话形状，但一个说话人都没认出来。 */
     const val NO_SPEAKER: String = "这段里没认出谁是谁。你确认一下哪边是 TA。"
 
-    /** 人设超过 40000 字上限。*/
+    /** 人设超过 40000 字上限。 */
     const val PERSONA_TOO_LONG: String = "人设超过 40000 字了。精简一下，不然会挤掉别的内容。"
 }

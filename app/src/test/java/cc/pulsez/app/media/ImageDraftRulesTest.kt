@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 草稿规则测试。
+ * 草稿规则（；`` §2 Q10；）。
  *
  * 覆盖：≤3 张（失败不占名额）、准备中禁止发送、只有图没文字也能发、空草稿不能发、
  * 只有 READY 才参与绑定/体积检查。纯 JVM。

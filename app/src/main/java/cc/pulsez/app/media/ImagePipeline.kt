@@ -16,7 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 图片导入流水线（v0.5.0）。
+ * 图片导入流水线。
  *
  * 调用时序（关键）：
  * 1. 选择器/相机回调里**先拷贝到 app 私有目录**（SAF/Photo Picker 的临时授权只在回调期间可靠，
@@ -197,7 +197,7 @@ class ImagePipeline(
 /**
  * 拍照的临时文件与 FileProvider `Uri`（v0.5.0；官方 `TakePicture` + FileProvider 用法）。
  *
- * 权限语义（重要，`）：
+ * 权限语义（重要）：
  * - **manifest 不声明 `CAMERA`**：用系统相机 intent 时不需要相机权限；一旦声明反而必须运行时申请，
  *   还会破坏 App「网络和麦克风两个权限」的隐私基线；
  * - FileProvider authority 用 `${applicationId}.fileprovider`（`applicationId` 在 debug 带 `.debug`，

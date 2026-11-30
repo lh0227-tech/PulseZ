@@ -11,7 +11,7 @@ object ErrorCopy {
     /**
      * 内容超出模型能收的长度（`CONTEXT_OVERFLOW`）。
      *
-     * v0.4.1 文案修复（` 三·#5）：原句「这次说得有点长。我整理一下记忆再试。」
+      * v0.4.1 文案修复：原句「这次说得有点长。我整理一下记忆再试。」
      * 承诺了全仓并不存在的「自动整理重试」，且用 App 第一人称「我」。改为说事实 + 两条用户能做的出路。
      */
     internal const val CONTEXT_OVERFLOW_TEXT: String =

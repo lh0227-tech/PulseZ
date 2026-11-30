@@ -5,7 +5,7 @@ import cc.pulsez.app.data.settings.SettingsStore
 import cc.pulsez.app.net.BaseUrl
 
 /**
- * 一步设置/密钥写入的抽象（v0.5.2，`）。
+ * 一步设置/密钥写入的抽象（v0.5.2）。
  *
  * 把「往 DataStore 写哪几个字段」「删哪个密文」包成一个 slot，[CredentialSaveWorkflow]
  * 只管三步协议的顺序与失败回滚；测试可以注入会失败的 slot（§3.6.5「注入失败点」），
@@ -58,7 +58,7 @@ internal fun embedCredentialSlot(settings: SettingsStore): CredentialSlot = Cred
     },
 )
 
-/** 保存结果（` A–）。UI 只把 [SAVED] 当成功。*/
+/** 保存结果。UI 只把 [SAVED] 当成功。 */
 internal enum class CredentialSaveResult {
     /** 回读校验通过，`saved=true` 只在这里发生（§3.8 可断言点）。 */
     SAVED,
@@ -74,15 +74,15 @@ internal enum class CredentialSaveResult {
 }
 
 /**
- * 密钥保存的三步「失效优先」协议（v0.5.2，`）。
+ * 密钥保存的三步「失效优先」协议（v0.5.2）。
  *
  * 为什么先失效：旧实现是「先写地址、再写密钥」，中途进程死掉 / 写失败就可能留下
- * 「新地址 + 旧密钥」的 状态。本协议把 ① 置为不可用放在最前，② 写密文，③ 才把
+ * 「新地址 + 旧密钥」的 P0 状态。本协议把 ① 置为不可用放在最前，② 写密文，③ 才把
  * 地址/模型/host/hasKey 一起写并重新启用。任何一步失败都落在「绑定不可用」，最坏情况
  * 是用户重填一次（可接受），而不是把 A 家的密钥发给 B 家（不可接受）。
  *
  * 并发：本类**不加锁**；生产由 `AppContainer` 用同一把 `Mutex` 串行化保存 / 清除 /
- * 迁移和孤儿密文对账也使用同一把锁，避免与保存或清除交错执行。
+ * 迁移 / 孤儿对账（§3.9.4），残余窗口见施工交付的风险项。
  */
 internal class CredentialSaveWorkflow(
     private val readSettings: suspend () -> Settings,
@@ -105,11 +105,11 @@ internal class CredentialSaveWorkflow(
         val trimmedBase = baseUrl.trim()
         val trimmedModel = model.trim()
         val trimmedKey = keyInput.trim()
-        // （` 用户口径 / §2）：用户可省略协议（`api.deepseek.com/v1`）。
+        // F04：用户可省略协议（`api.deepseek.com/v1`）。
         // 判定仍按原规则接受这种输入（场景 J 不变，`saveDecision` 内部靠 `BaseUrl.origin` 补 https
         // 识别 origin），但**落盘值统一补 `https://`**；`http://` 原样保留、不强制升级。
         // 为什么要落盘就补：请求层 `BaseUrl.endpoint` 直接拼路径交给 OkHttp，无 scheme 会抛
-        // `IllegalArgumentException`（v0.5.3 的 保存显示成功、请求全失败）。请求侧另有
+        // `IllegalArgumentException`（v0.5.3 的 F04：保存显示成功、请求全失败）。请求侧另有
         // 防御性兜底，只用于修复前已存下的历史无协议值，不能替代这里的新值归一化。
         val persistedBase = BaseUrl.withScheme(trimmedBase)
         val current = runCatching { readSettings() }.getOrElse { return CredentialSaveResult.FAILED }
@@ -133,7 +133,7 @@ internal class CredentialSaveWorkflow(
      * `NoKeyYet` / `KeepOldKey`：只写地址 + 模型；写完**回读校验**，不一致同样算失败
      * （`saved=true` 不允许出现在「写成功但持久值不对」的情况；不会变成半配置）。
      *
-     * @param baseUrl 已经过 归一化、**即将落盘**的地址；回读校验拿它比对，
+     * @param baseUrl 已经过 F04 归一化、**即将落盘**的地址；回读校验拿它比对，
      *   所以「用户输入无协议、落盘补了 https」不会被误判成写失败。
      */
     private suspend fun writeEndpointOnly(

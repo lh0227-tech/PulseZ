@@ -3,7 +3,7 @@ package cc.pulsez.app.core
 import cc.pulsez.app.compliance.CrisisDetector
 
 /**
- * 群聊回合的本地危机兜底（与 1:1 的 `ChatViewModel` 同一套规则）。
+ * 群聊回合的本地危机兜底（；与 1:1 的 `ChatViewModel` 同一套规则，质检 A1）。
  *
  * v0.2 的群聊路径完全没有接危机兜底：1:1 在 `ChatViewModel` 里用
  * [CrisisDetector.evaluateRecent] + [CrisisDetector.fallbackLine] 在落库前追加一句「找个人聊聊」，
@@ -13,7 +13,7 @@ import cc.pulsez.app.compliance.CrisisDetector
  * 规则：
  * - 取最近 [RECENT_USER_LIMIT] 条用户消息（含本轮）做判定，与 1:1 的口径一致；
  * - `Level == NONE` 原样返回；
- * - 正文里已经出现「找个人 / 联系人」时不重复追加（只要求出现一次）；
+ * - 正文里已经出现「找个人 / 联系人」时不重复追加（ 只要求出现一次）；
  * - 追加在正文末尾，不打断对话（「不阻断对话」）。
  */
 object CrisisReplyGuard {

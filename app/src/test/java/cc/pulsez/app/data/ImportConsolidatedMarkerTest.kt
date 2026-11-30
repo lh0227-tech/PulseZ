@@ -17,12 +17,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 「已整理」标记（ 补充要求； 「不重复收费」/「整理续跑」）。
+ * 「已整理」标记（Lead 2026-11-20 补充要求；`` §2 Q5「不重复收费」/ §6「整理续跑」）。
  *
  * 两块独立验证：
  * 1. [ImportConsolidatedPureTest]：标记的**生效条件**是纯函数（不碰 Android，可纯 JVM 跑）；
  * 2. [ImportConsolidatedPrefsTest]：标记的 DataStore **读写往返**（Robolectric，同
- * `ImportPrefsTest` 口径）。
+ *    `ImportPrefsTest` 口径）。
  *
  * 背景：整理完成后 `clearConsolidation` 只清分片进度，而导入段（`batonReason="IMPORT"`）永不删除；
  * 只按「有没有导入段」判断会让记忆面板一直显示「整理往事」，用户再点一次就从 0 重跑全部分片

@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 导入偏好的 Robolectric + Preferences DataStore 测试。
+ * 导入偏好（WP3，）的 Robolectric + Preferences DataStore 测试。
  *
  * 覆盖：上次导入指纹（续导用）读写/覆盖/按 TA 清理、整理续跑进度读写/按 thread 清理、
  * 与 `pulsez_settings` 的**文件隔离**（不共用 DataStore）。全程离线。
@@ -98,7 +98,7 @@ class ImportPrefsTest {
         val prefs = ImportPrefs(context)
         assertNull("没在整理时必须是 null", prefs.consolidation.first())
 
-        // ：进度是「已成功片索引 + 失败片索引 + 总数」，不是单一计数。
+        // review-v0.4-final B3：进度是「已成功片索引 + 失败片索引 + 总数」，不是单一计数。
         prefs.setConsolidation(
             Consolidation(
                 threadId = "thread-1",
@@ -174,7 +174,7 @@ class ImportPrefsTest {
 }
 
 /**
- * 整理进度的稳定编码/解码（必须提供 encode/decode 纯函数并单测）。
+ * 整理进度的稳定编码/解码（review-v0.4-final B3：必须提供 encode/decode 纯函数并单测）。
  *
  * 纯 JVM（不碰 Android），覆盖：集合往返、空集、脏数据逐项丢弃、total 边界、done/failed 重叠。
  */
@@ -217,7 +217,7 @@ class ConsolidationCodecTest {
 
     @Test
     fun `failed overlapping done is treated as done`() {
-        // 成功过的片绝不能被当成失败重跑（ 「绝不重调 completeJson」）。
+        // 成功过的片绝不能被当成失败重跑（review B3「绝不重调 completeJson」）。
         assertEquals(
             Consolidation("t", setOf(1), setOf(2), 4),
             decodeConsolidation("v1|4|1|1,2|t"),

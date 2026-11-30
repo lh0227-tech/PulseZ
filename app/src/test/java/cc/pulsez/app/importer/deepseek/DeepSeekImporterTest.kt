@@ -43,10 +43,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * DeepSeek 导入器测试：会话统计与费用估算、导入和续导、取消语义、部分失败和断点恢复。
+ * `DeepSeekImporter`（WP5a）的 Robolectric + 内存 Room 集成测试。
  *
- * 测试使用本地数据与 fake，不触发外部网络。费用确认、失败会话跳过、索引落库和成功后标记
- * 都由本文件的用例覆盖。
+ * 覆盖（离线、不联网、不用真机）：
+ * 1. `inspect` 的会话数 / 时间范围 / 指纹 / 费用粗估口径（§7 粗估、§4.7 `Inspect`）；
+ * 2. 逐会话导入的计数、段不变量（导入往事只进 SEALED、active 段为空）、本地索引落库；
+ * 3. 会话级解析失败不阻断（§2 Q13「读不出来 Y 段」）；
+ * 4. 费用超 ¥1 → `consentPending`（不花整理钱）→ `resumeConsolidation` 继续；
+ * 5. 取消语义（一个会话都没提交时上报 CANCELLED、不建空 TA）。
+ *
+ * 用真 `ImportRepository` / 真 WP4 类（IO 全部走 lambda 注入）+ 假 `completeJson`，
+ * 不构造 `AppContainer`（照 `` §9「不构造 AppContainer」）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -73,7 +80,7 @@ class DeepSeekImporterTest {
         memory = MemoryRepository(db)
         importPrefs = ImportPrefs(context)
         // Robolectric 同一进程内 DataStore 按文件名是单例：用例间要复位，否则
-        // 「已整理」/断点断言会随执行顺序漂移。
+        // 「已整理」/断点断言会随执行顺序漂移（review §4「测试隔离风险」）。
         runBlocking { importPrefs.clearAll() }
     }
 
@@ -179,18 +186,18 @@ class DeepSeekImporterTest {
         }
 
     /**
- * 真 类 + 假 IO：索引写内存 Room；整理用假 `completeJson`（默认返回空补丁 `{}`），
- * `costOf` 由用例决定（默认为 0，避免计划 >¥1 触发确认）。
- *
- * @param costPerShard 每片估价（¥）；>1 会触发费用确认
- * @param consolidateMessages 整理侧读到的消息（默认 = 真 DB 读）；传 emptyList 模拟
- * 「范围内一条可整理的消息都没有」（没有可整理内容的场景）
- * @param json 假模型的返回；null = 全部失败（验证「失败不写已整理标记」）
- * @param progress 断点读写（默认不持久化）
- * @param embed 「找旧事」向量端口；默认返回 null（不建向量）
- * @param embedConfigured 「找旧事」是否配置齐全（默认 false = 零网络）
- * @param embedConsent 用户是否勾了「顺便让 TA 按意思找旧事」（默认 false = 行为）
- */
+     * 真 WP4 类 + 假 IO：索引写内存 Room；整理用假 `completeJson`（默认返回空补丁 `{}`），
+     * `costOf` 由用例决定（默认为 0，避免计划 >¥1 触发确认）。
+     *
+     * @param costPerShard 每片估价（¥）；>1 会触发费用确认
+     * @param consolidateMessages 整理侧读到的消息（默认 = 真 DB 读）；传 emptyList 模拟
+     *   「范围内一条可整理的消息都没有」（review B3 的 0 片场景）
+     * @param json 假模型的返回；null = 全部失败（验证「失败不写已整理标记」）
+     * @param progress 断点读写（默认不持久化）
+     * @param embed 「找旧事」向量端口（WP10）；默认返回 null（不建向量）
+     * @param embedConfigured 「找旧事」是否配置齐全（默认 false = 零网络）
+     * @param embedConsent 用户是否勾了「顺便让 TA 按意思找旧事」（默认 false = v0.4.0 行为）
+     */
     private fun buildImporter(
         costPerShard: Double = 0.0,
         consolidateMessages: ((List<String>) -> List<ImportMessage>)? = null,
@@ -252,7 +259,7 @@ class DeepSeekImporterTest {
         )
     }
 
-    /** 记录调用、固定返回 4 维向量的向量端口 Fake。 */
+    /** 记录调用、固定返回 4 维向量的向量端口 Fake（WP10）。 */
     private class FakeEmbed(private val vectorDim: Int = 4) : EmbedPort {
         val calls = mutableListOf<List<String>>()
 
@@ -300,7 +307,7 @@ class DeepSeekImporterTest {
         assertEquals(zip.length(), inspect.zipSize)
         assertEquals("deepseek-export.zip:${zip.length()}", inspect.fingerprint)
 
-        // 粗估：tokens ≈ Σ声明字节 / 4；分片 = ⌈tokens / 40000⌉；¥0.096/片。
+        // §7 粗估：tokens ≈ Σ声明字节 / 4；分片 = ⌈tokens / 40000⌉；¥0.096/片。
         val declaredBytes = sessionEntries().sumOf { (_, content) ->
             content.toByteArray(Charsets.UTF_8).size.toLong()
         }
@@ -339,13 +346,13 @@ class DeepSeekImporterTest {
         assertEquals(4, summary.messagesInserted)
         assertEquals(0, summary.messagesExisting)
         assertEquals(2, summary.segments.size)
-        assertTrue("新建导入：createdNewCharacter=true，结果页可撤销", summary.createdNewCharacter)
+        assertTrue("新建导入：createdNewCharacter=true（结果页可撤销，review B2）", summary.createdNewCharacter)
         assertTrue("本地索引应成功", outcome.indexed)
         assertNull("没勾整理就不跑", outcome.consolidation)
         assertNull(outcome.consolidationPlan)
         assertFalse(outcome.consentPending)
 
-        // 段不变量：2 SEALED + 1 OPEN；导入消息全部在 SEALED，active 段为空（第 4 条）。
+        // 段不变量：2 SEALED + 1 OPEN；导入消息全部在 SEALED，active 段为空（§4.5 第 4 条）。
         val thread = requireNotNull(db.threadDao().byId(summary.threadId))
         val segments = db.segmentDao().forThread(thread.id)
         assertEquals(3, segments.size)
@@ -354,7 +361,7 @@ class DeepSeekImporterTest {
         assertTrue(db.messageDao().bySegment(requireNotNull(thread.activeSegmentId)).isEmpty())
         assertEquals(4, db.messageDao().allForThread(thread.id).size)
 
-        // 本地索引确实写进了 chunk（零 API）。
+        // 本地索引（WP4）确实写进了 chunk（零 API）。
         assertTrue(
             "导入后应有本地检索块",
             db.chunkDao().recent(thread.id, limit = 100).isNotEmpty(),
@@ -368,7 +375,7 @@ class DeepSeekImporterTest {
         val first = doImport(importer, zip)
         assertTrue(first.summary.createdNewCharacter)
 
-        // 续导（即使有新增消息）：复用旧 TA，结果页不能提供整批撤销。
+        // 续导（即使有新增消息）：复用旧 TA，结果页不能提供整批撤销（review-v2 B2）。
         val second = doImport(
             importer,
             zip,
@@ -391,7 +398,7 @@ class DeepSeekImporterTest {
                 "manifest.json" to manifestJson,
                 "chat_session_index.json" to indexJson,
                 "chat_sessions/s-1.json" to sessionJson("s-1", s1Start, s1End),
-                // 坏 JSON：整段会话读不出来，只能跳过并计数。
+                // 坏 JSON：整段会话读不出来，只能跳过并计数（§2 Q13）。
                 "chat_sessions/s-2.json" to """{"id":"s-2","messages":[{"id":1,"""",
             ),
         )
@@ -414,7 +421,7 @@ class DeepSeekImporterTest {
     @Test
     fun expensivePlanPausesForConsentThenResumes() = runBlocking {
         val zip = writeZip()
-        // 每片估 ¥10 → 计划 > ¥1，必须停下来等确认。
+        // 每片估 ¥10 → 计划 > ¥1，必须停下来等确认（§2 Q5）。
         val importer = buildImporter(costPerShard = 10.0)
 
         val outcome = doImport(importer, zip, consolidate = true)
@@ -428,7 +435,7 @@ class DeepSeekImporterTest {
         val pending = requireNotNull(importer.pendingConsolidation)
         assertEquals(outcome.summary.threadId, pending.threadId)
 
-        // 用户确认后继续：运行整理流程（fake completeJson 返回空补丁）。
+        // 用户确认后继续：run 真跑 WP4（假 completeJson 返回空补丁）。
         val result = importer.resumeConsolidation(
             threadId = pending.threadId,
             segments = pending.segments,
@@ -447,7 +454,7 @@ class DeepSeekImporterTest {
         assertNull("续跑完成后上下文应清掉", importer.pendingConsolidation)
     }
 
-    // ------------------------------------------------------------------ 4b. 0 片回退 ALL / 不标记
+    // ------------------------------------------------------------------ 4b. 0 片回退 ALL / 不标记（review-v0.4-final B3）
 
     @Test
     fun emptyLast90DaysFallsBackToAllAndConsolidatesEverything() = runBlocking {
@@ -558,7 +565,7 @@ class DeepSeekImporterTest {
         assertEquals(3 * 0.096, three.estimatedYuan, 1e-12)
     }
 
-    // ------------------------------------------------------------------ 7. 导入也建向量
+    // ------------------------------------------------------------------ 7. 导入也建向量（WP10）
 
     @Test
     fun importBuildsVectorsWhenServiceConfiguredAndUserConsented() = runBlocking {
@@ -594,7 +601,7 @@ class DeepSeekImporterTest {
         val chunks = db.chunkDao().recent(outcome.summary.threadId, limit = 100)
         assertTrue(chunks.isNotEmpty())
         chunks.forEach { chunk ->
-            assertEquals("关掉时保持既有行为：dim=0", 0, chunk.dim)
+            assertEquals("关掉时保持 v0.4.0 行为：dim=0", 0, chunk.dim)
             assertEquals(ImportIndexer.MODEL_NONE, chunk.model)
         }
     }
@@ -603,7 +610,7 @@ class DeepSeekImporterTest {
     fun importKeepsKeywordOnlyWhenServiceNotConfigured() = runBlocking {
         val zip = writeZip()
         val embed = FakeEmbed()
-        // 用户勾了（默认开），但「找旧事」没配好 → 零网络调用，行为保持不变。
+        // 用户勾了（默认开），但「找旧事」没配好 → 零网络调用，行为同 v0.4.0。
         val importer = buildImporter(embed = embed, embedConfigured = false, embedConsent = true)
 
         val outcome = doImport(importer, zip)

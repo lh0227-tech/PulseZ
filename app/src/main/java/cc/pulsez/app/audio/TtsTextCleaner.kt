@@ -3,9 +3,9 @@ package cc.pulsez.app.audio
 /**
  * 朗读前的文本清洗（纯 Kotlin，无 Android 依赖，纯 JVM 可测）。
  *
- * 依据「speak(text)（剥 [[pz:…]]、去 Markdown 记号、截断 2000 字）」；
+ * 依据：「speak(text)（剥 [[pz:…]]、去 Markdown 记号、截断 2000 字）」；
  * 「送 TTS 前剥离 [[pz:emo=...|rel=...]]，
- * 否则会被念出来」（单条上限 [android.speech.tts.TextToSpeech.getMaxSpeechInputLength]）。
+ * 否则会被念出来」；（单条上限 [android.speech.tts.TextToSpeech.getMaxSpeechInputLength]）。
  *
  * 设计口径：
  * - **协议标签**：`[[pz:emo=…|rel=…]]` 整段删掉；末尾未闭合的半截 `[[pz:…` 也删（流式渲染会截，

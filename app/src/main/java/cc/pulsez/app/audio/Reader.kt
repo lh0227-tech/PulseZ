@@ -20,7 +20,7 @@ data class ReadVoice(
     val requiresNetwork: Boolean,
 )
 
-/** 朗读引擎状态机（`INIT → READY / UNAVAILABLE`）。*/
+/** 朗读引擎状态机（`INIT → READY / UNAVAILABLE`）。 */
 enum class ReaderStatus {
     /** 还没初始化过（懒加载；没开自动朗读时不该占用 TTS 引擎）。 */
     IDLE,
@@ -51,7 +51,7 @@ data class ReaderState(
  * 平台 TTS 的最小接口（依赖注入点）。
  *
  * 真实实现见 [AndroidTtsEngine]；单测注入 fake，因此 [Reader] 本身不 import 任何 Android 类，
- * 可以在纯 JVM 上测状态机（ TTS 胶水层不做自动断言，
+ * 可以在纯 JVM 上测状态机（TTS 胶水层不做自动断言，
  * 但状态机/清洗/判定必须可测）。
  *
  * 常量来源（官方文档）：
@@ -100,7 +100,7 @@ interface TtsEngine {
 }
 
 /**
- * 自动朗读器（v0.5）。
+ * 自动朗读器。
  *
  * 生命周期：
  * - 延迟初始化：UI 需要（进聊天页且开关开 / 进设置「声音」组）才 `ensureInitialized()`；
@@ -176,7 +176,7 @@ class Reader(
         // 官方文档只保证“可能同步回调”，没保证个别设备的 `TextToSpeech` 构造/绑定不会直接抛异常；
         // 它可能在 Compose `LaunchedEffect` 或 `viewModelScope` 里被调用，异常逃逸会崩 App。
         // 所以这里兜住：抛异常 = 初始化失败，一律降级 UNAVAILABLE（与 `engineFactory()` 的
-        // `runCatching` 同一口径 ）。
+        // `runCatching` 同一口径。
         runCatching {
             target.initialize { status -> onInitialized(target, status) }
         }.onFailure {
@@ -351,7 +351,7 @@ class Reader(
     }
 
     private fun pickLanguage(target: TtsEngine): Locale? {
-        // 依据「语言 zh-CN 优先并用 isLanguageAvailable 判断」。
+        // 依据：「语言 zh-CN 优先并用 isLanguageAvailable 判断」。
         val zhCn = Locale.SIMPLIFIED_CHINESE
         if (target.isLanguageAvailable(zhCn) >= STATUS_SUCCESS) return zhCn
         Locale.CHINESE.let { zh ->
@@ -381,8 +381,8 @@ class Reader(
         // 引擎默认本来就是离线中文音色：尊重系统默认（用户/系统已经选好了）。
         if (chineseDefault != null && !chineseDefault.requiresNetwork) return chineseDefault.id
         // 引擎默认是联网中文音色、或根本不是中文：优先离线中文音色，让文字尽量不发到引擎厂商的云。
-        // 依据（部分手机的朗读会联网）；
-        // （列表已离线优先，默认音色也要）。
+        // 依据：（部分手机的朗读会联网）；
+        // 默认音色是联网语音或非中文时，优先选择离线中文音色。
         chinese.firstOrNull { !it.requiresNetwork }?.let { return it.id }
         // 没有任何离线中文音色：退回引擎默认（若是中文），否则列表第一个。
         return chineseDefault?.id ?: chinese.firstOrNull()?.id
@@ -394,7 +394,7 @@ class Reader(
         // getMaxSpeechInputLength() characters”）：https://developer.android.com/reference/android/speech/tts/TextToSpeech#getMaxSpeechInputLength()
         // AOSP 当前实现固定返回 4000（android.speech.tts.TextToSpeech#getMaxSpeechInputLength 直接 `return 4000`）：
         // https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/speech/tts/TextToSpeech.java
-        // 产品侧另有「单条最多 2000 字」口径（「截断 2000 字」），
+        // 产品侧另有「单条最多 2000 字」口径，
         // 所以两者取小；OEM 引擎可能不同，运行时以平台返回值为准。
         val platform = runCatching { engine?.maxSpeechInputLength() }.getOrNull()
         val limit = if (platform != null && platform > 0) {
@@ -412,7 +412,7 @@ class Reader(
         /** `TextToSpeech.ERROR` 的常量值（官方文档：Constant Value: -1）。 */
         private const val STATUS_ERROR = -1
 
-        /** 语速范围 ×100：0.8–1.5 倍。*/
+        /** 语速范围 ×100：0.8–1.5 倍。 */
         const val MIN_RATE_X100 = 80
         const val MAX_RATE_X100 = 150
 

@@ -14,15 +14,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 记忆面板纯函数单测。
+ * 记忆面板纯函数单测（WP6b）。
  *
  * 只覆盖**不碰 Android / Compose / Room 运行时**的部分（工程没有 UI 测试）：
- * - 整理进度与费用确认判定；
- * - `IMPORT 段 + 消息 → ImportedSegment` 的纯映射（ 契约）；
- * - 面板文案逐字锁定（ 附录 A 收敛稿）。
+ * - 整理进度与费用确认判定（`` §2 Q5 / §8 WP6）；
+ * - `IMPORT 段 + 消息 → ImportedSegment` 的纯映射（WP4 契约 §4.4）；
+ * - 面板文案逐字锁定（`` §5.5、`` §4.4–§4.7、`` 附录 A 收敛稿）。
  *
  * `MemoryViewModel` 的构造依赖 `AppContainer`（Context/DataStore/HTTP），按任务要求**不强行**造 fake；
- * plan → 必要时确认 → run → refresh 的完整界面流程由设备运行验证。
+ * 端到端路径（plan → 必要时确认 → run → refresh）由 Lead 的编译 + 真机验收覆盖。
  */
 class MemoryPanelLogicTest {
 
@@ -107,7 +107,7 @@ class MemoryPanelLogicTest {
         )
 
         requireNotNull(imported)
-        // DB 不存 sourceSessionId： 也不读它，填空串（与 DeepSeekImporter 的续导重建同口径）。
+        // DB 不存 sourceSessionId：WP4 也不读它，填空串（与 DeepSeekImporter 的续导重建同口径）。
         assertEquals("", imported.sourceSessionId)
         assertEquals("seg-9", imported.segmentId)
         assertEquals(listOf("m1", "m2", "m3"), imported.messageIds)
@@ -134,11 +134,11 @@ class MemoryPanelLogicTest {
         assertTrue(importPendingFor(true, "thread-1", setOf("thread-2")))
     }
 
-    // ------------------------------------------------------------------ 提示 → 设置页目标
+    // ------------------------------------------------------------------ 提示 → 设置页目标（S5）
 
     @Test
     fun `guided notices map to explicit settings targets`() {
-        // ：去向由显式枚举给出，UI 不再比较提示语字符串。
+        // 去向由显式枚举给出，UI 不再比较提示语字符串。
         assertEquals(NoticeOpenTarget.CHAT, noticeOpenTargetFor(MemoryCopy.NOTICE_NEED_AI))
         assertEquals(
             NoticeOpenTarget.FIND_OLD_THINGS,
@@ -185,7 +185,7 @@ class MemoryPanelLogicTest {
     @Test
     fun `panel copy matches the agreed wording verbatim`() {
         assertEquals("TA 记得的事", MemoryCopy.TITLE)
-        // 首次进入说明（需求 A，面板顶部 caption）
+        // 首次进入说明（WP6b 需求 A，面板顶部 caption）
         assertEquals(
             "这里是被整理过的重点，不是每一句话。记错或不想留的，可以忘掉或让 TA 别再提。",
             MemoryCopy.CAPTION,
@@ -207,14 +207,14 @@ class MemoryPanelLogicTest {
         )
         assertEquals("整理往事", MemoryCopy.CONSOLIDATE)
         assertEquals("再整理一些", MemoryCopy.CONSOLIDATE_AGAIN)
-        // 90 天回退后仍无可整理内容时，说「没有可整理的旧事」，
+        // 90 天回退全部后仍 0 片（review-v0.4-final B3 / 建议 A1）：说「没有可整理的旧事」，
         // 不再说「最近 90 天」（回退后说 90 天会误导）。
         assertEquals("没有可整理的旧事。", MemoryCopy.NOTICE_NOTHING_AT_ALL)
-        // 删除/边界反馈（附录 A 4.7：可兑现的删除承诺）
+        // 删除/边界反馈（ 附录 A 4.7：可兑现的删除承诺）
         assertEquals("删掉了。以后不会再用这条。", MemoryCopy.NOTICE_DELETED)
         assertEquals("不会主动提这件事了。", MemoryCopy.NOTICE_BOUNDARY_ADDED)
         assertEquals("以后别再提这件事", MemoryCopy.BOUNDARY)
-        // 费用确认（文案修复）：只说金额，不上屏内部计量单位「片」
+        // 费用确认（v0.4.1 文案修复）：只说金额，不上屏内部计量单位「片」
         assertEquals(
             "整理成记忆大概 ¥1.20，继续吗？",
             MemoryCopy.consentText(1.2, 3),
@@ -263,7 +263,7 @@ class MemoryPanelLogicTest {
             MemoryCopy.CONSENT_CONTINUE,
             MemoryCopy.CONSENT_CANCEL,
             MemoryCopy.consentText(1.20, 3),
-            // 老数据补建
+            // WP10 老数据补建（v0.4.1）
             MemoryCopy.BACKFILL_TIP,
             MemoryCopy.BACKFILL,
             MemoryCopy.BACKFILL_RETRY,
@@ -276,9 +276,9 @@ class MemoryPanelLogicTest {
             MemoryCopy.NOTICE_BACKFILL_NOTHING,
             MemoryCopy.NOTICE_BACKFILL_NEED_SERVICE,
         )
-        // /：不出现内部技术词；角色代词只能用 TA，不用「她/他」。
-        // 追加禁用词「向量 / embedding」：向量是正式能力，但**用户文案**不暴露机制
-        // （V6「说清是什么」≠ 说机制词）。
+        //  / 不出现内部技术词；角色代词只能用 TA，不用「她/他」。
+        // v0.4.1 追加禁用词「向量 / embedding」：向量是正式能力，但**用户文案**不暴露机制
+        // （「说清是什么」≠ 说机制词）。
         val banned = listOf(
             "token", "上下文", "窗口", "向量", "模型", "embedding", "语义索引", "缓存",
             "她", "他",
@@ -290,7 +290,7 @@ class MemoryPanelLogicTest {
         }
     }
 
-    // ------------------------------------------------------------------ 老数据补建
+    // ------------------------------------------------------------------ 老数据补建（WP10）
 
     private fun chunk(
         id: String,
@@ -316,7 +316,7 @@ class MemoryPanelLogicTest {
         deletedAt = deletedAt,
     )
 
-    /** 记录调用、固定返回 4 维向量的向量端口 Fake。 */
+    /** 记录调用、固定返回 4 维向量的向量端口 Fake（WP10）。 */
     private class FakeBackfillEmbed(private val fails: Boolean = false) : EmbedPort {
         val calls = mutableListOf<List<String>>()
 

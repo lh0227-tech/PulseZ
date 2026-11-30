@@ -5,14 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 流式结束整段播报一次的纯判定。
+ * 流式结束整段播报一次的纯判定（v0.5.4 F07；）。
  *
  * 纯 JVM：`ChatAnnounce` 是 `ChatScreen.kt` 末尾的顶层纯 Kotlin object，不引用 Compose 类型，
  * 因此不需要 Robolectric。Compose 语义接线本身（`Text` 上的 `liveRegion`）无法在 JVM 单测里
- * 验证，真机 TalkBack 行为未覆盖。
+ * 验证，属未覆盖项（真机 TalkBack 未验，见交付说明）。
  *
  * 判据来源：「流式文本必须关闭自动播报，结束后整段播报一次」；
- *。
+ * 44（F07）。
  */
 class ChatAnnounceTest {
 

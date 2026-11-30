@@ -10,7 +10,7 @@ import kotlin.system.measureNanoTime
 /**
  * [VectorMath] 的 int8 量化、点积、余弦与性能基准测试。
  *
- * 对应文档：02 chunk（vec / scale）、03、10（召回层 JVM 单测）。
+ * 对应文档：02 §3 chunk（vec / scale）、03 §7.3–§7.4、10 §3（召回层 JVM 单测）。
  */
 class VectorMathTest {
 

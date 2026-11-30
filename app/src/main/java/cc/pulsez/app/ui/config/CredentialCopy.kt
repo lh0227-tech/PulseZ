@@ -25,7 +25,7 @@ internal object CredentialCopy {
     /**
      * B（聊天页逐字）：换服务商但密钥留空 → 不写，要求重填这一家的密钥。
      *
-     * 逐字取自 ` B；出口按钮是本页的「清除密钥」（E）。
+     * 逐字取自既定文案；出口按钮是本页的「清除密钥」。
      */
     const val REQUIRE_NEW_KEY_CHAT =
         "换了服务商。密钥是发给服务商的，换了就得重填这一家的；不想用这家可以点「清除密钥」。"
@@ -45,7 +45,7 @@ internal object CredentialCopy {
 
     /**
      * M/J 的失败文案：地址无效时给「填完整」的出路；**本来就没有密钥的用户不指向清除按钮**
-     * （按钮根本不存在，指了等于骗人；`）。
+     * （按钮根本不存在，指了等于骗人）。
      */
     fun badOrigin(forEmbed: Boolean, hasKey: Boolean): String = when {
         !hasKey -> BAD_ORIGIN
@@ -106,7 +106,7 @@ internal object CredentialCopy {
     /**
      * I：升级后显示一次。说清「发生了什么 + 用户要做什么」，不说内部机制。
      *
-     * 依据 ` I 逐字：「这一版把密钥改成跟着服务商走，要重填一次。」
+     * 逐字说明：「这一版把密钥改成跟着服务商走，要重填一次。」
      */
     const val UPGRADE_NOTICE = "这一版把密钥改成跟着服务商走，要重填一次。"
 

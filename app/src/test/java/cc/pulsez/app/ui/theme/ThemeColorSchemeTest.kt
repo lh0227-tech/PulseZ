@@ -6,10 +6,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
- * 主题色位回归（ 14； /）。
+ * 主题色位回归（v0.5.2 W5，14；-D / §6.1）。
  *
  * 纯 JVM：`LightColors`/`DarkColors` 是 `Theme.kt` 的 `internal` 顶层值，只读 `ColorScheme`
- * 字段；若本机 JVM 下 Compose Material3 类加载失败，按 允许改 Robolectric（断言不变）。
+ * 字段；若本机 JVM 下 Compose Material3 类加载失败，按 §13-5 允许改 Robolectric（断言不变）。
  *
  * 断言三件事：
  * 1. `surfaceContainerHigh` = 项目 `surface` token（AlertDialog 默认容器色 → 弹层不再偏紫）；
@@ -18,7 +18,7 @@ import org.junit.Test
  */
 class ThemeColorSchemeTest {
 
-    // ---------------------------------------------------------------- /：surfaceContainer* 映射
+    // ---------------------------------------------------------------- D1/D2：surfaceContainer* 映射
 
     @Test
     fun `浅色 surfaceContainerHigh 等于项目 surface token`() {
@@ -34,7 +34,7 @@ class ThemeColorSchemeTest {
 
     @Test
     fun `浅色五个 surfaceContainer 逐项等于项目 token`() {
-        // 映射表（页面底=bg；卡片/输入框/弹层=surface；
+        // 依据： 映射表（页面底=bg；卡片/输入框/弹层=surface；
         // 悬浮层=surfaceHigh）。
         assertEquals(LightBg, LightColors.surfaceContainerLowest)
         assertEquals(LightSurface, LightColors.surfaceContainerLow)
@@ -52,7 +52,7 @@ class ThemeColorSchemeTest {
         assertEquals(DarkSurfaceHigh, DarkColors.surfaceContainerHighest)
     }
 
-    // ---------------------------------------------------------------- ：不再是 M3 基线紫
+    // ---------------------------------------------------------------- D3：不再是 M3 基线紫
 
     @Test
     fun `不再是 M3 基线偏紫的容器色`() {
@@ -78,7 +78,7 @@ class ThemeColorSchemeTest {
         assertEquals(DarkSignal, DarkColors.inversePrimary)
     }
 
-    // ---------------------------------------------------------------- ：既有槽位零变化
+    // ---------------------------------------------------------------- D4：既有槽位零变化
 
     @Test
     fun `浅色既有槽位取值零变化`() {
@@ -112,7 +112,7 @@ class ThemeColorSchemeTest {
 
     @Test
     fun `既有槽位的十六进制值逐项锁定`() {
-        // 防止有人「顺手」调色却让测试跟着漂移：这里写死 色表的值。
+        // 防止有人「顺手」调色却让测试跟着漂移：这里写死  色表的值。
         assertEquals(Color(0xFFFFFFFF), LightColors.surface)
         assertEquals(Color(0xFF0A0A0C), LightColors.onSurface)
         assertEquals(Color(0xFFFFFFFF), LightColors.background)

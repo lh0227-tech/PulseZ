@@ -3,22 +3,24 @@ package cc.pulsez.app.core
 import cc.pulsez.app.data.db.ChunkEntity
 import cc.pulsez.app.data.db.SegmentEntity
 import cc.pulsez.app.data.db.ThreadEntity
+import cc.pulsez.app.data.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
- * 阻断越权写入持久层到召回候选的路径，并检查交接并发。
+ * 覆盖持久层到召回候选的约束与交接并发校验。
  *
  * **纯 JVM**（不启动 Robolectric / Room / AppContainer）：`ChunkEntity` / `ThreadEntity` /
  * `SegmentEntity` 是普通 data class（Room 注解只在编译期给 KSP 用），
  * `ChatEngine.chunkToCandidate` / `canSealBatonTarget` 是 companion 纯函数。
  *
- *
+ * 依据：
  * - （导入索引不做 embedding：`dim=0 / vec 空`）；
- * - （向量召回维度混用崩溃）、 （交接旧快照）。
  */
 class ChatEngineRecallGuardTest {
 
@@ -50,7 +52,7 @@ class ChatEngineRecallGuardTest {
     @Test
     fun importedChunkWithZeroDimBecomesNullVecCandidate() {
         // ImportIndexer 写出的导入块：dim=0 / vec 空 / model="none"。
-        // 修复前这里会构造 QuantizedVector(dim=0)，配置向量服务后每轮 prepare 必崩。
+        // 修复前这里会构造 QuantizedVector(dim=0)，配置向量服务后每轮 prepare 必崩（B1）。
         val candidate = ChatEngine.chunkToCandidate(chunk(dim = 0, vec = ByteArray(0)))
 
         assertNull("dim=0 的导入块必须 vec=null（只走关键词）", candidate.vec)
@@ -147,5 +149,47 @@ class ChatEngineRecallGuardTest {
         // 并发交接抢先封过：即使 id 还是 active，也不能再封一次（会丢新段/重复 ordinal）。
         val sealed = segment(id = "seg-2", ordinal = 2, state = "SEALED")
         assertFalse(ChatEngine.canSealBatonTarget(thread(), sealed))
+    }
+
+    // ------------------------------------------------------------ windowBudget & date label
+
+    @Test
+    fun resolveWindowBudgetPrefersThreadOverrideThenGlobalThen128k() {
+        val baseThread = thread()
+        assertEquals(
+            Settings.TIER_32K,
+            ChatEngine.resolveWindowBudget(
+                baseThread.copy(windowTierOverride = Settings.TIER_32K),
+                Settings(windowTier = Settings.TIER_300K),
+            ),
+        )
+        assertEquals(
+            Settings.TIER_64K,
+            ChatEngine.resolveWindowBudget(
+                baseThread.copy(windowTierOverride = null),
+                Settings(windowTier = Settings.TIER_64K),
+            ),
+        )
+        assertEquals(
+            Settings.TIER_128K,
+            ChatEngine.resolveWindowBudget(
+                baseThread.copy(windowTierOverride = 0),
+                Settings(windowTier = Settings.TIER_CUSTOM),
+            ),
+        )
+    }
+
+    @Test
+    fun formatRecallChunkPrependsChineseDateWhenTimestampPositive() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val ts = LocalDate.of(2025, 3, 14).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertEquals(
+            "[2025年3月14日]\n杭州下雨了",
+            ChatEngine.formatRecallChunk("  杭州下雨了  ", ts, zone),
+        )
+        assertEquals(
+            "没有时间戳",
+            ChatEngine.formatRecallChunk("  没有时间戳  ", 0L, zone),
+        )
     }
 }

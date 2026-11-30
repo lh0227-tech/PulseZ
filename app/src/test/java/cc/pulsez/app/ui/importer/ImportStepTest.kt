@@ -14,10 +14,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 导入页纯状态函数测试。
+ * 导入页纯状态函数（v0.5.2，brief §5.3.4 / §5.6.2-6）。
  *
  * 纯 JVM：不依赖 Compose/Android。锁住步骤优先级、标题映射、两态互斥与退出清理清单；
- * 「EDIT 步点『导入文件』不清 raw」是调用点/源码扫描项，本测试不假装覆盖。
+ * 「EDIT 步点『导入文件』不清 raw」是调用点/源码扫描项（§5.6.2-8 + §5.7 #4a），本测试不假装覆盖。
  */
 class ImportStepTest {
 

@@ -7,10 +7,10 @@ import android.net.Uri
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * 「去下载」的出口：**只**用系统浏览器打开 https 下载地址（决策，零新权限）。
+ * 「去下载」的出口：**只**用系统浏览器打开 https 下载地址（零新权限）。
  *
  * 依据：
- * - Phase 1：普通 https 链接不需要任何权限，安装动作由浏览器
+ * - 普通 https 链接不需要任何权限，安装动作由浏览器
  *   （它已持有安装权限）完成；App 不声明 `REQUEST_INSTALL_PACKAGES`、不做后台下载/静默安装；
  * - Android 官方 `Intent#ACTION_VIEW`：https 链接交给浏览器
  *   https://developer.android.com/reference/android/content/Intent#ACTION_VIEW

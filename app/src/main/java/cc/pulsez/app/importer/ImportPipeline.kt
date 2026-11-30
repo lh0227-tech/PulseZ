@@ -13,10 +13,10 @@ package cc.pulsez.app.importer
  */
 object ImportPipeline {
 
-    /** 少于此数就不拆轮次，整段当人设（硬规则，见）。*/
+    /** 少于此数就不拆轮次，整段当人设（硬规则，见 ）。 */
     const val MIN_CHAT_TURNS: Int = 4
 
-    /** 人设层上限，见 。*/
+    /** 人设层上限，见 。 */
     const val PERSONA_MAX_CHARS: Int = 40_000
 
     /** 超过这个字符数就提示"只复制最重要的部分"（§7 的 5MB）。 */
@@ -33,7 +33,7 @@ object ImportPipeline {
     /**
      * 解析一段已解码的文本。
      *
-     * 判别优先级照
+     * 判别优先级照 ：
      * JSON 角色卡 → Markdown frontmatter → 聊天记录（≥4 轮）→ 纯文本。
      * 这个顺序不能乱：卡片里可能带对话样例，对话里也可能带 `---` 分隔线。
      */
@@ -172,7 +172,7 @@ object ImportPipeline {
      *
      * 这是草稿不是成品：没有模型读不懂"她是谁"，名字/性格/关系留给用户填，
      * 能自动给的只有语气样本和消息统计。返回内容保证不超过 [maxChars] 字，
-     * 默认 [PERSONA_MAX_CHARS]（40000，见）。
+     * 默认 [PERSONA_MAX_CHARS]（40000，见 ）。
      */
     fun personaFromTurns(turns: List<Turn>, maxChars: Int = PERSONA_MAX_CHARS): String {
         if (maxChars <= 0) return ""
@@ -240,7 +240,7 @@ object ImportPipeline {
      *
      * 只认两种硬信号：出现 U+FFFD 替换字符，或者控制字符占比超过 5%。
      * 不去猜"这段中文像不像乱码"——GBK 字节碰巧是合法 UTF-8 时（例如"你"的
-     * 不是，但有些字是）这一步本来也救不回来，只能靠预览让用户换编码。
+     * C4 E3 不是，但有些字是）这一步本来也救不回来，只能靠预览让用户换编码。
      */
     private fun looksGarbled(text: String): Boolean {
         if (text.length < 8) return false

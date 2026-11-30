@@ -15,10 +15,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 识图设置：首用标记 + 能力探测缓存 + 入口三态。
+ * 识图设置：首用标记 + 能力探测缓存 + 入口三态（v0.5 WP14）。
  *
- * （门禁）、（只弹一次）； /；
- * （非 DeepSeek 隐藏 / 非 vision 模型置灰说明）。
+ * 依据：`` §2 Q3（门禁）、§3.7（只弹一次）；；
+ * 产品评审 N4（非 DeepSeek 隐藏 / 非 vision 模型置灰说明）。
  *
  * Robolectric + Preferences DataStore，离线，不依真机。
  */

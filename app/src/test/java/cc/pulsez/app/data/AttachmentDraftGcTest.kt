@@ -25,20 +25,20 @@ import org.robolectric.annotation.Config
 
 /**
  * 草稿 / 失败态 / 未绑定 READY 附件的回收
- * （ 扩面）。
+ * （v0.5.0 C13b，`` S1；C13c 扩面，`` R1）。
  *
- *删草稿、绑定失败、导入中删除等路径留下的附件行仍是**活行**（`deletedAt` 为 null），
+ * C13 的漏洞：删草稿、绑定失败、导入中删除等路径留下的附件行是**活行**（`deletedAt` 为 null），
  * 而启动孤儿文件清理的 keep 集合 = 活行 → 这些行和文件永远不被回收（每触发一次永久残留一份
  * 文件 + 一行 DB，用户没有任何入口能清）。
  *
- * 补的漏：生产代码**从不写** `AttachmentStatus.FAILED`，绑定失败事务回滚后 DB 行仍
+ * C13c R1 补的漏：生产代码**从不写** `AttachmentStatus.FAILED`，绑定失败事务回滚后 DB 行仍
  * 是 READY；「选图成功即 READY、没发就进程被杀」也留下 READY 未绑定行。旧的
  * `status IN ('DRAFT','FAILED')` 条件永远扫不到它们 → 仍会永久残留，所以 TTL 面扩到 READY。
  *
  * 本测试锁两条回收路径：
  * 1. `discardDraft`：删草稿/回滚时软删行 + 删文件（幂等）；
  * 2. `sweepStaleDrafts`：启动维护按 24h TTL 回收「未绑定 + DRAFT/FAILED/READY」的陈旧行；
- * 新鲜草稿、SENT/SENDING、已绑定的附件都不动。
+ *    新鲜草稿、SENT/SENDING、已绑定的附件都不动。
  *
  * 设施同 `AttachmentRepositoryTest`：Robolectric + 内存 Room + JUnit `TemporaryFolder`，
  * 全部离线，不连真机。
@@ -191,7 +191,7 @@ class AttachmentDraftGcTest {
     @Test
     fun `已绑定的 READY 与 SENT 都不动`() = runBlocking {
         // READY 但**已绑定**：绑定关系本身是「在用」信号，即便很老也不在清理面
-        // （起未绑定的旧 READY 会被回收，见下一条测试）。
+        // （C13c 起未绑定的旧 READY 会被回收，见下一条测试）。
         val readyBound = repo.createDraft(
             store,
             "IMAGE",
@@ -227,7 +227,7 @@ class AttachmentDraftGcTest {
 
     @Test
     fun `陈旧且未绑定的 READY 按 TTL 回收（R1 的核心缺口）`() = runBlocking {
-        //。生产代码从不写 FAILED（全仓只有读取过滤）：
+        // 依据：。生产代码从不写 FAILED（全仓只有读取过滤）：
         // 绑定失败事务回滚后行仍是 READY；「选图成功即 READY、没发就进程被杀」也留下
         // READY 未绑定行。旧条件 ('DRAFT','FAILED') 永远扫不到 → 扩到 READY 后必须被回收。
         val old = repo.createDraft(
@@ -288,7 +288,7 @@ class AttachmentDraftGcTest {
     @Test
     fun `绑定失败回滚后 READY 行陈旧时能被 TTL 回收`() = runBlocking {
         // 复现 ChatViewModel.runTurn 的绑定失败路径：bindToMessage 整批回滚，
-        // 行仍是 READY、messageId 仍为 null（生产不写 FAILED）。 要求这类行也能被 24h TTL 扫到。
+        // 行仍是 READY、messageId 仍为 null（生产不写 FAILED）。R1 要求这类行也能被 24h TTL 扫到。
         val old = repo.createDraft(
             store,
             "IMAGE",

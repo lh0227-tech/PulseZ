@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 
 /**
- * 「浏览器打不开 → 复制下载地址」的行为与文案（ 13； /）。
+ * 「浏览器打不开 → 复制下载地址」的行为与文案（v0.5.2 W5，13；-C / §6.1）。
  *
  * Robolectric：真实走 `ClipboardManager`（系统服务）与 `Toast`，断言写进去的文本与标签；
  * 不依赖真机、不依赖系统外部状态（用例内先清空剪贴板）。

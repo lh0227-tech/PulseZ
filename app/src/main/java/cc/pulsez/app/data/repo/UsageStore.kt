@@ -18,13 +18,13 @@ private val Context.usageStore by preferencesDataStore(name = "pulsez_usage")
  * 只记"微元"（1 元 = 1_000_000 微元），避免浮点累积误差。
  * 按天/月滚动；跨天时旧值清零。上限由用户自己设，这里只做记账。
  *
- * v0.5.0 分类记账：
+ * 分类记账：
  * - `todayMessages/monthMessages` 只由**聊天**记账累加（[UsageCategory.CHAT]），
  *   图片/朗读等其它分类不得污染消息条数；
  * - 单列「图片」花费（[todayImageYuan]/[monthImageYuan]）供用量页小项展示，
  *   数值是**预估**（官方按输入 token 计，图片最多 1024 token/张，见 `Pricing`）。
  *
- * v0.5.1 追加语音（` 的 MVP 拆分：语音单列一版）：
+ * 语音也单列为一种记账分类：
  * - [UsageCategory.VOICE] 与图片同构：只加钱、单列「语音」小项，**不加消息条数**；
  * - 金额按官方 ASR list 价预估（`Pricing.asrEstimateYuan`），界面标「预估，以服务商账单为准」。
  */
@@ -34,21 +34,20 @@ data class UsageSnapshot(
     val todayMessages: Int,
     val monthMessages: Int,
     val savedRatio: Double,
-    /** 今天花在图上的钱（预估，v0.5.0）。含在 [todayYuan] 里，不重复相加。*/
+    /** 今天花在图上的钱（预估，v0.5.0）。含在 [todayYuan] 里，不重复相加。 */
     val todayImageYuan: Double = 0.0,
-    /** 这个月花在图上的钱（预估，v0.5.0）。含在 [monthYuan] 里，不重复相加。*/
+    /** 这个月花在图上的钱（预估，v0.5.0）。含在 [monthYuan] 里，不重复相加。 */
     val monthImageYuan: Double = 0.0,
-    /** 今天花在语音转文字上的钱（预估，v0.5.1）。含在 [todayYuan] 里，不重复相加。*/
+    /** 今天花在语音转文字上的钱（预估，v0.5.1）。含在 [todayYuan] 里，不重复相加。 */
     val todayVoiceYuan: Double = 0.0,
-    /** 这个月花在语音转文字上的钱（预估，v0.5.1）。含在 [monthYuan] 里，不重复相加。*/
+    /** 这个月花在语音转文字上的钱（预估，v0.5.1）。含在 [monthYuan] 里，不重复相加。 */
     val monthVoiceYuan: Double = 0.0,
 )
 
 /**
- * 记账分类（v0.5.0；` 的 chat/vision/voice/file/tts 口径）。
+ * 记账分类。
  *
- * 已落：聊天（v0.5.0）、图片（v0.5.0）、语音（v0.5.1）。文件/朗读各自的分类在对应版本补
- * （` 的 MVP 拆分），不提前造不存在的分类。
+ * 当前分类包括聊天、图片和语音。
  */
 enum class UsageCategory {
     /** 聊天请求：**唯一**会累加消息条数的分类。 */
@@ -57,7 +56,7 @@ enum class UsageCategory {
     /** 图片（识图）：不计消息条数，单列图片花费。 */
     VISION,
 
-    /** 语音转文字（ASR）：不计消息条数，单列语音花费（v0.5.1）。*/
+    /** 语音转文字（ASR）：不计消息条数，单列语音花费（v0.5.1）。 */
     VOICE,
 }
 
@@ -93,7 +92,7 @@ class UsageStore(private val context: Context) {
     /**
      * 记一笔分类花费。
      *
-     * 约定：
+     * 记账规则：
      * - 金额总是累加到日/月总额（不论分类）；
      * - **只有 [UsageCategory.CHAT] 累加消息条数**——图片/语音/其它分类不许污染"今天 N 条消息"；
      * - [UsageCategory.VISION] 额外累加「图片」小项；

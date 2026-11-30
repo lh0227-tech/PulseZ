@@ -9,11 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「只读新完成的回复」判定。纯 JVM。
+ * 「只读新完成的回复」判定（v0.5 WP13 + C12b B1）。纯 JVM。
  *
- * 「只读新完成的 assistant 回复；流式过程中不读」、
- * 4； （把判定抽成纯类，ViewModel 只做接线）；
- * （ 自动朗读仅 1:1）；
+ * 依据：「只读新完成的 assistant 回复；流式过程中不读」、
+ * §6 验收 4；（把判定抽成纯类，ViewModel 只做接线）；
+ * （v0.5.0 自动朗读仅 1:1）；
  * （离开聊天页/退后台/切角色之后完成的新回复不读）。
  */
 class ReadPolicyTest {
@@ -94,7 +94,7 @@ class ReadPolicyTest {
 
     @Test
     fun `does not read group chats in v0_5_0`() {
-        // 自动朗读仅 1:1；群聊不碰。
+        // v0.5.0 自动朗读仅 1:1；群聊不碰。
         assertFalse(
             ReadPolicy.shouldRead(
                 autoRead = true,
@@ -115,11 +115,11 @@ class ReadPolicyTest {
         )
     }
 
-    // ------------------------------------------------------------ ：可见性门
+    // ------------------------------------------------------------ B1：可见性门
 
     @Test
     fun `does not read a reply finished in the background`() {
-        // 退后台/锁屏之后才完成的回复：即使还在本角色聊天页，也不能开读。
+        // 退后台/锁屏之后才完成的回复：即使还在本角色聊天页，也不能开读（B1）。
         val background = ReadPolicy.PageContext(pageVisible = true, appForeground = false)
         assertFalse(ReadPolicy.shouldRead(true, false, "你还在吗？", true, background))
         assertNull(
@@ -148,14 +148,14 @@ class ReadPolicyTest {
     }
 
     /**
- * 接线级断言（ 修法 5 / S10②）：
- * `ChatViewModel.maybeAutoRead` 调用的就是 [ReadPolicy.planForFinishedReply]。
- *
- * 这个用例是「删掉可见性门会红」的证据：如果 [ReadPolicy.planForFinishedReply] 忽略
- * [ReadVisibility.Snapshot]（不按当前角色算 `pageVisible`），或 [ReadPolicy.shouldRead]
- * 少了「前台」/「本角色页」任一条件，下面的 null 断言就会失败。
- * ViewModel 里那一行快速门即使被删，这条权威判定仍在；反过来若把这里的判定删掉，本用例立刻变红。
- */
+     * 接线级断言（ 修法 5 / §4 S10②）：
+     * `ChatViewModel.maybeAutoRead` 调用的就是 [ReadPolicy.planForFinishedReply]。
+     *
+     * 这个用例是「删掉可见性门会红」的证据：如果 [ReadPolicy.planForFinishedReply] 忽略
+     * [ReadVisibility.Snapshot]（不按当前角色算 `pageVisible`），或 [ReadPolicy.shouldRead]
+     * 少了「前台」/「本角色页」任一条件，下面的 null 断言就会失败。
+     * ViewModel 里那一行快速门即使被删，这条权威判定仍在；反过来若把这里的判定删掉，本用例立刻变红。
+     */
     @Test
     fun `finished reply gate follows the latest visibility snapshot`() {
         val visibility = ReadVisibility()
@@ -165,7 +165,7 @@ class ReadPolicyTest {
         // 还没进聊天页/还没标记前台：不读。
         assertNull(ReadPolicy.planForFinishedReply(settings, "在吗。", characterId, visibility.snapshot))
 
-        // 在页且前台：照常读（回归： 修复不能把正常路径也挡住）。
+        // 在页且前台：照常读（回归：B1 修复不能把正常路径也挡住）。
         visibility.setAppForeground(true)
         visibility.setVisibleChatCharacter(characterId)
         val plan = ReadPolicy.planForFinishedReply(settings, "在吗。", characterId, visibility.snapshot)

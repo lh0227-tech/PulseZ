@@ -31,17 +31,36 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * 凭据读取与保存互斥的回归测试。
+ * 凭据读 / 写互斥（v0.5.3，QA-001 P0 的回归测试）。
  *
- * 读取应在同一锁内获取设置快照和密钥，避免保存或迁移插入两步之间，导致旧地址配上新密钥。
- * 网络请求仍在锁外完成。
+ * 缺陷形状（质检报告 QA-001）：读路径**无锁**——先取旧设置快照（旧地址 + 旧 `keyHost`），
+ * 保存 / 迁移随后完成（新地址 + 新密钥），读路径再按旧快照的绑定关系读到**新密钥**，
+ * 于是拼出「旧地址 + 新密钥」的客户端，把 B 家密钥发给 A 家。请求顺序是
+ * `读快照 → 判绑定 → 读密文 → 建客户端 → 发请求`，中间任意一步被保存插进来都能错配。
  *
- * 三组时序分别验证：读取持锁时保存不能写入新凭据；保存持锁时读取只能看到完整的新状态；
- * 绑定不成立时不会读取密文。测试通过注入的 `secretReader`、`secretWriter` 和
- * `CountDownLatch` 控制时序，并用本地 HTTP 请求头确认地址与密钥来自同一快照。
+ * 修法（Lead 裁决）：读路径与保存 / 清除 / 迁移共用 `AppContainer.credentialMutex`，
+ * 把「取设置快照 + 读密钥（+ 构造内存对象）」整体放进锁内，网络请求仍在锁外。
  *
- * Robolectric 中 AndroidKeyStore 不可用，因此只替换密钥存取；设置、守卫和保存协议仍走生产代码。
- * 使用普通 `Application` 可避免后台迁移干扰测试时序。
+ * 本测试怎么证明互斥（注入缝：`secretReader` / `secretWriter` + `CountDownLatch` 控制时序）：
+ *
+ * 1. **读持锁 → 保存被挡**（[读取持锁期间 并发保存不能写新密钥或新地址（聊天）]、
+ *    [读取持锁期间 并发保存不能换掉找旧事配置]）：让 `secretReader` 停在「已取旧快照、
+ *    正在读密文」这一刻（QA-001 的窗口），此时并发保存必须**写不进**新密钥 / 新地址、也
+ *    完不成；放行后读先拿到「旧地址 + 旧密钥」，保存才写入。修复前保存会在读持锁期间
+ *    直接落盘，读随后拿到的密钥是新密钥（测试里用真实 HTTP 请求头断言 Bearer 是旧密钥）。
+ *
+ * 2. **保存持锁 → 读必须等**（[保存持锁期间 并发读取看到的是保存后的新地址新密钥]、
+ *    [保存持锁期间 语音门禁与 ASR 客户端看不到半保存状态]）：让 `secretWriter` 停在保存
+ *    第②步（此时设置已被协议第①步置为「不可用」），并发读在锁外等着；保存完成后读只能
+ *    看到「新地址 + 新密钥」的完整状态。修复前读会立刻看到「①步后的半保存态」而返回
+ *    null / NO_KEY（测试断言非 null，可红）。
+ *
+ * 3. [加锁不改变先判绑定再读密钥]：绑定不成立时一条密文都不读（`secretReader` 注入成
+ *    「被调用即失败」），守卫语义与修复前一致、零请求。
+ *
+ * 注入密钥的原因同 `AppContainerCredentialGuardTest`：Robolectric 里 AndroidKeyStore 不可用，
+ * 只替换密钥存取，设置 / 守卫 / 保存协议全走生产代码。应用类换成普通 `Application`，
+ * 避免 `PulsezApp.onCreate` 的后台迁移和本测试刻意构造的时序互相干扰。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -55,7 +74,7 @@ class AppContainerCredentialReadLockTest {
         const val CHAT_KEY_NAME = "chat_api_key"
         const val EMBED_KEY_NAME = "embed_api_key"
 
-        /** 占位密钥（绝不使用真实密钥）。 */
+        /** 占位密钥（绝不使用真实密钥； 4）。 */
         const val PLACEHOLDER_KEY_A = "test-key-A"
         const val PLACEHOLDER_KEY_B = "test-key-B"
 
@@ -76,8 +95,8 @@ class AppContainerCredentialReadLockTest {
     private val secrets = mutableMapOf<String, String>()
 
     /**
- * 构造容器。默认读写缝都走 [secrets]；需要控制时序的用例传入会挂起 / 计数的实现。
- */
+     * 构造容器。默认读写缝都走 [secrets]；需要控制时序的用例传入会挂起 / 计数的实现。
+     */
     private fun newContainer(
         reader: (String) -> String? = { name -> secrets[name] },
         writer: (String, String) -> Unit = { name, value -> secrets[name] = value },
@@ -133,7 +152,7 @@ class AppContainerCredentialReadLockTest {
         val container = newContainer(
             reader = { name ->
                 if (name == CHAT_KEY_NAME) {
-                    // 停在「已取旧设置快照（旧地址 + 旧 host）、正在读密文」的错配窗口。
+                    // 停在「已取旧设置快照（旧地址 + 旧 host）、正在读密文」——QA-001 的错配窗口。
                     readerEntered.countDown()
                     check(readerRelease.await(AWAIT_MS, TimeUnit.MILLISECONDS)) { "读路径未被放行" }
                 }
@@ -180,7 +199,7 @@ class AppContainerCredentialReadLockTest {
         assertNotNull("旧绑定成立，读路径应拿到客户端", client)
         assertEquals("读路径构造客户端本身不得出网", 0, server.requestCount)
         // 真的发一次本地请求，用请求头证明客户端手里是「旧地址 + 旧密钥」，
-        // 而不是「旧地址 + 新密钥」。
+        // 而不是 QA-001 的「旧地址 + 新密钥」。
         server.enqueue(completionResponse())
         assertEquals("在", client!!.complete(chatRequest()))
         assertEquals("请求必须打到读快照里的旧地址", 1, server.requestCount)

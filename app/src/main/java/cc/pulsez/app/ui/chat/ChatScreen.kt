@@ -21,12 +21,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,11 +46,13 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,20 +62,29 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,6 +95,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -91,30 +109,46 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import cc.pulsez.app.data.settings.Settings
 import cc.pulsez.app.media.CameraCapture
+import cc.pulsez.app.media.ImageMath
+import cc.pulsez.app.media.ThumbnailCache
+import cc.pulsez.app.ui.components.PulsezPrimaryButton
+import cc.pulsez.app.ui.settings.WindowTierCopy
 import cc.pulsez.app.media.DraftImage
 import cc.pulsez.app.media.DraftRules
 import cc.pulsez.app.net.Citation
+import cc.pulsez.app.script.ScriptImportProgress
 import cc.pulsez.app.ui.copy.ChatActionCopy
 import cc.pulsez.app.ui.copy.ImageCopy
+import cc.pulsez.app.ui.copy.RoleplayCopy
 import cc.pulsez.app.ui.copy.VoiceCopy
 import cc.pulsez.app.ui.settings.CreativeModeIntroDialog
+import cc.pulsez.app.ui.theme.DarkDanger
+import cc.pulsez.app.ui.theme.DarkOnUserBubble
+import cc.pulsez.app.ui.theme.DarkSignal
+import cc.pulsez.app.ui.theme.LightDanger
+import cc.pulsez.app.ui.theme.LightInk
+import cc.pulsez.app.ui.theme.LightSignal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -132,10 +166,10 @@ import java.io.File
  * - 输入条第二行左侧两个胶囊「深度思考」「智能搜索」，**只在 DeepSeek 端点显示**（避免假开关）；
  * - 思考内容不进正文，折叠成一行「已深度思考（N 字）」；
  * - 联网搜索来源显示「参考了 N 个来源」，点击展开标题 + 地址；
- *   来源只做当轮展示、**不落库**（换页/重启丢失 v0.2 口径）。
+ *   来源只做当轮展示、**不落库**（换页/重启丢失，任务书 v0.2 口径）。
  * - 群聊不需要这些开关，本页参数只被 1:1 聊天页使用。
  *
- * 创作模式（v0.4 v0.6.9 WP-D 补充「入戏」入口）：
+ * 创作模式（v0.6.9 WP-D 补充「入戏」入口）：
  * - 日常态（`creativeMode == false`）顶栏显示「入戏」，未看过首次说明时先弹说明，看过后直接开启；
  * - 创作态（`creativeMode == true`）顶栏显示「出戏」，点它关掉模式并给一条轻提示
  *   「回到平常聊天了。」（走既有 `notice` 通道，中性色，不作错误）；
@@ -154,7 +188,7 @@ data class ChatUiMessage(
      * 这条消息带的本地图片（DB 相对路径，v0.5 识图）。
      *
      * UI **始终**显示本地缩略图；prompt 里旧图才换「[图片]」占位
-     * （` 两者是两个通道，别混用——）。
+     * （两者是两个通道，别混用）。
      */
     val imagePaths: List<String> = emptyList(),
     /** Source-session provenance; null for regular chat messages. */
@@ -179,7 +213,7 @@ fun ChatScreen(
     isStreaming: Boolean,
     showAiBadge: Boolean,
     error: String? = null,
-    /** 中性轻提示（不是错误）：如联网降级后「这次没能联网，先按普通回答」。*/
+    /** 中性轻提示（不是错误）：如联网降级后「这次没能联网，先按普通回答」（F2）。 */
     notice: String? = null,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -190,7 +224,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onOpenMemory: () -> Unit,
     onDismissAiBadge: () -> Unit,
-    /** 是否 DeepSeek 端点：只有它为真才显示思考 / 搜索胶囊。*/
+    /** 是否 DeepSeek 端点：只有它为真才显示思考 / 搜索胶囊。 */
     deepSeekProvider: Boolean = false,
     thinkingEnabled: Boolean = false,
     webSearchEnabled: Boolean = false,
@@ -199,13 +233,13 @@ fun ChatScreen(
     /** 用户第一次操作「深度思考」开关（无论开/关）时的一次性行内提示：4s 淡出、可点关。 */
     thinkingHintVisible: Boolean = false,
     onDismissThinkingHint: () -> Unit = {},
-    /** 「看看更早的」：还有更早的消息可翻（v0.4）。*/
+    /** 「看看更早的」：还有更早的消息可翻（v0.4 D7⑤，产品评审 B3/R5）。 */
     hasMoreOlder: Boolean = false,
     /** 正在加载更早一页：入口变「正在找…」并禁用，避免连点。 */
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
     /**
-     * 创作模式（v0.4）：开着时顶栏多一个「出戏」，关着时多一个「入戏」。
+ * 创作模式：开着时顶栏多一个「出戏」，关着时多一个「入戏」。
      *
      * 由 `ChatViewModel.UiState.creativeMode` 传入；进页读一次设置，不每轮轮询。
      */
@@ -218,8 +252,11 @@ fun ChatScreen(
     onExitCreativeMode: () -> Unit = {},
     /** 创作模式首次说明已看过（开启 / 先不用 / 点外面关闭都会触发）。 */
     onCreativeModeIntroSeen: () -> Unit = {},
+    /** 屏幕正中间入戏/出戏/深度思考拦截渐消小浮窗。 */
+    roleplayToast: ChatViewModel.RoleplayToast? = null,
+    onDismissRoleplayToast: () -> Unit = {},
     /**
-     * 是否正在朗读（v0.5）。
+ * 是否正在朗读。
      *
      * 由 `AppRoot` 从 `AppContainer.reader.state.speaking` 收集后传入；为真时在输入条上方
      * 显示「正在朗读… / 停下」。
@@ -234,8 +271,8 @@ fun ChatScreen(
      * 文案见 `ReadCopy.UNAVAILABLE`（事实 + 出路）。
      */
     readUnavailableMessage: String? = null,
-    // ------------------------------------------------ v0.5.0 识图
-    /** 图片入口是否显示（非 DeepSeek 端点隐藏）。*/
+    // ------------------------------------------------ v0.5.0 识图（WP14）
+    /** 图片入口是否显示（非 DeepSeek 端点隐藏）。 */
     imageInputVisible: Boolean = false,
     /** 图片入口是否可用（模型看不了图时禁用并说明）。 */
     imageInputEnabled: Boolean = true,
@@ -243,7 +280,7 @@ fun ChatScreen(
     drafts: List<DraftImage> = emptyList(),
     /** 底部「拍照 / 从相册选」面板是否打开（状态在 ChatViewModel，方便统一收面板）。 */
     showImageSource: Boolean = false,
-    /** 首次带图发送说明弹窗（只弹一次，非阻断）。*/
+    /** 首次带图发送说明弹窗（只弹一次，非阻断）。 */
     showImageIntro: Boolean = false,
     onAddImage: () -> Unit = {},
     onDismissImageSource: () -> Unit = {},
@@ -281,6 +318,65 @@ fun ChatScreen(
     onRetryMessage: (String) -> Unit = {},
     onDeleteMessage: (String) -> Unit = {},
     onShowNotice: (String) -> Unit = {},
+    // ------------------------------------------------ 当前对话记忆长度覆盖
+    threadWindowTierOverride: Int? = null,
+    globalWindowTier: Int = Settings.TIER_128K,
+    openSegmentEstimatedTokens: Int = 0,
+    onOpenWindowTierSheet: () -> Unit = {},
+    onSelectThreadWindowTierOverride: (Int?) -> Unit = {},
+    // ------------------------------------------------ v0.7.0 单聊专属剧本模式
+    script: ChatViewModel.ScriptUiSummary? = null,
+    scriptImportPreview: ChatViewModel.ScriptImportPreview? = null,
+    scriptError: String? = null,
+    scriptBusy: Boolean = false,
+    scriptImportProgress: ScriptImportProgress? = null,
+    sceneAdvanceBanner: ChatViewModel.SceneAdvanceBanner? = null,
+    onDismissSceneAdvanceBanner: () -> Unit = {},
+    onPickScriptFile: () -> Unit = {},
+    onParseScriptPastedText: (title: String, rawText: String) -> Unit = { _, _ -> },
+    onCancelScriptImport: () -> Unit = {},
+    onTogglePreviewOutline: (Int) -> Unit = {},
+    onUpdatePreviewExtraOutline: (String) -> Unit = {},
+    onSelectProbedUserRole: (String) -> Unit = {},
+    onExpandManualUserRole: () -> Unit = {},
+    onProbeMoreProtagonists: () -> Unit = {},
+    onUpdatePreviewRetrievalMode: (String) -> Unit = {},
+    onUpdatePreviewAiRoleMode: (String) -> Unit = {},
+    onUpdatePreviewAiRoleName: (String) -> Unit = {},
+    onUpdatePreviewUserRoleName: (String) -> Unit = {},
+    onSearchPreviewSections: (String) -> Unit = {},
+    onConfirmImportScript: () -> Unit = {},
+    onDismissScriptPreview: () -> Unit = {},
+    onClearScriptError: () -> Unit = {},
+    onToggleScriptAutoAdvance: (Boolean) -> Unit = {},
+    onJumpToScriptSection: (Int) -> Unit = {},
+    onPreviousScriptSection: () -> Unit = {},
+    onNextScriptSection: () -> Unit = {},
+    onToggleScriptSectionOutline: (String) -> Unit = {},
+    onUpdateScriptExtraOutline: (String) -> Unit = {},
+    onUpdateScriptRoleAndMode: (retrievalMode: String, aiRoleMode: String, aiRoleName: String, userRoleName: String) -> Unit = { _, _, _, _ -> },
+    onSearchManageSections: (String) -> Unit = {},
+    onToggleManageSearchIncludeFuture: (Boolean) -> Unit = {},
+    onDeleteScript: () -> Unit = {},
+    // ------------------------------------------------ v0.9.0 角色卡背景 + 多开场白 + 导出角色包
+    backgroundFilePath: String? = null,
+    backgroundVisible: Boolean = true,
+    backgroundIsDark: Boolean? = null,
+    onBackgroundLuminanceSampled: (Boolean) -> Unit = {},
+    onToggleBackgroundVisible: () -> Unit = {},
+    greetingCount: Int = 0,
+    greetingIndex: Int = 0,
+    canCycleGreeting: Boolean = false,
+    onCycleGreeting: () -> Unit = {},
+    canExportPngCard: Boolean = false,
+    canExportWorldbook: Boolean = false,
+    exportBusy: Boolean = false,
+    onExportRoleZipShare: () -> Unit = {},
+    onExportRoleZipSave: () -> Unit = {},
+    onExportTavernPngShare: () -> Unit = {},
+    onExportTavernPngSave: () -> Unit = {},
+    onExportWorldbookShare: () -> Unit = {},
+    onExportWorldbookSave: () -> Unit = {},
 ) {
     // rememberLazyListState uses rememberSaveable and would restore an old scroll position after
     // recreation. A fresh state makes every open/rebuild start from the newest message.
@@ -291,7 +387,7 @@ fun ChatScreen(
     // v0.6.7：用户主动发送强制回底并跟随；外部新消息和流式正文只在贴底时跟随。依据：ChatScreen.kt:253。
     var scrollSnapshot by remember(sendSessionKey) { mutableStateOf<ChatScrollSnapshot?>(null) }
 
-    // 粘性贴底不能只依赖「末项底边到视口底」的偏移判据，因为它无法区分
+    // v0.5.6（Q55-04 残余② · 粘性贴底）：只靠「末项底边到视口底」的偏移判据，区分不了
     // 「用户主动上翻」和「用户停在底部、流式正文把末项底边顶出视口底」——两者几何相同。
     // 若只加偏移判据，停在底部时正文一变长就会被判「非贴底」而停止跟随（回复越长越看不到
     // 新字，旧行为是每帧 animateScrollToItem 持续跟随）。这里像真实聊天软件一样记住
@@ -301,7 +397,7 @@ fun ChatScreen(
     //   程序化滚动造成的滚动状态变化**不刷新**（否则流式增长会把粘性误翻成 false）；
     // - 用户滚动期间不自动跟随（不抢手势）；
     // - 用户没在滚时，「粘性贴底 或 当前真实偏移贴底」任一成立即视为贴底。
-    // 粘性状态只在用户手动滚动结束时更新；程序化滚动和内容增长不会改变它。
+    // 依据：Lead 2026-11-22 决策（Q55-04 残余②）；-04。
     var stickyAtBottom by remember(sendSessionKey) { mutableStateOf(true) } // 初值 true：首屏本来就贴底
     var userScrolling by remember(sendSessionKey) { mutableStateOf(false) }
     var activeDrag by remember(sendSessionKey) { mutableStateOf(false) }
@@ -627,7 +723,7 @@ fun ChatScreen(
         voiceActions.onPermissionResultConsumed()
     }
     // 退后台/锁屏：取消录音与转写、删临时音频；离开页面（返回/切页）再退出语音模式。
-    // 录音或转写期间切页、退后台或锁屏时，取消操作并删除临时音频；
+    // 用户决策：「录音中页面切换/退后台/锁屏 → 取消并删音频」。
     // ChatViewModel.onCleared 是最后一道兜底（ViewModel 按角色缓存，切页不一定 onCleared）。
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -655,7 +751,7 @@ fun ChatScreen(
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
-        // 取消（null）什么都不做：不弹错误、不指责用户（postel 原则 失败态）。
+        // 取消（null）什么都不做：不弹错误、不指责用户（postel 原则，产品评审 B7 失败态）。
         if (uri != null) onImagePicked(uri)
     }
     val documentLauncher = rememberLauncherForActivityResult(
@@ -706,8 +802,7 @@ fun ChatScreen(
     // 输入条右下角主按钮的状态机（v0.5.1 起含语音/键盘两态）：
     // 空输入 = 语音入口（普通模式）/ 键盘（语音模式）；有字 = 发送↑；生成中 = 停下■。
     // 纯函数 `ComposerMainButtonResolver` 内部复用 `ComposerPrimary.resolve`，本页不再抄一份判定
-    // （v0.5.0 ` 两套口径会漂移成「按钮能点、发送却被拒」）。
-
+    // （v0.5.0 C13b：两套口径会漂移成「按钮能点、发送却被拒」）。
     val primary = ComposerMainButtonResolver.resolve(
         drafts = drafts,
         hasText = input.isNotBlank(),
@@ -720,7 +815,7 @@ fun ChatScreen(
         uploadingFiles = uploadingFiles,
     )
 
-    // v0.5.2：第二行独立麦克风入口——有文字（或已就绪草稿图/文件）时也能继续口述。
+    // v0.5.2（质检 08）：第二行独立麦克风入口——有文字（或已就绪草稿图/文件）时也能继续口述。
     // `hasComposableContent` 用 `isNotBlank()`：纯空白输入不算内容，否则空输入会冒出第二个麦克风
     //（主按钮已经是麦克风）。纯函数在 `VoiceModeState.kt`，逐条真值表有单测。
     val hasComposableContent = input.isNotBlank() ||
@@ -734,12 +829,12 @@ fun ChatScreen(
         frozen = isAwakening,
     )
     // 语音模式 + 有内容时主按钮按「有字=发送」解析（禁止改主按钮解析），第二行补独立「切换至键盘」；
-    // 空输入时主按钮本身就是键盘，不重复显示第二个切换按钮。
+    // 空输入时主按钮本身就是键盘，不重复显示（质检 08 取舍，见交付说明）。
     val showKeyboardSwitch = voice.mode == ComposerMode.VOICE && hasComposableContent
 
     // 相机启动失败（无相机 App/ActivityNotFoundException）的轻提示：只在本页显示、5s 自动消失。
-    // 用本页状态而不是 ViewModel.notice：它是纯 UI 失败，不涉及业务状态；
-    // 用户取消（返回 false）不会走到这里，保持静默。
+    // 用本页状态而不是 ViewModel.notice：它是纯 UI 失败、
+    // 不涉及业务状态；用户取消（返回 false）不会走到这里，保持静默。
     var cameraUnavailable by remember { mutableStateOf(false) }
     LaunchedEffect(cameraUnavailable) {
         if (cameraUnavailable) {
@@ -1001,12 +1096,74 @@ fun ChatScreen(
     }
 
     var showCreativeIntro by rememberSaveable { mutableStateOf(false) }
-    // 其他页面（如设置页）开启创作模式后，不在聊天页再次显示首次说明。
-    if (creativeMode) {
+    var showWindowTierDialog by rememberSaveable { mutableStateOf(false) }
+    var showScriptImportSheet by rememberSaveable { mutableStateOf(false) }
+    var showScriptManageSheet by rememberSaveable { mutableStateOf(false) }
+    var showExportRoleDialog by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(scriptImportPreview != null) {
+        if (scriptImportPreview != null) {
+            showScriptImportSheet = false
+            showScriptManageSheet = false
+        }
+    }
+    val isThinkingActive = deepSeekProvider && thinkingEnabled
+    val effectiveCreativeMode = creativeMode && !isThinkingActive
+    // 防止外部（如设置页）同步开启后，聊天页首次说明弹窗残留（发包质检补充要点 2）。
+    if (effectiveCreativeMode) {
         showCreativeIntro = false
     }
 
+    val hasBackgroundAsset = !backgroundFilePath.isNullOrBlank()
+    val bgBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = backgroundFilePath,
+        key2 = backgroundVisible,
+    ) {
+        value = if (!backgroundVisible || backgroundFilePath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                ThumbnailCache.load(File(backgroundFilePath), ImageMath.PREVIEW_EDGE)?.asImageBitmap()
+            }
+        }
+    }
+    val currentOnBackgroundLuminanceSampled by rememberUpdatedState(onBackgroundLuminanceSampled)
+    LaunchedEffect(backgroundFilePath, backgroundVisible, backgroundIsDark) {
+        if (backgroundVisible && !backgroundFilePath.isNullOrBlank() && backgroundIsDark == null) {
+            val sampledIsDark = withContext(Dispatchers.IO) {
+                ThumbnailCache.sampleBackgroundIsDark(File(backgroundFilePath))
+            }
+            if (sampledIsDark != null) {
+                currentOnBackgroundLuminanceSampled(sampledIsDark)
+            }
+        }
+    }
+    val systemDark = isSystemInDarkTheme()
+    val bgPalette = resolveChatBackgroundPalette(
+        hasActiveBackground = backgroundVisible && bgBitmap != null,
+        backgroundIsDark = backgroundIsDark,
+        systemDarkTheme = systemDark,
+    )
+    val firstAssistantIndex = remember(messages) {
+        messages.indexOfFirst { it.role == "assistant" }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
+        // 全屏自适应聊天背景放在外层 Box（.imePadding() 之外），弹出键盘不变形，且保持系统栏原色（方案 A）。
+        if (bgPalette.active && bgBitmap != null) {
+            Image(
+                bitmap = bgBitmap!!,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(bgPalette.scrimColor),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1016,11 +1173,32 @@ fun ChatScreen(
         ) {
             ChatTopBar(
                 title = characterName,
-                creativeMode = creativeMode,
+                creativeMode = effectiveCreativeMode,
+                threadWindowTierOverride = threadWindowTierOverride,
+                script = script,
+                hasBackground = hasBackgroundAsset,
+                backgroundVisible = backgroundVisible,
+                bgPalette = bgPalette,
                 onBack = onBack,
                 onOpenMemory = onOpenMemory,
+                onOpenWindowTierSheet = {
+                    onOpenWindowTierSheet()
+                    showWindowTierDialog = true
+                },
+                onOpenScriptEntry = {
+                    if (script != null) {
+                        showScriptManageSheet = true
+                    } else {
+                        onClearScriptError()
+                        showScriptImportSheet = true
+                    }
+                },
+                onToggleBackgroundVisible = onToggleBackgroundVisible,
+                onOpenExportRole = { showExportRoleDialog = true },
                 onEnterCreativeMode = {
-                    if (!creativeModeIntroSeen) {
+                    if (isThinkingActive) {
+                        onEnterCreativeMode()
+                    } else if (!creativeModeIntroSeen) {
                         showCreativeIntro = true
                     } else {
                         onEnterCreativeMode()
@@ -1028,6 +1206,34 @@ fun ChatScreen(
                 },
                 onExitCreativeMode = onExitCreativeMode,
             )
+
+            if (script != null) {
+                if (bgPalette.active) {
+                    val stripScheme = MaterialTheme.colorScheme.copy(
+                        surfaceVariant = Color.Transparent,
+                        onBackground = bgPalette.primaryText,
+                        onSurfaceVariant = bgPalette.secondaryText,
+                        outline = bgPalette.subtleBorder,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(bgPalette.topBarSurface),
+                    ) {
+                        MaterialTheme(colorScheme = stripScheme) {
+                            ScriptStatusStrip(
+                                script = script,
+                                onClick = { showScriptManageSheet = true },
+                            )
+                        }
+                    }
+                } else {
+                    ScriptStatusStrip(
+                        script = script,
+                        onClick = { showScriptManageSheet = true },
+                    )
+                }
+            }
 
             AwakeningTopBanner(
                 state = awakening,
@@ -1075,7 +1281,7 @@ fun ChatScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // 「看看更早」（v0.4）：放在消息列表最上方。只在还有更早消息时出现；
+                // 「看看更早」（v0.4 D7⑤）：放在消息列表最上方。只在还有更早消息时出现；
                 // 加载中显示「正在找…」并禁用（48dp 触控目标，整行可点）。
                 if (hasMoreOlder) {
                     item("load-older") {
@@ -1084,19 +1290,36 @@ fun ChatScreen(
                             enabled = !loadingOlder,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp),
+                                .heightIn(min = 48.dp)
+                                .then(
+                                    if (bgPalette.active) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(bgPalette.frostedSurface)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         ) {
                             Text(
                                 text = if (loadingOlder) "正在找……" else "看看更早的",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (bgPalette.active) {
+                                    bgPalette.secondaryText
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
                         }
                     }
                 }
                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
                     if (shouldShowImportSourceHeader(messages, index)) {
-                        ImportSourceHeader(message.sourceTitle, message.sourceStartedAt)
+                        ImportSourceHeader(
+                            title = message.sourceTitle,
+                            startedAt = message.sourceStartedAt,
+                            bgPalette = bgPalette,
+                        )
                     }
                     val openActionSheet: (() -> Unit)? = if (
                         ChatMessageActions.canCopy(message) ||
@@ -1122,7 +1345,7 @@ fun ChatScreen(
                             // 只有最后一条正在生成的消息显示"正在深度思考……"
                             thinkingInProgress = isStreaming &&
                                 message.id == newestMessageId,
-                            // v0.5.4：正文 liveRegion 只挂给「最新一条、且这一轮已结束」。
+                            // v0.5.4（F07）：正文 liveRegion 只挂给「最新一条、且这一轮已结束」。
                             // 流式期间不挂 → TalkBack 不会每段 delta 重复播报；结束后挂上 →
                             // 整段播报一次。
                             announceBody = ChatAnnounce.shouldAnnounce(
@@ -1131,14 +1354,45 @@ fun ChatScreen(
                             ),
                             isStreaming = isStreaming,
                             isAwakening = isAwakening,
+                            bgPalette = bgPalette,
                             onRetry = { onRetryMessage(message.id) },
                             onOpenUrl = openUrl,
                             onLongClick = openActionSheet,
                         )
+                        if (GreetingCycleRules.shouldShowCycleButton(
+                                canCycleGreeting = canCycleGreeting,
+                                greetingCount = greetingCount,
+                                messages = messages,
+                                messageIndex = index,
+                                firstAssistantIndex = firstAssistantIndex,
+                            )
+                        ) {
+                            Spacer(Modifier.height(6.dp))
+                            CycleGreetingButton(
+                                greetingIndex = greetingIndex,
+                                greetingCount = greetingCount,
+                                enabled = !isStreaming && !isAwakening,
+                                bgPalette = bgPalette,
+                                onClick = onCycleGreeting,
+                            )
+                        }
                     }
                 }
                 if (isStreaming && messages.lastOrNull()?.role == "user") {
-                    item("typing") { TypingDots() }
+                    item("typing") {
+                        TypingDots(
+                            dotColor = if (bgPalette.active) {
+                                bgPalette.secondaryText
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            containerColor = if (bgPalette.active) {
+                                bgPalette.frostedSurface
+                            } else {
+                                Color.Transparent
+                            },
+                        )
+                    }
                 }
             }
 
@@ -1161,16 +1415,26 @@ fun ChatScreen(
                         .testTag(CHAT_SCROLL_TO_LATEST_TEST_TAG),
                 )
             }
+
+            SceneAdvanceToastBanner(
+                banner = sceneAdvanceBanner,
+                reduceMotion = reduceMotion,
+                onDismiss = onDismissSceneAdvanceBanner,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
         }
 
         // 深度思考 / 智能搜索：官方 App 把两个胶囊放在输入条**第二行左侧**
-        // 。这里只渲染一次性引导，
+        // 这里只渲染一次性引导，
         // 胶囊本身作为 `chips` 槽位传给 `ChatComposer`，与 [＋]/主按钮同一行。
         // 只对 DeepSeek 端点显示；生成中禁用（避免这一轮请求参数中途变化）。
         if (deepSeekProvider) {
             // 用户第一次操作「深度思考」开关（无论开/关）时的一次性引导（贴着开关行上方，不挡输入框）。
             ThinkingHintBanner(
                 visible = thinkingHintVisible,
+                bgPalette = bgPalette,
                 onDismiss = onDismissThinkingHint,
             )
         }
@@ -1188,68 +1452,81 @@ fun ChatScreen(
             null
         }
 
-        // 出错 / 到花费上限时的提示（缺陷 给一句可操作的话，不是沉默）。
+        // 出错 / 到花费上限时的提示（缺陷 D5：给一句可操作的话，不是沉默）。
         // 与群聊页同一套渲染位置：输入条上方一行小字，不打断消息列表。
         error?.let { message ->
-            Text(
+            ChatBottomHintLine(
                 text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                isError = true,
+                bgPalette = bgPalette,
             )
         }
 
-        // 中性轻提示（联网降级）：不是错误，不用 error 色；用户开始写下一句时由 ViewModel 清掉。
+        // 中性轻提示（F2 联网降级）：不是错误，不用 error 色；用户开始写下一句时由 ViewModel 清掉。
         notice?.let { message ->
-            Text(
+            ChatBottomHintLine(
                 text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                isError = false,
+                bgPalette = bgPalette,
             )
         }
 
         // 相机启动失败（这台手机没有可用的相机）：轻提示 + 出路（相册/打字）。
         // 用户取消拍照（返回 false）不显示；临时文件已在回调里清掉。
-        // 依据：` 「失败态要有出路」。
+        // 失败态保留出路。
         if (cameraUnavailable) {
-            Text(
+            ChatBottomHintLine(
                 text = ImageCopy.NO_CAMERA,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                isError = false,
+                bgPalette = bgPalette,
             )
         }
 
         // 朗读不可用（自动朗读开着但手机没中文语音数据/引擎初始化失败）：说清事实 + 出路。
-        // 放在输入条上方、与错误/轻提示同一区域，不打断消息列表（验收 4）。
+    // 放在输入条上方、与错误/轻提示同一区域，不打断消息列表。
         readUnavailableMessage?.let { message ->
-            Text(
+            ChatBottomHintLine(
                 text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                isError = false,
+                bgPalette = bgPalette,
             )
         }
 
-        // 播放提示（v0.5 「播放时输入条上方『正在朗读…/停下』」）：
+        // 播放提示（「播放时输入条上方『正在朗读…/停下』」）：
         // 只有真正读着时出现；「停下」只停本次，不关自动朗读。
         if (reading) {
-            ReadingHintBar(onStop = onStopReading)
+            ReadingHintBar(
+                onStop = onStopReading,
+                containerColor = if (bgPalette.active) bgPalette.frostedSurface else Color.Transparent,
+                textColor = if (bgPalette.active) {
+                    bgPalette.secondaryText
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                actionColor = if (bgPalette.active) bgPalette.primaryText else Color.Unspecified,
+            )
         }
 
         // 上传中轻提示（v0.6.10 文件上传期让用户明确看到状态）。
         if (uploadingFiles) {
-            Text(
+            ChatBottomHintLine(
                 text = ChatActionCopy.UPLOADING_FILES,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                isError = false,
+                bgPalette = bgPalette,
             )
         }
 
         // 草稿行（v0.5 识图 + v0.6.10 文件）：只在有附件时出现；准备中/失败态在这里可见。
-        ImageDraftRow(drafts = drafts, onRemove = onRemoveDraft)
+        ImageDraftRow(
+            drafts = drafts,
+            onRemove = onRemoveDraft,
+            hintColor = if (bgPalette.active) {
+                bgPalette.secondaryText
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            hintContainerColor = if (bgPalette.active) bgPalette.frostedSurface else Color.Transparent,
+        )
         FileDraftRow(
             drafts = fileDrafts,
             onRemove = onRemoveFileDraft,
@@ -1304,7 +1581,7 @@ fun ChatScreen(
             onVoicePressStart = { voiceActions.onPressStart(recordPermissionGranted()) },
             onVoicePressEnd = voiceActions.onPressEnd,
             onVoiceCancel = voiceActions.onCancel,
-            // v0.5.2：手势里的「松手取消」状态同步给 ViewModel（权威状态）。
+            // v0.5.2（质检 05）：手势里的「松手取消」状态同步给 ViewModel（权威状态）。
             onSlideCancelArmedChange = voiceActions.onSlideCancelArmedChange,
             onVoiceAccessibilityToggle = {
                 voiceActions.onAccessibilityToggle(recordPermissionGranted())
@@ -1313,6 +1590,15 @@ fun ChatScreen(
             onVoiceTypeInstead = voiceActions.onTypeInstead,
         )
         }
+
+        RoleplayToastOverlay(
+            toast = roleplayToast,
+            reduceMotion = reduceMotion,
+            onDismiss = onDismissRoleplayToast,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 28.dp),
+        )
 
         if (awakening.phase == AwakeningUiPhase.REUNION) {
             PulsarReunionOverlay(
@@ -1344,7 +1630,7 @@ fun ChatScreen(
                     } else {
                         // 系统没有相机 App 时 launch 可能抛 ActivityNotFoundException：
                         // 临时文件照旧清理，并给一条轻提示（取消返回 false 仍保持静默）。
-                        // 依据：` 「失败态要有出路」。
+                        // 失败态保留出路。
                         runCatching { cameraLauncher.launch(uri) }.onFailure {
                             pendingCameraPath = null
                             onCameraCancelled(file)
@@ -1441,8 +1727,8 @@ fun ChatScreen(
         )
     }
 
-    // 首次带图发送时显示说明，只弹一次；两个按钮都不阻断发送。
-    // 第 4 行提醒用户遮挡他人信息并避免发送敏感证件。
+    // 首次带图发送说明（三段逐字 + 隐私补充第 4 行；只弹一次，两个按钮都不阻断发送）。
+    // 第 4 行是隐私补充（Lead 决策）。
     // 渲染直接遍历 `ImageCopy.INTRO_LINES`，行数随该列表（现在是 4 行），不在这里写死。
     if (showImageIntro) {
         AlertDialog(
@@ -1552,6 +1838,116 @@ fun ChatScreen(
         )
     }
 
+    if (showWindowTierDialog) {
+        ThreadWindowTierDialog(
+            threadWindowTierOverride = threadWindowTierOverride,
+            globalWindowTier = globalWindowTier,
+            openSegmentEstimatedTokens = openSegmentEstimatedTokens,
+            onSelectTier = onSelectThreadWindowTierOverride,
+            onDismiss = { showWindowTierDialog = false },
+        )
+    }
+
+    val effectiveTierBudget = effectiveWindowBudget(threadWindowTierOverride, globalWindowTier)
+
+    if (scriptImportPreview != null) {
+        ScriptPreviewSheet(
+            preview = scriptImportPreview,
+            effectiveWindowBudget = effectiveTierBudget,
+            isBusy = scriptBusy,
+            errorMessage = scriptError,
+            onUpdateExtraOutline = onUpdatePreviewExtraOutline,
+            onToggleOutline = onTogglePreviewOutline,
+            onOpenWindowTierSheet = {
+                onOpenWindowTierSheet()
+                showWindowTierDialog = true
+            },
+            onConfirm = onConfirmImportScript,
+            onDismiss = onDismissScriptPreview,
+            onSelectProbedUserRole = onSelectProbedUserRole,
+            onExpandManualUserRole = onExpandManualUserRole,
+            onProbeMoreProtagonists = onProbeMoreProtagonists,
+            onUpdateRetrievalMode = onUpdatePreviewRetrievalMode,
+            onUpdateAiRoleMode = onUpdatePreviewAiRoleMode,
+            onUpdateAiRoleName = onUpdatePreviewAiRoleName,
+            onUpdateUserRoleName = onUpdatePreviewUserRoleName,
+            onSearchSections = onSearchPreviewSections,
+        )
+    } else if (showScriptImportSheet) {
+        ScriptImportSheet(
+            hasExistingScript = script != null,
+            isParsing = scriptBusy,
+            errorMessage = scriptError,
+            importProgress = scriptImportProgress,
+            onCancelImport = onCancelScriptImport,
+            onClearError = onClearScriptError,
+            onPickFile = onPickScriptFile,
+            onSubmitPastedText = onParseScriptPastedText,
+            onDismiss = {
+                showScriptImportSheet = false
+                onClearScriptError()
+            },
+        )
+    } else if (showScriptManageSheet && script != null) {
+        ScriptManageSheet(
+            script = script,
+            effectiveWindowBudget = effectiveTierBudget,
+            onToggleAutoAdvance = onToggleScriptAutoAdvance,
+            onPreviousSection = onPreviousScriptSection,
+            onNextSection = onNextScriptSection,
+            onJumpToSection = onJumpToScriptSection,
+            onToggleSectionOutline = onToggleScriptSectionOutline,
+            onUpdateExtraOutline = onUpdateScriptExtraOutline,
+            onOpenWindowTierSheet = {
+                onOpenWindowTierSheet()
+                showWindowTierDialog = true
+            },
+            onReimport = {
+                showScriptManageSheet = false
+                onClearScriptError()
+                showScriptImportSheet = true
+            },
+            onDeleteScript = onDeleteScript,
+            onDismiss = { showScriptManageSheet = false },
+            onUpdateRoleAndMode = onUpdateScriptRoleAndMode,
+            onSearchSections = onSearchManageSections,
+            onToggleSearchIncludeFuture = onToggleManageSearchIncludeFuture,
+        )
+    }
+
+    if (showExportRoleDialog) {
+        ExportRolePackDialog(
+            canExportPngCard = canExportPngCard,
+            canExportWorldbook = canExportWorldbook,
+            exportBusy = exportBusy,
+            onExportZipShare = {
+                showExportRoleDialog = false
+                onExportRoleZipShare()
+            },
+            onExportZipSave = {
+                showExportRoleDialog = false
+                onExportRoleZipSave()
+            },
+            onExportPngShare = {
+                showExportRoleDialog = false
+                onExportTavernPngShare()
+            },
+            onExportPngSave = {
+                showExportRoleDialog = false
+                onExportTavernPngSave()
+            },
+            onExportWorldbookShare = {
+                showExportRoleDialog = false
+                onExportWorldbookShare()
+            },
+            onExportWorldbookSave = {
+                showExportRoleDialog = false
+                onExportWorldbookSave()
+            },
+            onDismiss = { showExportRoleDialog = false },
+        )
+    }
+
     // 大图预览：返回先关预览；关闭按钮 48dp；可「再用这张图问一次」。
     previewPath?.let { path ->
         ImagePreviewDialog(
@@ -1602,11 +1998,16 @@ internal fun currentImeVisibility(): Boolean =
 
 internal const val CHAT_MESSAGE_LIST_TEST_TAG = "chat-message-list"
 internal const val CHAT_SCROLL_TO_LATEST_TEST_TAG = "chat-scroll-to-latest"
+internal const val CHAT_ROLEPLAY_PILL_TEST_TAG = "chat-roleplay-pill"
+internal const val CHAT_ROLEPLAY_TOAST_TEST_TAG = "chat-roleplay-toast"
+internal const val ROLEPLAY_TOAST_STAY_MS: Long = 2_000L
+private const val ROLEPLAY_TOAST_ENTER_MS: Int = 180
+private const val ROLEPLAY_TOAST_EXIT_MS: Int = 220
 
 /**
  * 「回到最新」悬浮按钮：黑白极简风格（白底/深色面 + 1dp 细描边 + 墨色向下箭头），
  * 触控目标严格 >= 48.dp。
- * 依据（黑白极简与 48dp 触控规范）。
+ * 依据：（黑白极简与 48dp 触控规范）。
  */
 @Composable
 internal fun ScrollToLatestButton(
@@ -1712,81 +2113,500 @@ internal fun shouldShowImportSourceHeader(messages: List<ChatUiMessage>, index: 
 }
 
 @Composable
-private fun ImportSourceHeader(title: String?, startedAt: Long?) {
+private fun ImportSourceHeader(
+    title: String?,
+    startedAt: Long?,
+    bgPalette: ChatBackgroundPalette,
+) {
     val date = startedAt?.let {
         DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
             .format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))
     } ?: "开始时间未知"
+    val color = if (bgPalette.active) bgPalette.citationText else MaterialTheme.colorScheme.primary
     Text(
         text = "来自导入：${title?.takeIf(String::isNotBlank) ?: "未命名对话"} · $date",
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (bgPalette.active) {
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bgPalette.frostedSurface)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                } else {
+                    Modifier.padding(vertical = 8.dp)
+                },
+            ),
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
+        color = color,
     )
 }
 
 /**
- * 顶栏：返回 48dp + 标题（占满剩余宽度、单行省略截断）+「入戏 / 出戏」+ 记忆入口 48dp。
+ * 顶栏：返回 48dp + 标题（占满剩余宽度、单行省略截断）+「入戏中 / 已出戏」胶囊开关 + 记忆入口 48dp。
  *
- * 日常态显示「入戏」、创作态显示「出戏」（v0.4 v0.6.9 WP-D）：文字按钮、48dp 触控，
- * 与「记忆」同一个右侧动作区、不挤占标题（标题 `weight(1f)` + `maxLines = 1` + `Ellipsis`）。
+ * 创作态显示亮色实心胶囊「入戏中」、日常态显示素色描边胶囊「已出戏」，外层触控热区 ≥ 48dp、
+ * 视觉高度约 30~32dp，与「记忆」同一个右侧动作区、不挤占标题（标题 `weight(1f)` + `maxLines = 1` + `Ellipsis`）。
  * 返回手势不受影响：它只是页面内的可见入口，返回仍走 `PredictiveBackHandler`。
  */
 @Composable
 private fun ChatTopBar(
     title: String,
     creativeMode: Boolean,
+    threadWindowTierOverride: Int?,
+    script: ChatViewModel.ScriptUiSummary?,
+    hasBackground: Boolean,
+    backgroundVisible: Boolean,
+    bgPalette: ChatBackgroundPalette,
     onBack: () -> Unit,
     onOpenMemory: () -> Unit,
+    onOpenWindowTierSheet: () -> Unit,
+    onOpenScriptEntry: () -> Unit,
+    onToggleBackgroundVisible: () -> Unit,
+    onOpenExportRole: () -> Unit,
     onEnterCreativeMode: () -> Unit,
     onExitCreativeMode: () -> Unit,
+) {
+    var showMoreMenu by remember { mutableStateOf(false) }
+    val contentTint = if (bgPalette.active) {
+        bgPalette.primaryText
+    } else {
+        MaterialTheme.colorScheme.onBackground
+    }
+    CompositionLocalProvider(LocalContentColor provides contentTint) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (bgPalette.active) {
+                        Modifier.background(bgPalette.topBarSurface)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = contentTint,
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = contentTint,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            RoleplayModePill(
+                creativeMode = creativeMode,
+                bgPalette = bgPalette,
+                onToggle = {
+                    if (creativeMode) onExitCreativeMode() else onEnterCreativeMode()
+                },
+            )
+            IconButton(onClick = onOpenMemory, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Filled.Info,
+                    contentDescription = "TA 记得的事",
+                    tint = contentTint,
+                )
+            }
+            Box {
+                IconButton(
+                    onClick = { showMoreMenu = true },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = "更多选项",
+                        tint = contentTint,
+                    )
+                }
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = { showMoreMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(ScriptCopy.MENU_ENTRY_TITLE)
+                                Text(
+                                    text = if (script != null) {
+                                        ScriptCopy.menuBadgeActive(
+                                            currentOrdinal = script.currentSectionIndex + 1,
+                                            totalScenes = script.totalScenes,
+                                        )
+                                    } else {
+                                        ScriptCopy.MENU_BADGE_IMPORT
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenScriptEntry()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(WindowTierCopy.THREAD_ENTRY_TITLE)
+                                Text(
+                                    text = WindowTierCopy.threadOverrideBadge(threadWindowTierOverride),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenWindowTierSheet()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                    if (hasBackground) {
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(ChatRoleExportCopy.MENU_BACKGROUND_TITLE)
+                                    Text(
+                                        text = if (backgroundVisible) {
+                                            ChatRoleExportCopy.MENU_BACKGROUND_ON
+                                        } else {
+                                            ChatRoleExportCopy.MENU_BACKGROUND_OFF
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onToggleBackgroundVisible()
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(ChatRoleExportCopy.MENU_EXPORT_ROLE) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenExportRole()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 顶栏紧凑圆角胶囊开关：外层触控热区 ≥ 48dp，视觉高度约 30~32dp。
+ * - `creativeMode == true`：亮色实心胶囊 + 亮小圆点 + 「入戏中」
+ * - `creativeMode == false`：素色描边胶囊 + 灰小圆点 + 「已出戏」
+ */
+@Composable
+private fun RoleplayModePill(
+    creativeMode: Boolean,
+    bgPalette: ChatBackgroundPalette,
+    onToggle: () -> Unit,
+) {
+    val pillShape = RoundedCornerShape(999.dp)
+    val containerColor: Color
+    val contentColor: Color
+    val dotColor: Color
+    val borderStroke: BorderStroke?
+    if (creativeMode) {
+        containerColor = when {
+            bgPalette.active && bgPalette.isDarkBackground -> DarkSignal
+            bgPalette.active -> LightSignal
+            else -> MaterialTheme.colorScheme.primary
+        }
+        contentColor = when {
+            bgPalette.active && bgPalette.isDarkBackground -> DarkOnUserBubble
+            bgPalette.active -> Color.White
+            else -> MaterialTheme.colorScheme.onPrimary
+        }
+        dotColor = Color.White
+        borderStroke = if (bgPalette.active) {
+            BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+        } else {
+            null
+        }
+    } else if (bgPalette.active) {
+        containerColor = bgPalette.frostedSurface
+        contentColor = bgPalette.primaryText
+        dotColor = bgPalette.secondaryText.copy(alpha = 0.72f)
+        borderStroke = BorderStroke(
+            width = 1.dp,
+            color = if (bgPalette.isDarkBackground) {
+                Color.White.copy(alpha = 0.28f)
+            } else {
+                LightInk.copy(alpha = 0.22f)
+            },
+        )
+    } else {
+        containerColor = MaterialTheme.colorScheme.surface
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+        borderStroke = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .clip(pillShape)
+            .toggleable(
+                value = creativeMode,
+                role = Role.Switch,
+                onValueChange = { onToggle() },
+            )
+            .padding(horizontal = 2.dp)
+            .testTag(CHAT_ROLEPLAY_PILL_TEST_TAG),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = pillShape,
+            color = containerColor,
+            contentColor = contentColor,
+            border = borderStroke,
+            modifier = Modifier.heightIn(min = 30.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
+                Text(
+                    text = if (creativeMode) RoleplayCopy.PILL_ACTIVE else RoleplayCopy.PILL_INACTIVE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 屏幕正中间渐消小浮窗（圆角半透明、淡入淡出、停留约 2000ms、不拦截用户触摸点击）。
+ * 连续快速点击时通过递增 [ChatViewModel.RoleplayToast.token] 重启计时器。
+ */
+@Composable
+private fun RoleplayToastOverlay(
+    toast: ChatViewModel.RoleplayToast?,
+    reduceMotion: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accessibilityManager = LocalAccessibilityManager.current
+    val stayMillis = remember(accessibilityManager) {
+        accessibilityManager?.calculateRecommendedTimeoutMillis(
+            ROLEPLAY_TOAST_STAY_MS,
+            false,
+            true,
+            false,
+        ) ?: ROLEPLAY_TOAST_STAY_MS
+    }
+    var dismissedToken by remember { mutableStateOf<Long?>(null) }
+    var displayedMessage by remember { mutableStateOf("") }
+    if (toast != null) {
+        displayedMessage = toast.message
+    }
+
+    LaunchedEffect(toast?.token) {
+        if (toast == null) {
+            dismissedToken = null
+            return@LaunchedEffect
+        }
+        dismissedToken = null
+        delay(stayMillis)
+        dismissedToken = toast.token
+        if (!reduceMotion) {
+            delay(ROLEPLAY_TOAST_EXIT_MS.toLong())
+        }
+        onDismiss()
+    }
+
+    AnimatedVisibility(
+        visible = toast != null && dismissedToken != toast.token,
+        enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(ROLEPLAY_TOAST_ENTER_MS)),
+        exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(ROLEPLAY_TOAST_EXIT_MS)),
+        modifier = modifier,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF18181C).copy(alpha = 0.86f),
+            contentColor = Color.White,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            shadowElevation = 4.dp,
+            modifier = Modifier
+                .testTag(CHAT_ROLEPLAY_TOAST_TEST_TAG)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Text(
+                text = displayedMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreadWindowTierDialog(
+    threadWindowTierOverride: Int?,
+    globalWindowTier: Int,
+    openSegmentEstimatedTokens: Int,
+    onSelectTier: (Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val standardTiers = listOf(Settings.TIER_64K, Settings.TIER_128K, Settings.TIER_300K)
+    val showArchiveHint = shouldShowWindowTierArchiveHint(
+        openSegmentEstimatedTokens = openSegmentEstimatedTokens,
+        threadOverride = threadWindowTierOverride,
+        globalTier = globalWindowTier,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(WindowTierCopy.THREAD_ENTRY_TITLE) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = WindowTierCopy.THREAD_DIALOG_DESCRIPTION,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                ThreadWindowTierOptionRow(
+                    label = WindowTierCopy.FOLLOW_DEFAULT,
+                    subtitle = WindowTierCopy.followDefaultSubtitle(globalWindowTier),
+                    selected = threadWindowTierOverride == null,
+                    onClick = { onSelectTier(null) },
+                )
+                ThreadWindowTierOptionRow(
+                    label = WindowTierCopy.TIER_SAVE,
+                    subtitle = null,
+                    selected = threadWindowTierOverride == Settings.TIER_64K,
+                    onClick = { onSelectTier(Settings.TIER_64K) },
+                )
+                ThreadWindowTierOptionRow(
+                    label = WindowTierCopy.TIER_BALANCED,
+                    subtitle = null,
+                    selected = threadWindowTierOverride == Settings.TIER_128K,
+                    onClick = { onSelectTier(Settings.TIER_128K) },
+                )
+                ThreadWindowTierOptionRow(
+                    label = WindowTierCopy.TIER_LONG,
+                    subtitle = null,
+                    selected = threadWindowTierOverride == Settings.TIER_300K,
+                    onClick = { onSelectTier(Settings.TIER_300K) },
+                )
+                if (threadWindowTierOverride != null && threadWindowTierOverride !in standardTiers) {
+                    ThreadWindowTierOptionRow(
+                        label = WindowTierCopy.shortLabel(threadWindowTierOverride),
+                        subtitle = null,
+                        selected = true,
+                        onClick = { onSelectTier(threadWindowTierOverride) },
+                    )
+                }
+                if (showArchiveHint) {
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = WindowTierCopy.ARCHIVE_HINT,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("完成")
+            }
+        },
+    )
+}
+
+@Composable
+private fun ThreadWindowTierOptionRow(
+    label: String,
+    subtitle: String?,
+    selected: Boolean,
+    onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .heightIn(min = 48.dp)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            modifier = Modifier.size(24.dp),
+            colors = RadioButtonDefaults.colors(
+                selectedColor = MaterialTheme.colorScheme.primary,
+                unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
         )
-        if (creativeMode) {
-            TextButton(
-                onClick = onExitCreativeMode,
-                modifier = Modifier.height(48.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (subtitle != null) {
                 Text(
-                    text = "出戏",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else {
-            TextButton(
-                onClick = onEnterCreativeMode,
-                modifier = Modifier.height(48.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Text(
-                    text = "入戏",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-            }
-        }
-        IconButton(onClick = onOpenMemory, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Filled.Info, contentDescription = "TA 记得的事")
         }
     }
 }
@@ -1801,12 +2621,16 @@ private fun ChatTopBar(
  * 读屏 / 触摸探索时停留时长改用 `AccessibilityManager.calculateRecommendedTimeoutMillis`
  * （通常 ≥10000ms），与 androidx Snackbar 同一套策略。
  *
- * 形态（task 规格 +）：贴开关行上方，**无底色、无阴影、1dp 描边**，不加独立背景；
+ * 形态（task 规格 + ）：贴开关行上方，**无底色、无阴影、1dp 描边**，不加独立背景；
  * 右侧「知道了」是 48dp 可聚焦控件，点整行也可关；不跳页、不改开关。
  * 读屏：整行 `liveRegion=Polite` 播报一次、不抢焦点；动效跟随系统「减少动态效果」。
  */
 @Composable
-private fun ThinkingHintBanner(visible: Boolean, onDismiss: () -> Unit) {
+private fun ThinkingHintBanner(
+    visible: Boolean,
+    bgPalette: ChatBackgroundPalette,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val reduceMotion = rememberReduceMotion(context)
     // 视觉 4s；读屏/触摸探索时走系统建议时长（>=10s 是常见值，但不自己拍数字）。
@@ -1853,7 +2677,15 @@ private fun ThinkingHintBanner(visible: Boolean, onDismiss: () -> Unit) {
                 .padding(start = 20.dp, end = 20.dp, top = 4.dp)
                 .heightIn(min = 48.dp)
                 .clip(hintShape)
-                .border(1.dp, MaterialTheme.colorScheme.outline, hintShape)
+                .then(
+                    if (bgPalette.active) {
+                        Modifier
+                            .background(bgPalette.frostedSurface)
+                            .border(1.dp, bgPalette.subtleBorder, hintShape)
+                    } else {
+                        Modifier.border(1.dp, MaterialTheme.colorScheme.outline, hintShape)
+                    },
+                )
                 .clickable(
                     role = Role.Button,
                     onClickLabel = "知道了，关闭提示",
@@ -1866,7 +2698,7 @@ private fun ThinkingHintBanner(visible: Boolean, onDismiss: () -> Unit) {
             Text(
                 text = "深度思考可以调力度。一般用低就好，去「设置 → 聊天 → 思考强度」能改。",
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (bgPalette.active) bgPalette.primaryText else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             TextButton(
@@ -1878,23 +2710,23 @@ private fun ThinkingHintBanner(visible: Boolean, onDismiss: () -> Unit) {
                 Text(
                     text = "知道了",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = if (bgPalette.active) bgPalette.primaryText else MaterialTheme.colorScheme.onBackground,
                 )
             }
         }
     }
 }
 
-/** 提示进场动画的缓动曲线；与 Short4=200ms 时长相近。 */
+/**  的 `cubic-bezier(.2,.8,.2,1)`；与 M3 Short4=200ms 同量级。 */
 private val HintEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
-/** 开关变化到提示进场之间的延迟：先让开关变蓝被看见。*/
+/** 开关变化到提示进场之间的延迟：先让开关变蓝被看见。 */
 private const val HINT_ENTER_DELAY_MILLIS: Long = 300L
 
-/** 进场 / 退场时长。*/
+/** 进场 / 退场时长。 */
 private const val HINT_ANIM_MILLIS: Int = 200
 
-/** 视觉停留时长；读屏/触摸探索时会被系统建议时长替换。*/
+/** 视觉停留时长；读屏/触摸探索时会被系统建议时长替换。 */
 private const val HINT_STAY_MILLIS: Long = 4_000L
 
 /**
@@ -1903,7 +2735,7 @@ private const val HINT_STAY_MILLIS: Long = 4_000L
  */
 private const val CAMERA_UNAVAILABLE_NOTICE_MS: Long = 5_000L
 
-/** 系统「减少动态效果」（动画时长缩放为 0）时直接出现/消失。*/
+/** 系统「减少动态效果」（动画时长缩放为 0）时直接出现/消失。 */
 @Composable
 private fun rememberReduceMotion(context: Context): Boolean = remember(context) {
     android.provider.Settings.Global.getFloat(
@@ -1918,7 +2750,8 @@ private fun rememberReduceMotion(context: Context): Boolean = remember(context) 
  * 开 = signal 色浅底 + 描边，关 = 白底 + 灰描边 + 深色字。
  * 视觉高度约 34dp（对齐 DeepSeek 官网 `h-[34px]`），外层 48dp 保证触控目标。
  *
- * 现在作为 `ChatComposer` 第二行左侧槽位。窄屏或 200% 字号放不下时在胶囊内部横向滚动，
+ * 现在作为 `ChatComposer` 第二行左侧槽位（官方把胶囊和 [＋]/主按钮放同一行，
+ * 窄屏 / 200% 字号放不下时在胶囊内部横向滚动，
  * 不把右侧按钮挤出屏幕；滚动不改触控目标（每个胶囊仍是 48dp 高）。
  */
 @Composable
@@ -1992,11 +2825,11 @@ private fun DeepSeekTogglePill(
 /**
  * TA 的一条回复（正文 + 可选思考层 / 引用层）。
  *
- * 读屏播报（v0.5.4）：
+ * 读屏播报（v0.5.4 F07）：
  * - 流式期间正文**不挂** `liveRegion`：每次 delta 都会改文本，挂了 TalkBack 会按 delta 重复播报；
  * - 这条消息结束（不在流式）后由调用方把 [announceBody] 置真，正文挂 `liveRegion=Polite`，
  *   目标是「结束后整段播报一次」。TalkBack 在**已有节点上新挂** liveRegion 时的实际播报时机 /
- *   次数属平台行为，尚未在真机验证（详见 [ChatAnnounce]）。
+ *   次数属平台行为，真机未验（见 [ChatAnnounce] 注释与交付说明）。
  *
  * @param thinkingInProgress 只有最后一条正在生成的消息为真（显示「正在深度思考……」）。
  * @param announceBody 是否给正文挂 liveRegion（判定见 [ChatAnnounce.shouldAnnounce]）。
@@ -2009,106 +2842,145 @@ private fun AssistantMessage(
     announceBody: Boolean,
     isStreaming: Boolean = false,
     isAwakening: Boolean = false,
+    bgPalette: ChatBackgroundPalette,
     onRetry: () -> Unit = {},
     onOpenUrl: (String) -> Unit = {},
     onLongClick: (() -> Unit)? = null,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 320.dp),
-    ) {
-        // 思考层：折叠一行，展开是灰字思考正文。
-        val reasoning = message.reasoning.orEmpty()
-        if (reasoning.isNotEmpty()) {
-            ReasoningBlock(
-                id = message.id,
-                reasoning = reasoning,
-                inProgress = thinkingInProgress,
-            )
-            Spacer(Modifier.height(6.dp))
-        }
-
-        val toolProgress = message.toolProgressText
-        if (!message.failed && !toolProgress.isNullOrBlank()) {
-            Text(
-                text = toolProgress,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-        }
-
-        val citationColor = MaterialTheme.colorScheme.primary
-        val renderedText = if (message.failed) {
-            AnnotatedString(message.text)
-        } else {
-            remember(message.text, message.citations, citationColor) {
-                ChatMarkdown.render(
-                    text = message.text,
-                    citations = message.citations,
-                    citationColor = citationColor,
-                    onCitationClick = { citation -> onOpenUrl(citation.url) },
-                )
-            }
-        }
-        Text(
-            text = renderedText,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (message.failed) {
-                MaterialTheme.colorScheme.error
+    val content: @Composable (Modifier) -> Unit = { containerModifier ->
+        Column(modifier = containerModifier) {
+            val mutedColor = if (bgPalette.active) {
+                bgPalette.secondaryText
             } else {
-                MaterialTheme.colorScheme.onBackground
-            },
-            modifier = Modifier
-                .then(
-                    if (onLongClick != null) {
-                        Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick)
-                    } else {
-                        Modifier
-                    },
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            // 思考层：折叠一行，展开是灰字思考正文。
+            val reasoning = message.reasoning.orEmpty()
+            if (reasoning.isNotEmpty()) {
+                ReasoningBlock(
+                    id = message.id,
+                    reasoning = reasoning,
+                    inProgress = thinkingInProgress,
+                    mutedColor = mutedColor,
                 )
-                .then(
-                    if (announceBody) {
-                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                    } else {
-                        Modifier
-                    },
-                ),
-        )
+                Spacer(Modifier.height(6.dp))
+            }
 
-        if (message.failed && !isStreaming && !isAwakening) {
-            Spacer(Modifier.height(4.dp))
-            TextButton(
-                onClick = onRetry,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
+            val toolProgress = message.toolProgressText
+            if (!message.failed && !toolProgress.isNullOrBlank()) {
                 Text(
-                    text = ChatActionCopy.RETRY,
-                    style = MaterialTheme.typography.labelLarge,
+                    text = toolProgress,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mutedColor,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+
+            val citationColor = if (bgPalette.active) {
+                bgPalette.citationText
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+            val renderedText = if (message.failed) {
+                AnnotatedString(message.text)
+            } else {
+                remember(message.text, message.citations, citationColor) {
+                    ChatMarkdown.render(
+                        text = message.text,
+                        citations = message.citations,
+                        citationColor = citationColor,
+                        onCitationClick = { citation -> onOpenUrl(citation.url) },
+                    )
+                }
+            }
+            val bodyColor = when {
+                message.failed && bgPalette.active -> bgPalette.errorText
+                message.failed -> MaterialTheme.colorScheme.error
+                bgPalette.active -> bgPalette.primaryText
+                else -> MaterialTheme.colorScheme.onBackground
+            }
+            Text(
+                text = renderedText,
+                style = MaterialTheme.typography.bodyLarge,
+                color = bodyColor,
+                modifier = Modifier
+                    .then(
+                        if (onLongClick != null) {
+                            Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .then(
+                        if (announceBody) {
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+
+            if (message.failed && !isStreaming && !isAwakening) {
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = ChatActionCopy.RETRY,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (bgPalette.active) bgPalette.primaryText else Color.Unspecified,
+                    )
+                }
+            }
+
+            // 引用层：气泡下方一行「参考了 N 个来源」，点击展开按 URL 去重并编号的可点来源列表。
+            val numberedCitations = remember(message.citations) {
+                ChatMarkdown.numberCitations(message.citations)
+            }
+            if (numberedCitations.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                CitationsBlock(
+                    id = message.id,
+                    citations = numberedCitations,
+                    mutedColor = mutedColor,
+                    linkTextColor = if (bgPalette.active) {
+                        bgPalette.primaryText
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    onOpenUrl = onOpenUrl,
                 )
             }
         }
+    }
 
-        // 引用层：气泡下方一行「参考了 N 个来源」，点击展开按 URL 去重并编号的可点来源列表。
-        val numberedCitations = remember(message.citations) {
-            ChatMarkdown.numberCitations(message.citations)
+    if (bgPalette.active) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = bgPalette.frostedSurface,
+            border = BorderStroke(0.5.dp, bgPalette.subtleBorder),
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            content(Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
         }
-        if (numberedCitations.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            CitationsBlock(
-                id = message.id,
-                citations = numberedCitations,
-                onOpenUrl = onOpenUrl,
-            )
-        }
+    } else {
+        content(
+            Modifier
+                .fillMaxWidth()
+                .widthIn(max = 320.dp),
+        )
     }
 }
 
 @Composable
-private fun ReasoningBlock(id: String, reasoning: String, inProgress: Boolean) {
+private fun ReasoningBlock(
+    id: String,
+    reasoning: String,
+    inProgress: Boolean,
+    mutedColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
     var expanded by rememberSaveable(id) { mutableStateOf(false) }
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
         Row(
             modifier = Modifier
@@ -2124,7 +2996,7 @@ private fun ReasoningBlock(id: String, reasoning: String, inProgress: Boolean) {
                     "已深度思考（${reasoning.length} 字）"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = muted,
+                color = mutedColor,
             )
             Icon(
                 imageVector = if (expanded) {
@@ -2133,7 +3005,7 @@ private fun ReasoningBlock(id: String, reasoning: String, inProgress: Boolean) {
                     Icons.Filled.KeyboardArrowDown
                 },
                 contentDescription = if (expanded) "收起思考过程" else "展开思考过程",
-                tint = muted,
+                tint = mutedColor,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -2141,7 +3013,7 @@ private fun ReasoningBlock(id: String, reasoning: String, inProgress: Boolean) {
             Text(
                 text = reasoning,
                 style = MaterialTheme.typography.bodySmall,
-                color = muted,
+                color = mutedColor,
                 modifier = Modifier
                     .heightIn(max = 200.dp)
                     .verticalScroll(rememberScrollState())
@@ -2155,10 +3027,11 @@ private fun ReasoningBlock(id: String, reasoning: String, inProgress: Boolean) {
 private fun CitationsBlock(
     id: String,
     citations: List<NumberedCitation>,
+    mutedColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    linkTextColor: Color = MaterialTheme.colorScheme.onSurface,
     onOpenUrl: (String) -> Unit,
 ) {
     var expanded by rememberSaveable(id) { mutableStateOf(false) }
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
         Row(
             modifier = Modifier
@@ -2169,7 +3042,7 @@ private fun CitationsBlock(
             Text(
                 text = "参考了 ${citations.size} 个来源",
                 style = MaterialTheme.typography.bodySmall,
-                color = muted,
+                color = mutedColor,
             )
             Icon(
                 imageVector = if (expanded) {
@@ -2178,7 +3051,7 @@ private fun CitationsBlock(
                     Icons.Filled.KeyboardArrowDown
                 },
                 contentDescription = if (expanded) "收起来源" else "展开来源",
-                tint = muted,
+                tint = mutedColor,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -2205,7 +3078,7 @@ private fun CitationsBlock(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = linkTextColor,
                         )
                     }
                 }
@@ -2214,14 +3087,347 @@ private fun CitationsBlock(
     }
 }
 
-// =====================================================================================
-// v0.5.2 自动跟随滚动的纯判定
+@Composable
+private fun ChatBottomHintLine(
+    text: String,
+    isError: Boolean,
+    bgPalette: ChatBackgroundPalette,
+) {
+    val textColor = when {
+        isError && bgPalette.active -> bgPalette.errorText
+        isError -> MaterialTheme.colorScheme.error
+        bgPalette.active -> bgPalette.secondaryText
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    if (bgPalette.active) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = bgPalette.frostedSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = textColor,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    } else {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
+    }
+}
 
+@Composable
+private fun CycleGreetingButton(
+    greetingIndex: Int,
+    greetingCount: Int,
+    enabled: Boolean,
+    bgPalette: ChatBackgroundPalette,
+    onClick: () -> Unit,
+) {
+    val label = ChatRoleExportCopy.cycleGreetingLabel(greetingIndex, greetingCount)
+    val containerColor = if (bgPalette.active) {
+        bgPalette.frostedSurface
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val textColor = if (bgPalette.active) {
+        bgPalette.primaryText
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = if (bgPalette.active) {
+        bgPalette.subtleBorder
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, borderColor),
+        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+            containerColor = containerColor,
+            contentColor = textColor,
+        ),
+        modifier = Modifier.heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+private fun ExportRolePackDialog(
+    canExportPngCard: Boolean,
+    canExportWorldbook: Boolean,
+    exportBusy: Boolean,
+    onExportZipShare: () -> Unit,
+    onExportZipSave: () -> Unit,
+    onExportPngShare: () -> Unit,
+    onExportPngSave: () -> Unit,
+    onExportWorldbookShare: () -> Unit,
+    onExportWorldbookSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!exportBusy) onDismiss() },
+        title = { Text(ChatRoleExportCopy.EXPORT_DIALOG_TITLE) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = ChatRoleExportCopy.EXPORT_PRIVACY_PROMISE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+                PulsezPrimaryButton(
+                    onClick = onExportZipShare,
+                    enabled = !exportBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        if (exportBusy) {
+                            ChatRoleExportCopy.EXPORT_BUSY
+                        } else {
+                            ChatRoleExportCopy.EXPORT_ZIP_SHARE
+                        },
+                    )
+                }
+                OutlinedButton(
+                    onClick = onExportZipSave,
+                    enabled = !exportBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(ChatRoleExportCopy.EXPORT_ZIP_SAVE)
+                }
+                if (canExportPngCard) {
+                    Text(
+                        text = ChatRoleExportCopy.EXPORT_PNG_SECTION,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onExportPngShare,
+                            enabled = !exportBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(ChatRoleExportCopy.EXPORT_ACTION_SHARE)
+                        }
+                        OutlinedButton(
+                            onClick = onExportPngSave,
+                            enabled = !exportBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(ChatRoleExportCopy.EXPORT_ACTION_SAVE)
+                        }
+                    }
+                }
+                if (canExportWorldbook) {
+                    Text(
+                        text = ChatRoleExportCopy.EXPORT_WORLDBOOK_SECTION,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onExportWorldbookShare,
+                            enabled = !exportBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(ChatRoleExportCopy.EXPORT_ACTION_SHARE)
+                        }
+                        OutlinedButton(
+                            onClick = onExportWorldbookSave,
+                            enabled = !exportBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(ChatRoleExportCopy.EXPORT_ACTION_SAVE)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !exportBusy,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(ChatRoleExportCopy.EXPORT_CLOSE)
+            }
+        },
+    )
+}
+
+internal data class ChatBackgroundPalette(
+    val active: Boolean,
+    val isDarkBackground: Boolean,
+    val scrimColor: Color,
+    val frostedSurface: Color,
+    val topBarSurface: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val errorText: Color,
+    val citationText: Color,
+    val subtleBorder: Color,
+)
+
+internal fun resolveChatBackgroundPalette(
+    hasActiveBackground: Boolean,
+    backgroundIsDark: Boolean?,
+    systemDarkTheme: Boolean,
+): ChatBackgroundPalette {
+    if (!hasActiveBackground) {
+        return ChatBackgroundPalette(
+            active = false,
+            isDarkBackground = systemDarkTheme,
+            scrimColor = Color.Transparent,
+            frostedSurface = Color.Transparent,
+            topBarSurface = Color.Transparent,
+            primaryText = Color.Unspecified,
+            secondaryText = Color.Unspecified,
+            errorText = Color.Unspecified,
+            citationText = Color.Unspecified,
+            subtleBorder = Color.Unspecified,
+        )
+    }
+    val isDark = backgroundIsDark ?: systemDarkTheme
+    return if (isDark) {
+        ChatBackgroundPalette(
+            active = true,
+            isDarkBackground = true,
+            scrimColor = Color.Black.copy(alpha = 0.35f),
+            frostedSurface = Color.Black.copy(alpha = 0.44f),
+            topBarSurface = Color.Black.copy(alpha = 0.48f),
+            primaryText = Color.White,
+            secondaryText = Color.White.copy(alpha = 0.80f),
+            errorText = DarkDanger,
+            citationText = Color(0xFFA59EFF),
+            subtleBorder = Color.White.copy(alpha = 0.16f),
+        )
+    } else {
+        ChatBackgroundPalette(
+            active = true,
+            isDarkBackground = false,
+            scrimColor = Color.White.copy(alpha = 0.45f),
+            frostedSurface = Color.White.copy(alpha = 0.74f),
+            topBarSurface = Color.White.copy(alpha = 0.78f),
+            primaryText = LightInk,
+            secondaryText = LightInk.copy(alpha = 0.72f),
+            errorText = LightDanger,
+            citationText = LightSignal,
+            subtleBorder = LightInk.copy(alpha = 0.12f),
+        )
+    }
+}
+
+internal object GreetingCycleRules {
+    fun shouldShowCycleButton(
+        canCycleGreeting: Boolean,
+        greetingCount: Int,
+        messages: List<ChatUiMessage>,
+        messageIndex: Int,
+        firstAssistantIndex: Int,
+    ): Boolean {
+        if (!canCycleGreeting || greetingCount <= 1) return false
+        if (firstAssistantIndex < 0 || messageIndex != firstAssistantIndex) return false
+        return messages.none { it.role == "user" }
+    }
+}
+
+internal object ChatRoleExportCopy {
+    const val MENU_BACKGROUND_TITLE = "聊天背景"
+    const val MENU_BACKGROUND_ON = "开启"
+    const val MENU_BACKGROUND_OFF = "已关闭"
+    const val MENU_EXPORT_ROLE = "导出角色包"
+
+    const val EXPORT_DIALOG_TITLE = "导出角色包"
+    const val EXPORT_PRIVACY_PROMISE =
+        "导出不会自动附带你的本机聊天记录、记忆、你的称呼和密钥；原卡自带的公开扩展信息会原样保留，分享前请确认角色设定、世界书和剧本不含隐私内容。"
+    const val EXPORT_ZIP_SHARE = "打包发给好友（.zip）"
+    const val EXPORT_ZIP_SAVE = "保存到文件（.zip）"
+    const val EXPORT_PNG_SECTION = "导出通用酒馆卡（.png）"
+    const val EXPORT_WORLDBOOK_SECTION = "导出世界书（.json）"
+    const val EXPORT_ACTION_SHARE = "发给好友"
+    const val EXPORT_ACTION_SAVE = "保存到文件"
+    const val EXPORT_BUSY = "正在打包……"
+    const val EXPORT_CLOSE = "关闭"
+    const val EXPORT_SAVED_PREFIX = "已保存："
+    const val EXPORT_NO_SHARE_APP = "没有找到可用于分享的应用。"
+
+    fun cycleGreetingLabel(greetingIndex: Int, greetingCount: Int): String =
+        "换一个开场白（${greetingIndex + 1}/$greetingCount）"
+
+    fun allStaticCopyForTest(): List<Pair<String, String>> = listOf(
+        "MENU_BACKGROUND_TITLE" to MENU_BACKGROUND_TITLE,
+        "MENU_BACKGROUND_ON" to MENU_BACKGROUND_ON,
+        "MENU_BACKGROUND_OFF" to MENU_BACKGROUND_OFF,
+        "MENU_EXPORT_ROLE" to MENU_EXPORT_ROLE,
+        "EXPORT_DIALOG_TITLE" to EXPORT_DIALOG_TITLE,
+        "EXPORT_PRIVACY_PROMISE" to EXPORT_PRIVACY_PROMISE,
+        "EXPORT_ZIP_SHARE" to EXPORT_ZIP_SHARE,
+        "EXPORT_ZIP_SAVE" to EXPORT_ZIP_SAVE,
+        "EXPORT_PNG_SECTION" to EXPORT_PNG_SECTION,
+        "EXPORT_WORLDBOOK_SECTION" to EXPORT_WORLDBOOK_SECTION,
+        "EXPORT_ACTION_SHARE" to EXPORT_ACTION_SHARE,
+        "EXPORT_ACTION_SAVE" to EXPORT_ACTION_SAVE,
+        "EXPORT_BUSY" to EXPORT_BUSY,
+        "EXPORT_CLOSE" to EXPORT_CLOSE,
+        "EXPORT_SAVED_PREFIX" to EXPORT_SAVED_PREFIX,
+        "EXPORT_NO_SHARE_APP" to EXPORT_NO_SHARE_APP,
+        "cycleGreetingLabel" to cycleGreetingLabel(0, 3),
+    )
+}
+
+// =====================================================================================
+// v0.5.2 W5（评审 11）：自动跟随滚动的纯判定
+//
 // 为什么放这里：本包写作用域只允许改 ChatScreen.kt（不新增主源码文件）；这两个声明是
 // 顶层纯 Kotlin，不引用 Compose，编译产物独立于 ChatScreenKt，可直接在 JVM 单测里调用。
-
-// v0.5.3：追加 item 时 slack 只在 layout 已反映新 item 时给——见 shouldFollow KDoc。
-// v0.5.4：辅助行变化只在**新增**方向跟随；减少方向（「正在写」行消失）不滚——见 shouldFollow。
+// 依据：-B、§3.6。
+// v0.5.3（QA-006）：追加 item 时 slack 只在 layout 已反映新 item 时给——见 shouldFollow KDoc。
+// v0.5.4（F05）：辅助行变化只在**新增**方向跟随；减少方向（「正在写」行消失）不滚——见 shouldFollow。
 // =====================================================================================
 
 /** 一次可比较的滚动输入快照。 */
@@ -2250,11 +3456,11 @@ internal object ChatAutoScroll {
      *   见 ChatScreen.kt:396-400），不会漂移；容差只需吸收贴边时的取整误差（±1px）。
      * - 2px 远小于一行正文高度（`bodyLarge` 行高 27sp，1x 密度就是 27px，见
      *   app/src/main/java/cc/pulsez/app/ui/theme/Type.kt:32-37），不可能把「用户已经上翻一行」
-     *   误判成贴底，也不会吞掉 的反例（末项内部上翻数百 px）。
+     *   误判成贴底，也不会吞掉 Q55-04 的反例（末项内部上翻数百 px）。
      *
      * 依据：androidx-main `.../lazy/LazyListLayoutInfo.kt`（`viewportEndOffset` 与
      * `beforeContentPadding` 的关系）、`LazyListItemInfo.kt`（`offset` 定义）；
-     * 。
+     * 100-103（Q55-04）。
      */
     const val BOTTOM_TOLERANCE_PX: Int = 2
 
@@ -2263,8 +3469,8 @@ internal object ChatAutoScroll {
      *
      * `current.itemCount` = 此刻列表按状态应有的行数；`totalItemCount` = 本帧从 layoutInfo 读到的行数。
      * 只有布局**已经**反映新增 item（`totalItemCount >= current.itemCount`）才需要容差；布局还停在
-     * 追加前时给容差会把「距末项一行」的用户误判成贴底（v0.5.3 修复）。
-
+     * 追加前时给容差会把「距末项一行」的用户误判成贴底（QA-006，v0.5.3 修复）。
+     * 依据： QA-006；。
      */
     private fun appendTrailingSlack(
         current: ChatScrollSnapshot,
@@ -2278,7 +3484,7 @@ internal object ChatAutoScroll {
      * 传入偏移参数（`lastVisibleItem*` + `viewportEndOffset`）时再收紧一层**偏移判据**：
      * 视口里最后一项必须就是列表末项，且它的底边落在 `viewportEndOffset + [BOTTOM_TOLERANCE_PX]`
      * 以内（见 [isAtBottomWithOffsets]）。任一偏移参数为 null → 完全回退旧索引判据
-     * （既有 24 例与旧调用点编译/语义不变 明确要求）。
+     * （既有 24 例与旧调用点编译/语义不变，Q55-04 明确要求）。
      *
      * @param trailingSlack 允许视口下方还有几条没布局（追加消息的同一帧用 1）
      * @param lastVisibleItemIndex 视口里最后一项的 index（`visibleItemsInfo.last().index`）
@@ -2308,7 +3514,7 @@ internal object ChatAutoScroll {
         }
         // 视口里最后一项不是末项 → 列表下方还有 item，偏移判据不适用，交回索引判据：
         // 追加消息的同一帧布局已含新 item、视口还停在旧末项，靠 trailingSlack 判贴底
-        //（c，v0.5.3）；这里若按偏移判据判「末项不在视口」会把它误判成离底。
+        //（QA-006c，v0.5.3）；这里若按偏移判据判「末项不在视口」会把它误判成离底。
         if (lastVisibleItemIndex < totalItemCount - 1) return true
         return isAtBottomWithOffsets(
             lastItemIndex = lastVisibleItemIndex,
@@ -2320,7 +3526,7 @@ internal object ChatAutoScroll {
     }
 
     /**
-     * 贴底的**偏移判据**（v0.5.6）：列表还能不能继续向下滚。
+     * 贴底的**偏移判据**（Q55-04 / v0.5.6）：列表还能不能继续向下滚。
      *
      * 索引判据只说「最后一项在视口里」。末项独自占满整屏时，用户在该条内部上翻，末项仍是
      * 唯一可见项（`9 + 1 >= 10` 恒真），光靠索引会把 TA 误判成贴底、被流式增量拽回。
@@ -2337,8 +3543,8 @@ internal object ChatAutoScroll {
      *
      * 依据：androidx-main `compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/
      * foundation/lazy/LazyListLayoutInfo.kt`（`viewportEndOffset` 与 `beforeContentPadding` 的
-     * 关系、`offset` 定义）（ 反例
-     * `total=10 / first=9 / visible=1`）（修复方向）。
+     * 关系、`offset` 定义）；100-103（Q55-04 反例
+     * `total=10 / first=9 / visible=1`）；129-140（修复方向）。
      *
      * @return true=贴底；false=末项底边还没到视口底，或视口里最后一项不是末项（下方还有
      *   item）；`lastItemIndex < 0`（尚未布局）与 [isAtBottom] 同口径按贴底处理。
@@ -2358,7 +3564,7 @@ internal object ChatAutoScroll {
     }
 
     /**
-     * 用布局几何算「用户此刻是否真贴底」（v0.5.6 残余②：粘性贴底刷新用）。
+     * 用布局几何算「用户此刻是否真贴底」（v0.5.6 Q55-04 残余②：粘性贴底刷新用）。
      *
      * 与 [isAtBottom] 的区别：这里**只走偏移判据**、不要求索引判据——用户在滚动停手的瞬间
      * 只需要知道「末项底边是否到视口底」，索引判据由 [shouldFollow] 继续当必要条件用。
@@ -2391,7 +3597,7 @@ internal object ChatAutoScroll {
     }
 
     /**
-     * 内容变化时的「要不要跟随」贴底判定（v0.5.6 残余②）。
+     * 内容变化时的「要不要跟随」贴底判定（v0.5.6 Q55-04 残余②）。
      *
      * 1. 索引判据（含 trailingSlack）仍是**必要条件**：末项不在视口里一律不跟；
      * 2. 没传 [stickyAtBottom]/[userScrolling]（旧调用点、既有测试）→ 完全回退旧行为；
@@ -2459,7 +3665,7 @@ internal object ChatAutoScroll {
      * 5. 末条没换、正文/思考/来源增长（流式）→ 仅贴底时 true（用户上翻不抢位置）；
      * 6. 末条没换、消息数没变、item 数**增加**（如「正在写」行出现）或刚进入流式态 →
      *    [followAuxiliaryRow] 为真且贴底时 true；
-     *    同条件但 item 数**减少**（「正在写」行消失）→ false（v0.5.4）；
+     *    同条件但 item 数**减少**（「正在写」行消失）→ false（v0.5.4 F05）；
      * 7. 其余（含前插更早消息：messageCount 变、末条没变）→ false（前插不跳底）。
      */
     fun shouldFollow(
@@ -2522,9 +3728,9 @@ internal object ChatAutoScroll {
             current.messageCount == previous.messageCount &&
             current.itemCount != previous.itemCount
         ) {
-            // v0.5.4：辅助行变化分方向——只有 item 数**增加**（「正在写」行出现）才可能
+            // v0.5.4（F05）：辅助行变化分方向——只有 item 数**增加**（「正在写」行出现）才可能
             // 需要跟随；减少（「正在写」行消失）一律不滚：没有新内容要展示，而给容差会把
-            // 「距末项一行」的用户误判成贴底、把正在阅读的用户拽到底部（第三方）。
+            // 「距末项一行」的用户误判成贴底、把正在阅读的用户拽到底部（第三方 F05 / QA-006）。
             if (current.itemCount < previous.itemCount) return false
             return atBottomForFollow(
                 firstVisibleItemIndex,
@@ -2558,23 +3764,23 @@ internal object ChatAutoScroll {
 }
 
 // =====================================================================================
-// v0.5.6（残余②）：粘性贴底状态机（纯函数）
-
+// v0.5.6（Q55-04 残余②）：粘性贴底状态机（纯函数）
+//
 // 为什么需要：只靠「末项底边到视口底」的偏移判据，区分不了「用户主动上翻」和
 // 「用户停在底部、流式正文把末项底边顶出视口底」——两者几何完全相同。旧行为（纯索引
 // 判据）每帧都跟随，所以停在底部能一直追流；只加偏移判据后，正文一变长就被判「非贴底」
 // 而停止跟随（回复越长越看不到新字）。
-
+//
 // 语义：像真实聊天软件一样记住「用户最后一次**自己**滚动停手时是否贴底」（sticky）：
 // - 只有用户自己的拖拽/fling 结束才刷新 sticky（Compose 接线用 interactionSource 的
 //   DragInteraction 起手 + isScrollInProgress 由真变假识别）；内容增长、程序化
 //   animateScrollToItem 结束都不刷新——否则流式增长会把 sticky 误翻成 false；
 // - 用户正在滚动时不自动跟随（不抢手势）；
 // - 用户没在滚时，sticky 或当前真实偏移贴底任一成立即视为贴底。
-
+//
 // 纯函数集中在这里：JVM 单测直接调用（无 Compose 依赖）；Compose 接线在
 // ChatScreen/GroupChatScreen 的 LaunchedEffect 里。
-// 用户滚动结束时更新贴底状态，程序化滚动不修改该状态。
+// 依据：Lead 2026-11-22 决策（Q55-04 残余②主路径回归）；-04。
 // =====================================================================================
 
 internal object StickyBottom {
@@ -2618,13 +3824,13 @@ internal fun tailOffsetForFollow(
 }
 
 // =====================================================================================
-// v0.5.4：流式正文的读屏播报判定
-
-// 与 ChatAutoScroll 使用相同的状态约束，
+// v0.5.4（F07）：流式正文的读屏播报判定
+//
+// 为什么放这里：与 ChatAutoScroll 同一套约束（本包写作用域只允许改 ChatScreen.kt），
 // 顶层 internal object 不引用 Compose，JVM 单测可直接调用；Compose 语义接线在
-// AssistantMessage 里；该 Compose 语义接线无法通过 JVM 单测验证。
-// 依据（流式文本必须关闭自动播报，结束后整段播报一次）；
-// （处置）。
+// AssistantMessage 里，无法在 JVM 单测里验证（无 Compose UI 测试，见交付说明）。
+// 依据：（流式文本必须关闭自动播报，结束后整段播报一次）；
+// 44（F07）；（F07 处置）。
 // =====================================================================================
 
 internal object ChatAnnounce {
@@ -2639,7 +3845,7 @@ internal object ChatAnnounce {
      *   加载更早消息时新进组合的旧正文可能被当成新内容再播报一遍。
      *
      * 已知未验证（无设备）：Compose 在已有节点上**新挂** liveRegion、以及消息节点首次进入
-     * 组合时 TalkBack 的实际播报时机与次数，属平台 / 读屏器行为，尚未在真机验证。
+     * 组合时 TalkBack 的实际播报时机与次数，属平台 / 读屏器行为，真机未验（见交付说明）。
      */
     fun shouldAnnounce(streaming: Boolean, isNewestMessage: Boolean): Boolean =
         isNewestMessage && !streaming

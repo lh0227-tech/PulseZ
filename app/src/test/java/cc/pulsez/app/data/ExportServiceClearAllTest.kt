@@ -46,19 +46,19 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 「清空所有数据」端到端测试。
+ * 「清空所有数据」端到端验收（v0.5.2 03 P1，`` §4.2 B/C/D、§4.6.4–4.6.6）。
  *
  * 覆盖：
  * - 4 个 DataStore（settings / importPrefs / groupLedger / usage）+ 3 个缓存目录 + DB + 附件目录
- * 在 `clearAll` 后全部归空，**且协议同意记录保留**（data class 相等）；
+ *   在 `clearAll` 后全部归空，**且协议同意记录保留**（data class 相等）；
  * - 失败分支：未安装 AttachmentStore → 先抛且 DB 未动；密钥回读残留 → `STORE_IO` 且
- * `hasChatKey=false`（不谎报可用）；目录「没删干净 / 读不了」两分支都抛 `STORE_IO`；
- * - 门禁：清空后真实入口（`VoiceInputGate` / `container.voiceAvailability`）不再谎报可用；
+ *   `hasChatKey=false`（不谎报可用）；目录「没删干净 / 读不了」两分支都抛 `STORE_IO`；
+ * - 门禁：清空后真实入口（`VoiceInputGate` / `container.voiceAvailability()`）不再谎报可用；
  * - 幂等：连清两次不崩。
  *
  * 环境：Robolectric，`@Config(application = Application::class)` 换掉 `PulsezApp`，避免它的后台
- * 凭据迁移/更新检查在测试期间改设置（ 测试同做法）。`clearAll` **直接调用**：它内部已经
- * `withContext(Dispatchers.IO)`（Room `clearAllTables` 有主线程断言），测试不要再外层包 IO。
+ * 凭据迁移/更新检查在测试期间改设置（W1 测试同做法）。`clearAll` **直接调用**：它内部已经
+ * `withContext(Dispatchers.IO)`（Room `clearAllTables()` 有主线程断言），测试不要再外层包 IO。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -189,6 +189,16 @@ class ExportServiceClearAllTest {
             )
             assertTrue("预置：附件表有行", container.database.attachmentDao().idsInUse().isNotEmpty())
 
+            // ⑤-b 剧本及 FTS4 检索虚表（verify clearAll wipes script_fts）
+            val clearedScript = container.scriptRepository.replaceScript(
+                threadId = thread.id,
+                title = "清空测试剧本",
+                sourceFileName = null,
+                sourceFormat = "PASTE",
+                sections = listOf(cc.pulsez.app.script.ScriptSectionDraft("序幕", "星象仪秘密。", false)),
+            )
+            assertTrue(container.scriptSearchStore.hasIndexForScript(clearedScript.id))
+
             // ⑥ 三个缓存目录里真放文件（端到端测试要先真造文件再断言目录空）。
             cacheDirs(context).forEach { dir ->
                 dir.mkdirs()
@@ -228,9 +238,10 @@ class ExportServiceClearAllTest {
             // ---- 群聊账本：全清 ----
             assertNull(container.groupLedger.load(thread.id))
 
-            // ---- DB：角色/会话/附件表都空 ----
+            // ---- DB：角色/会话/附件表/script_fts 都空 ----
             assertTrue("角色表要空", container.characters.list().isEmpty())
             assertNull("会话要空", container.database.threadDao().byId(thread.id))
+            assertFalse("script_fts 虚表要空", container.scriptSearchStore.hasIndexForScript(clearedScript.id))
             assertTrue(
                 "附件表要空（clearAllTables 物理清）",
                 container.database.attachmentDao().idsInUse().isEmpty(),
@@ -261,7 +272,7 @@ class ExportServiceClearAllTest {
             // ---- 同进程缩略图缓存：清空（⑨ evictAll）----
             assertEquals("缩略图内存缓存要清空", 0, ThumbnailCache.sizeBytes())
 
-            // ---- 门禁：不谎报可用----
+            // ---- 门禁：不谎报可用（§4.6.6）----
             val after = container.settings.flow.first()
             assertFalse("聊天密钥标记要清", after.hasChatKey)
             assertFalse("找旧事密钥标记要清", after.hasEmbedKey)
@@ -275,7 +286,7 @@ class ExportServiceClearAllTest {
                 VoiceInputGate.availability(after),
             )
             assertNotEquals(
-                "真实入口不得再报可用",
+                "真实入口（含 W1 绑定守卫）不得再报可用",
                 AsrAvailability.AVAILABLE,
                 container.voiceAvailability(),
             )
@@ -324,7 +335,7 @@ class ExportServiceClearAllTest {
     }
 
     // ------------------------------------------------------------------
-    // 3. deleteTree：唯一删除实现的三个分支
+    // 3. deleteTree：唯一删除实现的三个分支（§4.6.5）
     // ------------------------------------------------------------------
 
     @Test
@@ -338,7 +349,7 @@ class ExportServiceClearAllTest {
 
     @Test
     fun deleteTreeThrowsWhenDirectoryUnreadable() {
-        // 真机无法稳定造「读不了目录」，用 fake File 覆写 listFiles 返回 null 模拟 IO 失败。
+        // 真机无法稳定造「读不了目录」，用 fake File 覆写 listFiles() 返回 null 模拟 IO 失败。
         val fake = FakeCacheDir(children = null)
         val error = assertThrows(AttachmentException::class.java) {
             ExportService.deleteTree(fake, delete = { false })
@@ -348,7 +359,7 @@ class ExportServiceClearAllTest {
 
     @Test
     fun deleteTreeAcceptsAlreadyEmptyDirectory() {
-        // listFiles 返回空数组 = 目录已空（只是目录本身没删掉）→ 幂等成功，不抛。
+        // listFiles() 返回空数组 = 目录已空（只是目录本身没删掉）→ 幂等成功，不抛。
         val fake = FakeCacheDir(children = arrayOf())
         ExportService.deleteTree(fake, delete = { false })
     }
@@ -362,7 +373,7 @@ class ExportServiceClearAllTest {
     }
 
     // ------------------------------------------------------------------
-    // 4. 密钥残留：真删（正向）+ 回读仍在（失败可见，阻断 ）
+    // 4. 密钥残留：真删（正向）+ 回读仍在（失败可见，阻断 B3）
     // ------------------------------------------------------------------
 
     @Test
@@ -456,7 +467,7 @@ class ExportServiceClearAllTest {
         ImportCache.importDir(ctx.cacheDir),
     )
 
-    /** 清掉测试文件但不调用设备 Keystore；SecretStore.clear 的核验由独立假别名测试覆盖。 */
+    /** 清掉测试文件但不调用设备 Keystore；SecretStore.clear() 的核验由独立假别名测试覆盖。 */
     private fun clearSecretsWithoutAndroidKeyStore() {
         val file = File(context.filesDir, "secrets.bin")
         if (file.exists() && !file.delete() && file.exists()) {
@@ -466,9 +477,9 @@ class ExportServiceClearAllTest {
     }
 
     /**
- * 假的缓存目录：只覆写 `exists/listFiles`，用于覆盖「没删干净 / 读不了」两个分支
- * （真机无法稳定造权限失败）。
- */
+     * 假的缓存目录：只覆写 `exists()/listFiles()`，用于覆盖「没删干净 / 读不了」两个分支
+     * （真机无法稳定造权限失败，见 `` §4.6.5）。
+     */
     private class FakeCacheDir(
         private val children: Array<File>?,
     ) : File("fake-cache-dir") {

@@ -16,19 +16,16 @@ import kotlinx.serialization.json.contentOrNull
  * 不碰 ZIP、不碰数据库，只做四件事：
  * 1. 版本 / 索引 / 会话 DTO 解析与校验；
  * 2. 消息树线性化（只保留 `current_message_id` 回溯到根的链，断裂则退化为 id 升序）；
- * 3. fragment 与 status 映射（§4.3 表，逐行有单测）；
+ * 3. fragment 与 status 映射；
  * 4. 时间解析 + `(inserted_at, id)` 排序 + 严格递增钳制 + 未来时间整体拉回。
  *
- * 依据：
- * - `（格式、字段、fragment 与状态语义）
- * - `（DTO/Json 配置）、§4.3（映射表，语义不得改）
- * - ` （时间口径：严格递增 > 不晚于 now）
+ * 解析范围包括导出格式与字段、fragment / status 映射，以及时间校验与排序。
  *
  * 错误一律用 [DeepSeekParseException] 表达，由调用方按会话跳过并计数；不返回"看起来成功"的空结果。
  */
 object DeepSeekParser {
 
-    // ---- §4.3 映射表用到的常量 ----
+    // ---- 映射规则用到的常量 ----
 
     /** 文本 fragment：用户提问。 */
     private const val FRAGMENT_REQUEST = "REQUEST"
@@ -36,26 +33,27 @@ object DeepSeekParser {
     /** 文本 fragment：回答正文。 */
     private const val FRAGMENT_RESPONSE = "RESPONSE"
 
-    /** 附件 fragment：v0.4 不落图（§1.2）。*/
+    /** 附件 fragment：v0.4 不落图。 */
     private const val FRAGMENT_FILE = "FILE"
 
-    /** 模板提示（如「服务器繁忙」）：不是 TA 说的话，绝不能当正文（§4.3）。 */
+    /** 模板提示（如「服务器繁忙」）：不是 TA 说的话，绝不能当正文。 */
     private const val FRAGMENT_TEMPLATE_RESPONSE = "TEMPLATE_RESPONSE"
 
-    /** 静默丢弃的 fragment 类型：思考、界面提示、免责声明、部分读取（§4.3 首行）。 */
+    /** 静默丢弃的 fragment 类型：思考、界面提示、免责声明、部分读取。 */
     private val SILENT_FRAGMENTS = setOf("THINK", "TIP", "CONTENT_RISK", "PARTIAL_FILE_READ")
 
     /** 静默丢弃的工具片段前缀（`TOOL_SEARCH` / `TOOL_OPEN` / `TOOL_FIND` …）。 */
     private const val TOOL_FRAGMENT_PREFIX = "TOOL_"
 
-    /** 可保留的消息状态。*/
+    /** 可保留的消息状态。 */
     private val KEPT_STATUSES = setOf("FINISHED", "INCOMPLETE", "WIP")
 
-    /** 时间钳制步长：1 秒（§2 「+1s」）。*/
+    /** 时间钳制步长：1 秒。 */
     private const val CLAMP_STEP_MS = 1_000L
 
     private const val PREVIEW_USER_SNIPPET_CHARS = 280
     private const val PREVIEW_ASSISTANT_SNIPPET_CHARS = 160
+    private const val LONG_ASSISTANT_TURN_CHARS = 500
     private const val NOISE_MAX_TURNS = 2
     private const val NOISE_MAX_TOTAL_CHARS = 100
     private const val NOISE_MAX_CODE_RATIO = 0.45
@@ -66,7 +64,7 @@ object DeepSeekParser {
     /**
      * 解析 `manifest.json`，版本必须是 [ManifestVersion.SUPPORTED]（3）。
      *
-     * `export_format_version` 兼容数字 `3` 与字符串 `"3"`（§4.2）。
+ * `export_format_version` 兼容数字 `3` 与字符串 `"3"`。
      *
      * @throws DeepSeekParseException `MALFORMED_JSON`（不是合法 JSON）或
      *   `VERSION_UNSUPPORTED`（版本缺失 / 不是 3）。
@@ -95,7 +93,7 @@ object DeepSeekParser {
     /**
      * 解析 `chat_session_index.json`（顶层数组）。
      *
-     * 容错：坏行（不是对象 / 缺 id / 类型不对）逐行跳过，不整段失败（§4.2 验收）；
+ * 容错：坏行（不是对象 / 缺 id / 类型不对）逐行跳过，不整段失败；
      * 时间解析失败的行保留，对应字段为 null（索引只用于预检）。
      *
      * @throws DeepSeekParseException `MALFORMED_JSON`（不是合法 JSON 或顶层不是数组）。
@@ -132,7 +130,7 @@ object DeepSeekParser {
      * 解析一段会话文件，产出可直接落库的线性消息列表。
      *
      * @param expectedSessionId ZIP 内文件名（不含 `.json`）推出的会话 id；必须等于 `session.id`，
-     *   否则抛 `SESSION_ID_MISMATCH`。
+      *   否则抛 `SESSION_ID_MISMATCH`。
      * @param fallbackUpdatedAt 会话内时间戳都解析不出来时的兜底（通常取索引行的 `updated_at`）；
      *   仍无则抛 `BAD_TIMESTAMP`。
      * @param now 未来时间整体拉回的参照点（默认系统当前时间）。留参数是为了单测可固定。
@@ -148,7 +146,25 @@ object DeepSeekParser {
         now: Long = System.currentTimeMillis(),
     ): ParsedDeepSeekSession {
         val session = decodeOrThrow(text, DeepSeekSessionDto.serializer(), "会话文件")
+        return parseSessionDto(
+            session = session,
+            expectedSessionId = expectedSessionId,
+            fallbackUpdatedAt = fallbackUpdatedAt,
+            fallbackStartedAt = fallbackStartedAt,
+            now = now,
+        )
+    }
 
+    /**
+     * 共享单次反序列化解析逻辑（`parseSession` 与 `previewSession` 共用，消除双倍反序列化）。
+     */
+    private fun parseSessionDto(
+        session: DeepSeekSessionDto,
+        expectedSessionId: String,
+        fallbackUpdatedAt: Long? = null,
+        fallbackStartedAt: Long? = null,
+        now: Long = System.currentTimeMillis(),
+    ): ParsedDeepSeekSession {
         val actualId = session.id?.trim().orEmpty()
         if (actualId != expectedSessionId) {
             throw DeepSeekParseException(
@@ -160,7 +176,7 @@ object DeepSeekParser {
         // 会话时间（fallback = 调用方从 index 行传来的 updated_at）：
         // - inserted_at 缺失/非法：用 fallback，仍无则 BAD_TIMESTAMP；
         // - updated_at 存在：解析成功用它，解析失败用 fallback，仍无则 BAD_TIMESTAMP；
-        // - updated_at 缺失：优先 fallback，没有才用 inserted_at 兜底（§4.2）。
+        // - updated_at 缺失：优先 fallback，没有才用 inserted_at 兜底。
         val insertedAt = parseTimestamp(session.insertedAt)
             ?: fallbackUpdatedAt
             ?: throw DeepSeekParseException(
@@ -180,7 +196,7 @@ object DeepSeekParser {
 
         val issues = mutableListOf<Issue>()
         val linear = linearize(session.messages, session.currentMessageId, issues)
-        // §4.3「时间」行：选中链上的消息时间戳必须都能解析，否则整段会话跳过（BAD_TIMESTAMP）。
+        // 选中链上的消息时间戳必须都能解析，否则整段会话跳过（BAD_TIMESTAMP）。
         val atByMessageId = HashMap<Long, Long>(linear.size)
         for (message in linear) {
             atByMessageId[message.id] = parseTimestamp(message.message.insertedAt)
@@ -206,7 +222,7 @@ object DeepSeekParser {
             issues = issues,
             sourceStartedAt = parseTimestamp(session.insertedAt) ?: fallbackStartedAt,
             sourceMessageCount = session.messages.size,
-            // 依据189-191. Use raw source message times for retained candidates;
+            // 依据：,189-191. Use raw source message times for retained candidates;
             // buildTurns adjusts stored times, while session/index timestamps are not message dates.
             lastMessageAt = candidates.maxOfOrNull { it.at },
         )
@@ -235,30 +251,45 @@ object DeepSeekParser {
             )
         }
         val parseResult = runCatching {
-            parseSession(text, expectedSessionId, fallbackUpdatedAt, fallbackStartedAt)
+            parseSessionDto(dto, expectedSessionId, fallbackUpdatedAt, fallbackStartedAt)
         }
         val parsed = parseResult.getOrNull()
         val parseFailure = parseResult.exceptionOrNull()
         val actualId = dto.id?.trim()?.takeIf { it.isNotEmpty() } ?: expectedSessionId
         val turns = parsed?.turns.orEmpty()
-        val firstUserSnippet = turns
-            .firstOrNull { it.role == DeepSeekTurn.ROLE_USER }
-            ?.text
-            ?.trim()
-            ?.take(PREVIEW_USER_SNIPPET_CHARS)
-            .orEmpty()
-        val firstAssistantSnippet = turns
-            .firstOrNull { it.role == DeepSeekTurn.ROLE_ASSISTANT }
-            ?.text
-            ?.trim()
-            ?.take(PREVIEW_ASSISTANT_SNIPPET_CHARS)
-            .orEmpty()
-        val lastAssistantSnippet = turns
-            .lastOrNull { it.role == DeepSeekTurn.ROLE_ASSISTANT }
-            ?.text
-            ?.trim()
-            ?.take(PREVIEW_ASSISTANT_SNIPPET_CHARS)
-            .orEmpty()
+        var totalChars = 0
+        var assistantTurnCount = 0
+        var assistantChars = 0L
+        var longAssistantCount = 0
+        var firstUserSnippet = ""
+        var firstAssistantSnippet = ""
+        var lastAssistantSnippet = ""
+        for (turn in turns) {
+            val len = turn.text.length
+            totalChars += len
+            if (turn.role == DeepSeekTurn.ROLE_USER) {
+                if (firstUserSnippet.isEmpty()) {
+                    firstUserSnippet = turn.text.trim().take(PREVIEW_USER_SNIPPET_CHARS)
+                }
+            } else if (turn.role == DeepSeekTurn.ROLE_ASSISTANT) {
+                assistantTurnCount++
+                assistantChars += len
+                if (len >= LONG_ASSISTANT_TURN_CHARS) {
+                    longAssistantCount++
+                }
+                val trimmed = turn.text.trim().take(PREVIEW_ASSISTANT_SNIPPET_CHARS)
+                if (firstAssistantSnippet.isEmpty()) {
+                    firstAssistantSnippet = trimmed
+                }
+                lastAssistantSnippet = trimmed
+            }
+        }
+        val avgAssistantChars = if (assistantTurnCount > 0) (assistantChars / assistantTurnCount).toInt() else 0
+        val longAssistantTurnRatio = if (assistantTurnCount > 0) {
+            longAssistantCount.toFloat() / assistantTurnCount.toFloat()
+        } else {
+            0f
+        }
         return DeepSeekSessionPreview(
             entryName = "${ZipEntryNames.SESSION_DIR}$expectedSessionId.json",
             sourceSessionId = expectedSessionId,
@@ -276,13 +307,17 @@ object DeepSeekParser {
             firstUserSnippet = firstUserSnippet,
             firstAssistantSnippet = firstAssistantSnippet,
             lastAssistantSnippet = lastAssistantSnippet,
-            looksLikeToolNoise = isLikelyToolNoise(turns),
+            looksLikeToolNoise = isLikelyToolNoise(turns, totalChars),
+            totalChars = totalChars,
+            turnCount = turns.size,
+            assistantTurnCount = assistantTurnCount,
+            avgAssistantChars = avgAssistantChars,
+            longAssistantTurnRatio = longAssistantTurnRatio,
         )
     }
 
-    private fun isLikelyToolNoise(turns: List<DeepSeekTurn>): Boolean {
+    private fun isLikelyToolNoise(turns: List<DeepSeekTurn>, totalChars: Int): Boolean {
         if (turns.isEmpty()) return false
-        val totalChars = turns.sumOf { it.text.length }
         if (turns.size <= NOISE_MAX_TURNS && totalChars < NOISE_MAX_TOTAL_CHARS) return true
         if (totalChars == 0) return false
         val codeChars = turns.sumOf { turn ->
@@ -301,13 +336,13 @@ object DeepSeekParser {
     )
 
     /**
-     * 从 `current_message_id` 沿 `parent_id` 回溯到根，反转成时间序（§4.3「分支」行）。
+ * 从 `current_message_id` 沿 `parent_id` 回溯到根，反转成时间序。
      *
      * - `current_message_id` 缺失 → 从最大 id 回溯；
      * - `current_message_id` 有值但找不到 → 回落最大 id，记 [DeepSeekIssueCode.CURRENT_MESSAGE_NOT_FOUND]；
      * - `parent_id` 指向不存在的消息 / 成环 → **退化为全部消息按 id 升序**，
-     *   记 [DeepSeekIssueCode.BRANCH_BROKEN]，不崩（验收）；
-     * - 根不是 USER → 保留并记 [DeepSeekIssueCode.ROOT_NOT_USER]（§4.3）。
+ *   记 [DeepSeekIssueCode.BRANCH_BROKEN]，不崩；
+ * - 根不是 USER → 保留并记 [DeepSeekIssueCode.ROOT_NOT_USER]。
      */
     private fun linearize(
         messages: List<DeepSeekMessageDto>,
@@ -357,7 +392,7 @@ object DeepSeekParser {
         }
 
         if (brokenAt != null) {
-            // 回退：全部消息按 id 升序（§4.3「parent 链断裂时回退」）。
+        // 回退：全部消息按 id 升序。
             issues += Issue(DeepSeekIssueCode.BRANCH_BROKEN, brokenAt)
             return byId.values.sortedBy { it.id }
         }
@@ -370,7 +405,7 @@ object DeepSeekParser {
         return chain
     }
 
-    // ---- §4.3 映射表（逐行落地） ----
+    // ---- 映射规则 ----
 
     /** 映射后、尚未排序/钳制的候选消息。 */
     private class Candidate(
@@ -383,14 +418,14 @@ object DeepSeekParser {
     /**
      * 单条消息 → 一条 turn（或丢弃）。
      *
-     * 映射表（`语义不得改）：
+      * 映射表（语义不得改）：
      * - fragment `REQUEST`  → user 文本（`content`）
      * - fragment `RESPONSE` → assistant 文本（`content`）
      * - `THINK` / `TIP` / `CONTENT_RISK` / `TOOL_*` / `PARTIAL_FILE_READ` → 丢弃（静默）
      * - `TEMPLATE_RESPONSE` / 未知类型 → 丢弃 + issue（只记原因码）
      * - `FILE` → 丢弃 + issue（不落图）
      * - status ∈ {`FINISHED`,`INCOMPLETE`,`WIP`} → 保留（正文为空则丢）
-     * - status 其它 → 整条丢弃 + issue（**不写 FAILED**，§4.3）
+ * - status 其它 → 整条丢弃 + issue（**不写 FAILED**）
      *
      * 同一消息多个同方向文本 fragment 用 `\n` 连接；文本方向由 fragment 类型决定（与真实导出
      * "USER 消息带 REQUEST、ASSISTANT 消息带 RESPONSE" 一致），`role` 只在两种正文同时出现时兜底。
@@ -460,7 +495,7 @@ object DeepSeekParser {
     // ---- 时间 ----
 
     /**
-     * 时间排序与钳制：
+ * 时间排序与钳制：
      * 1. 按 `(inserted_at, id)` 升序；
      * 2. 严格递增钳制：`at <= prev` 时改为 `prev + 1000`；
      * 3. 最后一条不早于 `now` 时（含整段都在未来），整体平移回 now 之前：
@@ -491,7 +526,7 @@ object DeepSeekParser {
 
     /**
      * 时间戳解析：`Instant.parse` → 失败回退 `OffsetDateTime.parse` → 仍失败返回 null
-     * （§4.3「时间」行；会话/消息层据此决定 fallback 或 BAD_TIMESTAMP）。
+ * 会话/消息层据此决定 fallback 或 BAD_TIMESTAMP。
      */
     private fun parseTimestamp(raw: String?): Long? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null

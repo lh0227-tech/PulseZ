@@ -14,15 +14,15 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 /**
- * 回归：承载用户内容的共享客户端不跟随重定向。
+ * Q54-01 回归：承载用户内容的共享客户端不跟随重定向。
  *
  * 背景：OkHttp 默认 `followRedirects = true`；307/308 会**保留原 method 与请求体**再发一次，
  * 跨 origin 时只摘掉 `Authorization`（OkHttp 的 `RetryAndFollowUpInterceptor` 行为，
- * 见 证据 的 dexdump 反编译片段）。用户内容（聊天正文/图片/检索片段/录音）
- * 因此可能被发到用户没有配置过的地址。修法：`HttpFactory.create` 关闭重定向，
+ * 见 v0.5.4 证据 E08 的 dexdump 反编译片段）。用户内容（聊天正文/图片/检索片段/录音）
+ * 因此可能被发到用户没有配置过的地址。修法：`HttpFactory.create()` 关闭重定向，
  * 3xx 原样返回，由各客户端既有的 `isSuccessful` 检查变成可见失败。
  *
- * :81–85、:34。
+ * 依据：``:81–85、``:34。
  */
 class HttpFactoryRedirectTest {
 
@@ -67,7 +67,7 @@ class HttpFactoryRedirectTest {
 
     @Test
     fun `llm streaming client view keeps redirects disabled`() {
-        // LlmClient 用 `http.newBuilder` 造流式视图（LlmClient.kt:68–71），
+        // LlmClient 用 `http.newBuilder()` 造流式视图（LlmClient.kt:68–71），
         // OkHttp 的 newBuilder 会复制原客户端的设置；这里既核对标志，也真发一次请求。
         val streamingClient: OkHttpClient = HttpFactory.create()
             .newBuilder()
@@ -82,9 +82,9 @@ class HttpFactoryRedirectTest {
     }
 
     /**
- * 第一台返回 [code] + `Location` 指向第二台；发一个带正文的 POST。
- * 期望：第一台收到请求；第二台 0 个请求；客户端把 [code] 原样返回，不跟随。
- */
+     * 第一台返回 [code] + `Location` 指向第二台；发一个带正文的 POST。
+     * 期望：第一台收到请求；第二台 0 个请求；客户端把 [code] 原样返回，不跟随。
+     */
     private fun assertNotForwarded(client: OkHttpClient, code: Int) {
         val redirectedTo = unconfiguredServer.url("/v1/chat/completions").toString()
         configuredServer.enqueue(
@@ -96,7 +96,7 @@ class HttpFactoryRedirectTest {
         val body = """{"messages":[{"role":"user","content":"这是一段不该发给未配置地址的聊天正文"}]}"""
         val request = Request.Builder()
             .url(configuredServer.url("/v1/chat/completions"))
-            .header("Authorization", "Bearer sk-redirect-test")
+            .header("Authorization", "Bearer FAKE_TEST_REDIRECT_AUTH_SENTINEL")
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()
 
@@ -111,7 +111,7 @@ class HttpFactoryRedirectTest {
         val recorded = configuredServer.takeRequest()
         assertEquals("POST", recorded.method)
         assertEquals("/v1/chat/completions", recorded.path)
-        assertEquals("Bearer sk-redirect-test", recorded.getHeader("Authorization"))
+        assertEquals("Bearer FAKE_TEST_REDIRECT_AUTH_SENTINEL", recorded.getHeader("Authorization"))
         assertEquals("正文只应到达用户配置的服务商", body, recorded.body.readUtf8())
     }
 }

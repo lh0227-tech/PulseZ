@@ -20,7 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 聊天页「查看更早」的游标分页（ ⑤）。
+ * 聊天页「查看更早」的游标分页（v0.4 D7⑤，WP7）。
  *
  * 锁三条不变量（Robolectric 内存 Room，纯离线）：
  * 1. 首屏 `tail(80)` + 前插 `tailBefore(60)` **不重不漏**、整体时间正序；

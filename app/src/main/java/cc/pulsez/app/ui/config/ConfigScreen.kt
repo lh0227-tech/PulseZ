@@ -41,7 +41,7 @@ import cc.pulsez.app.ui.components.PulsezPrimaryButton
 internal data class Example(val name: String, val baseUrl: String, val model: String)
 
 /**
- * 聊天示例表（v0.5.1 送检前只留 4 个：DeepSeek / 硅基流动 / 阿里百炼 / 智谱）。
+ * 聊天示例表（4 个：DeepSeek / 硅基流动 / 阿里百炼 / 智谱）。
  *
  * 不再内置「本地 Ollama」示例：手机连电脑上的 Ollama 只能填明文 http 局域网地址，而系统与
  * `res/xml/network_security_config.xml` 都不放行，点了「测一下」必然失败（原因与措辞见
@@ -60,13 +60,13 @@ internal val chatExamples = listOf(
  * 三问：这是什么、要不要用、不用会怎样。
  * 本页只解释聊天服务商：不出现任何「找旧事」字段 / 示例 / 按钮 / 说明。
  * 禁用词：不出现 token / 上下文 / 窗口 / 向量 / embedding / 记忆检索 /
- * 关键词；"模型"按 v0.5.0 补充只允许出现在配置页（这里就是配置页）。
+ * 关键词；"模型"按 .5.0 补充只允许出现在配置页（这里就是配置页）。
  *
  * 收口成常量的原因同 [EmbedConfigCopy]：纯 JVM 测试能逐字断言 + 扫禁用词，并能断言
  * 「聊天页文案里没有找旧事」这一分离约束（Compose 字面量没法反射收集）。
  */
 internal object ChatConfigCopy {
-    /** 页面标题（沿用 定稿，和设置行「聊天」对得上）。*/
+    /** 页面标题（沿用  定稿，和设置行「聊天」对得上）。 */
     const val TITLE = "连接你的 AI"
 
     /** 第一段：说清三格要自己填、不预设服务商。 */
@@ -76,7 +76,7 @@ internal object ChatConfigCopy {
     const val KEY_NOTE =
         "只存在你的手机里。除了你自己填的这个服务商，不会发给任何人。换了服务商要重填这一家的密钥。"
 
-    /** 保存成功（v0.5.2：只有三步协议 + 回读校验通过才可能看到）。*/
+    /** 保存成功（v0.5.2：只有三步协议 + 回读校验通过才可能看到）。 */
     const val SAVE_SUCCESS = "存好了。"
 
     /** 示例区说明：只是例子，不是推荐。 */
@@ -85,11 +85,11 @@ internal object ChatConfigCopy {
     /** 聊天测试按钮。 */
     const val TEST = "测一下"
 
-    /** 聊天测试进行中的按钮文案（省略号用 `……`）。*/
+    /** 聊天测试进行中的按钮文案（省略号用 `……`）。 */
     const val TESTING = "正在测……"
 
     /**
-     * 聊天测试成功文案（定稿）。
+     * 聊天测试成功文案（ 定稿）。
      *
      * 由本页常量统一给出，不透传探测层的原始结论：探测层的成功附注（"这家找旧事没那么准"）
      * 属于另一个页面（用户指令 2026-11-21 彻底分开），不能出现在聊天页；聊天测试现在也
@@ -120,7 +120,7 @@ internal object ChatConfigCopy {
         SAVE,
         SAVE_SUCCESS,
         DEEPSEEK_ONLY_HINT,
-        // 本地 Ollama 为什么不给示例（v0.5.1 送检前修正；不再写 OLLAMA_HOST 那套走不通的说明）。
+ // 本地 Ollama 为什么不给示例：不引导填写 OLLAMA_HOST。
         OllamaCopy.NOT_BUILT_IN,
     )
 }
@@ -130,7 +130,7 @@ internal object ChatConfigCopy {
  *
  * 铁律：不预设任何服务商、任何模型。示例点一下只是填进输入框，不是推荐。
  *
- * 拆分说明：
+ * 拆分说明（依据：用户指令 2026-11-21 /  §4）：
  * - 原来这里还有一块「找旧事（另配一个服务）」折叠区，用户反馈和聊天设置混在一起很容易填错；
  * - 现在找旧事有独立页面 [FindOldThingsConfigScreen] 和独立路由（`Route.FindOldThings`）；
  * - 本页**不得出现**任何找旧事字段 / 示例 / 按钮 / 说明（`ConfigEmbeddingTest` 在常量层回归）。
@@ -308,7 +308,7 @@ fun ConfigScreen(
                 }
             }
 
-            // 本地 Ollama 为什么不在示例里（v0.5.1 送检前修正）：旧说明教用户把电脑放开监听、
+ // 本地 Ollama 为什么不在示例里：手机端连接电脑上的服务需要额外配置，
             // 手机填局域网 IP，但明文 http 被系统与 network_security_config 拦下，做不通；
             // 改成一句如实说明 + https 反向代理的出路。
             Spacer(Modifier.height(8.dp))
@@ -343,7 +343,7 @@ fun ConfigScreen(
             }
 
             // 思考 / 搜索是 DeepSeek 私有能力：其它服务商不显示胶囊，这里说明一句原因，
-            // 避免用户以为开关丢了。依据 把它归到聊天设置页。
+            // 避免用户以为开关丢了。依据：用户指令 2026-11-21 把它归到聊天设置页。
             if (!deepSeekProvider) {
                 Spacer(Modifier.height(16.dp))
                 Text(

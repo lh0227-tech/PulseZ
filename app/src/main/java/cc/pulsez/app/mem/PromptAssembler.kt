@@ -21,7 +21,22 @@ import kotlin.math.pow
  * @property creativeMode 是否开启创作模式（v0.4 WP9a）
  * @property isDeepSeek 是否 DeepSeek 官方端点（仅 DeepSeek 端点允许插入 `latest_reminder`）
  * @property currentLatestReminder 当轮 `latest_reminder` 文本（`YYYY-MM-DD,星期X,,App,中文`）
+ * @property scriptContext 单聊专属剧本上下文（v0.7.0；null 表示未激活剧本）
  */
+data class ScriptPromptContext(
+    val outlineText: String?,
+    val currentSceneTitle: String?,
+    val currentSceneOrdinal: Int,
+    val totalScenes: Int,
+    val previousSceneOverlap: String?,
+    val currentSceneText: String,
+    val allowAutoAdvanceTag: Boolean,
+    val retrievalMode: String = "SCENE",
+    val aiRoleMode: String = "KEEP_SELF",
+    val aiRoleName: String? = null,
+    val userRoleName: String? = null,
+)
+
 data class AssembleInput(
     val personaLayer: String,
     val styleSamples: List<MemMessage> = emptyList(),
@@ -36,6 +51,7 @@ data class AssembleInput(
     val creativeMode: Boolean = false,
     val isDeepSeek: Boolean = false,
     val currentLatestReminder: String? = null,
+    val scriptContext: ScriptPromptContext? = null,
 )
 
 /**
@@ -240,8 +256,8 @@ object PromptAssembler {
      * 尾锚（03 §4.1 双锚：④ 里的精简版，约 150–200 token）。
      *
      * 内容：身份提醒、回复长度要求、关系阶段 / 称谓、最多三条最硬边界。
-     * v0.4 用"删冗余、同体量替换"补了三条边界：不独占、不制造亏欠、用户拒绝即换话题
-     * （依据 原则 11 与 §2.3"拒绝即停"；净增 ≤0：字符 73→71、token 45→45）。
+     * v0.4 WP6a 用"删冗余、同体量替换"补了三条边界：不独占、不制造亏欠、用户拒绝即换话题
+     * （依据  原则 11 与 §2.3"拒绝即停"；净增 ≤0：字符 73→71、token 45→45）。
      * 超过 [TAIL_ANCHOR_MAX_TOKENS] 时从尾部截断（先保住身份与长度约束）。
      *
      * @param persona 人设层正文（仅用于判断是否需要"以上面人设为准"提醒）
@@ -314,9 +330,9 @@ object PromptAssembler {
         return total
     }
 
-
+    // -----------------------------------------------------------------------
     // 内部实现
-
+    // -----------------------------------------------------------------------
 
     private fun buildFirstLayer(input: AssembleInput): String {
         val builder = StringBuilder()
@@ -339,7 +355,62 @@ object PromptAssembler {
         if (builder.isEmpty()) {
             builder.append("【人设】\n保持角色身份与说话方式。")
         }
+        val script = input.scriptContext
+        if (script != null) {
+            val prefixTrimmed = builder.toString().trimEnd()
+            builder.setLength(0)
+            builder.append(prefixTrimmed)
+                .append("\n\n")
+                .append(buildScriptRoleRuleLayer(script))
+        }
+        val outline = script?.outlineText?.trim()?.takeIf { it.isNotEmpty() }
+        if (outline != null) {
+            val prefixTrimmed = builder.toString().trimEnd()
+            builder.setLength(0)
+            builder.append(prefixTrimmed)
+                .append("\n\n")
+                .append("【剧本总纲】以下为本次故事的长期设定与背景，请全程遵守：\n")
+                .append(outline)
+        }
         return builder.toString().trim()
+    }
+
+    /**
+     * ① 层静态【剧本演出规则】（不含动态轮次/时间/进度字段，同一配置跨轮稳定）。
+     */
+    private fun buildScriptRoleRuleLayer(script: ScriptPromptContext): String = buildString {
+        appendLine("【剧本演出规则】")
+        val cleanAiRole = script.aiRoleName?.trim()?.takeIf { it.isNotEmpty() }
+        when (script.aiRoleMode) {
+            "PLAY_CHARACTER" -> {
+                if (cleanAiRole != null) {
+                    appendLine("- TA 的身份：在本次剧本中，专职扮演书中的角色「$cleanAiRole」，严格贴合该角色的性格、立场与说话方式演绎。")
+                } else {
+                    appendLine("- TA 的身份：在本次剧本中，按剧本核心角色进入故事，保持性格、立场与说话方式连贯。")
+                }
+            }
+            "DIRECTOR" -> {
+                appendLine("- TA 的身份：担任本剧的导演与群像演绎者，负责统筹并演绎除用户之外的所有出场角色、旁白与场景推进。")
+            }
+            else -> {
+                appendLine("- TA 的身份：保持 TA 原来的人设与说话方式（即【人设】中的自己）进入故事，不丢掉原本的性格与对用户的态度。")
+            }
+        }
+        val cleanUserRole = script.userRoleName?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanUserRole != null) {
+            appendLine("- 用户的身份：用户扮演「$cleanUserRole」，请按这一身份与关系定位和用户互动。")
+        } else {
+            appendLine("- 用户的身份：用户以自己本人进入故事，请自然接住用户的言行与选择。")
+        }
+        if (script.retrievalMode == "LIBRARY") {
+            appendLine("- 使用方式：当前为资料库模式，可结合全书已找到的设定与章节自由互动，不强制按幕推进。")
+        }
+        appendLine("- 优先级铁律：实际已经演出来的对话和记忆，优先级高于原著剧本正文；人物生死、立场或关系因实际互动发生改变时，一律以实际演出进展为准。")
+        append("- 互动红线：严禁替用户代打、替用户决定行动或抢台词。")
+        if (script.aiRoleMode == "DIRECTOR") {
+            append('\n')
+            append("- 多角色导演规则：多角色同场时须标明说话人、保持各自性格与立场；单回合聚焦当前在场核心 2~4 人推进互动，避免混乱。")
+        }
     }
 
     private fun buildChronicleLayer(chronicle: String): String {
@@ -347,14 +418,48 @@ object PromptAssembler {
         return header + TokenEstimator.truncateToTokens(chronicle, SUMMARY_BUDGET_TOKENS)
     }
 
+    private fun buildScriptSceneLayer(script: ScriptPromptContext): String = buildString {
+        appendLine("【当前正在演的这一幕】")
+        append("当前阶段：第 ").append(script.currentSceneOrdinal).append(" / ").append(script.totalScenes).append(" 幕")
+        val title = script.currentSceneTitle?.trim()?.takeIf { it.isNotEmpty() }
+        if (title != null) {
+            append(" · ").append(title)
+        }
+        append('\n')
+        val overlap = script.previousSceneOverlap?.trim()?.takeIf { it.isNotEmpty() }
+        if (overlap != null) {
+            appendLine("【上一幕衔接】")
+            appendLine(overlap)
+        }
+        appendLine("【本幕剧情】")
+        append(script.currentSceneText.trim())
+    }
+
+    private fun buildScriptAutoAdvanceRule(): String =
+        "【幕间推进规则】\n" +
+            "当且仅当当前这一幕的核心冲突、剧情节点或当前阶段对话已经自然演完，适合进入下一幕时，" +
+            "请在回复所有正文的最后另起一行，单独输出：[[pz:next_scene]]\n" +
+            "要求：\n" +
+            "1. 若当前这一幕尚未演完、仍有未竟互动或处于情绪高潮中，绝对不要输出该标记；\n" +
+            "2. 标记必须放在整条回复的最末尾，不要加引号、代码块或任何解释文字。"
+
     private fun buildPreHistoryContext(input: AssembleInput): String? {
         val chronicle = input.chronicle?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { buildChronicleLayer(it) }
         val memory = input.memory?.takeUnless { it.isEmpty() }
             ?.let { renderMemory(it, MEMORY_RENDER_TOKENS) }
             ?.takeIf { it.isNotEmpty() }
-        if (chronicle == null && memory == null) return null
-        return listOfNotNull(chronicle, memory).joinToString("\n\n")
+        val scriptScene = input.scriptContext
+            ?.takeIf { it.retrievalMode != "LIBRARY" }
+            ?.let { buildScriptSceneLayer(it) }
+        val autoAdvanceRule = if (input.scriptContext?.allowAutoAdvanceTag == true) {
+            buildScriptAutoAdvanceRule()
+        } else {
+            null
+        }
+        val parts = listOfNotNull(chronicle, memory, scriptScene, autoAdvanceRule)
+        if (parts.isEmpty()) return null
+        return parts.joinToString("\n\n")
     }
 
     private fun buildRecallLayer(input: AssembleInput): String? {

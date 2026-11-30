@@ -8,13 +8,13 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * 录音参数/时长换算/临时文件清理（ 语音基建）。
+ * 录音参数/时长换算/临时文件清理（v0.5.1 语音基建）。
  *
  * 这里只测纯函数与文件 IO：真正的 `AudioRecord` 录音必须真机/模拟器验证，
- * 离线单测跑不了（见的「未真机」项）。
+ * 离线单测跑不了（见交付报告的「未真机」项）。
  *
- * （16-bit PCM WAV、≤ 8 MiB、≤ 120 s）、（16000/MONO/PCM16）、
- *（自限 60 秒）。
+ * 依据：（16-bit PCM WAV、≤ 8 MiB、≤ 120 s）、（16000/MONO/PCM16）、
+ * （自限 60 秒）。
  */
 class VoiceRecorderLimitsTest {
 

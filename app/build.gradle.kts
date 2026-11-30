@@ -24,8 +24,8 @@ android {
         applicationId = "cc.pulsez.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 25
-        versionName = "0.6.10"
+        versionCode = 30
+        versionName = "0.9.0"
     }
 
     androidResources {
@@ -99,9 +99,10 @@ ksp {
 }
 
 dependencies {
+    implementation(project(":cardpack-core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
-    // v0.5 识图：EXIF 方向（官方推荐的 AndroidX 版，替代平台 ExifInterface）。
+    // v0.5 C13 识图：EXIF 方向（官方推荐的 AndroidX 版，替代平台 ExifInterface）。
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

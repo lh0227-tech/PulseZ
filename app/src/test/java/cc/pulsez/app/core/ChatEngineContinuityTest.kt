@@ -7,17 +7,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 回归：DeepSeek 旧聊天导入之后要"接着聊"，索引块要能参与删除传播。
+ * v0.4 WP3b 回归：DeepSeek 旧聊天导入之后要"接着聊"，索引块要能参与删除传播。
  *
  * 三件事：
  * 1. 没有导入往事（thread 里没有 `batonReason=IMPORT` 的段）时，① 层**不能**出现「接着聊」句；
  * 2. 有导入往事时，该句追加在原有 ① 层**末尾**（稳定前缀不被破坏），角色名/人设一个不少；
  * 3. `chunkMessageIds` 把一轮的两条消息 id 拼成 `ChunkDao.invalidateByMessage`
- * （`LIKE '%id%'`）能匹配到的格式。
+ *    （`LIKE '%id%'`）能匹配到的格式。
  *
  * **纯 JVM**：不启动 Robolectric / AppContainer。`CharacterEntity` 是普通 data class
  * （Room 注解只在编译期给 KSP 用，不改运行时语义），`buildPersonaLayer` / `chunkMessageIds`
- * 都是 companion 纯函数、不碰 Android。
+ * 都是 companion 纯函数、不碰 Android（、§9）。
  */
 class ChatEngineContinuityTest {
 
@@ -92,7 +92,7 @@ class ChatEngineContinuityTest {
     @Test
     fun chunkMessageIdsIsMatchableByInvalidateByMessageLikeQuery() {
         // 仓库侧 `invalidateByMessage` 用 LIKE '%' || id || '%' 匹配，逐条包含即可命中；
-        // 这里用 UUID 形态断言（真实 id 由 Ids.new 生成），避免只测玩具值。
+        // 这里用 UUID 形态断言（真实 id 由 Ids.new() 生成），避免只测玩具值。
         val userId = "3f2b9d8e-1c4a-4e77-9a10-5d6e7f801234"
         val assistantId = "9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
         val ids = ChatEngine.chunkMessageIds(userId, assistantId)
@@ -106,8 +106,8 @@ class ChatEngineContinuityTest {
 
     @Test
     fun importReasonConstantMatchesImporterContract() {
-        // 导入落库时段的 `batonReason` 写 IMPORT；这里只读这一个常量判断"有导入往事"，
-        // 两边取值必须一致。
+        // WP3 导入落库时段的 `batonReason` 写 IMPORT；这里只读这一个常量判断"有导入往事"，
+// 两边取值必须一致。
         assertEquals("IMPORT", ChatEngine.IMPORT_REASON)
     }
 }

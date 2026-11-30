@@ -7,7 +7,7 @@ import java.io.IOException
 import java.io.InputStream
 
 /**
- * 附件相关的可读错误码（错误不吞，调用方按码换人话）。
+ * 附件相关的可读错误码（：错误不吞，调用方按码换人话）。
  *
  * 与 `ZipErrorCodes`（`importer/deepseek/DeepSeekZip.kt`）同一风格：异常带稳定 code，
  * UI/日志层按 code 出文案，不把原始路径/正文透给用户。
@@ -35,7 +35,6 @@ object AttachmentErrorCodes {
 /**
  * 附件层可读异常：**不吞错**，仓储/UI 按 [code] 决定提示与重试。
  *
- * 依据：` 「错误映射要可测」。
  */
 class AttachmentException(
     val code: String,
@@ -44,8 +43,7 @@ class AttachmentException(
 ) : Exception(if (detail.isNullOrBlank()) code else "$code: $detail", cause)
 
 /**
- * 本地附件文件仓库：唯一负责 `filesDir/attachments/` 的读写与清理
- * （v0.5.0 附件基础设施，`清空/启动清理见 ` 隐私承诺）。
+ * 本地附件文件仓库：唯一负责 `filesDir/attachments/` 的读写与清理。
  *
  * 目录与命名：
  * - 根目录 `filesDir/attachments/`（app 私有，`allowBackup=false`，不进系统备份）；
@@ -76,8 +74,6 @@ class AttachmentStore(filesDir: File) {
      * 拒绝绝对路径、`..`、URL scheme，并校验 canonical 路径仍在 **`filesDir/attachments/`** 内
      * （纵深防御：localPath 目前只由 [save] 生成、属 DB 内部数据，但仍不透给 filesDir 其它子目录）——
      * 即便 DB/调用方传进脏数据，也拿不到附件目录以外的文件。
-     *
-     * 依据：` 建议 5。
      *
      * @throws AttachmentException `INVALID_ARGUMENT`（非法路径）
      */
@@ -140,7 +136,7 @@ class AttachmentStore(filesDir: File) {
      * - [id] 只允许字母/数字/`_`/`-`（防路径穿越；`Ids.new()` 的 UUID 天然满足）；
      * - [ext] 只允许小写字母/数字（由 mime 推导，不接受用户输入）。
      *
-     * @param maxBytes 单文件上限，必须 > 0（缺省 10MB，`「单图 ≤10MB」）
+     * @param maxBytes 单文件上限，必须 > 0（默认 10MB）
      * @throws AttachmentException `INVALID_ARGUMENT` / `TOO_LARGE` / `STORE_IO`
      */
     fun save(
@@ -245,18 +241,18 @@ class AttachmentStore(filesDir: File) {
      * 用于：启动时对账（`PulsezApp`，DB 里 `deletedAt IS NULL` 的 id 是 keep 集合）与
      * 仓储层 `cleanupOrphans`。文件名的 id 部分按 `<id>[.ext]` 反推（id 本身不含 `.`）。
      *
-     * 注意（v0.5.0 `）：keep 集合是**活行**，所以 DRAFT/FAILED 活行
+     * keep 集合是**活行**，所以 DRAFT/FAILED 活行
      * 对应的文件在这里永远不算孤儿；陈旧草稿/失败态由 `AttachmentRepository.sweepStaleDrafts`
      * 先按 TTL 软删（并从活行集合里移除），本方法才能回收它们的文件。
      *
      * best-effort：单个文件删不掉不抛（下次启动再试），避免启动清理把 App 弄崩。
      *
-     * **并发兜底（v0.5.0 决策 `）**：跳过最近
+     * **并发兜底**：跳过最近
      * [CLEANUP_RECENT_GUARD_MS]（10 分钟）内修改过的文件（含 `.part`）。
      * 写入时序是「先落盘、后写 DB」（`AttachmentRepository.createDraft`），若启动清理恰好与
      * 保存并发，刚写入、DB 行尚未提交的文件（或正在写的 `.part`）会被当成孤儿删掉；
      * 10 分钟窗口保证"正在保存/刚保存完"的文件一定不会被这次清理误删，
-     * 真正崩溃残留的垃圾留到下次启动再回收。 path 收紧语义不受影响。
+      * 真正崩溃残留的文件留到下次启动再回收；这不会改变路径校验规则。
      *
      * @param keepIds 仍在使用的附件 id（`AttachmentDao.idsInUse()`）
      * @param now 判定"最近修改"的当前时间（毫秒；测试可注入）
@@ -311,18 +307,17 @@ class AttachmentStore(filesDir: File) {
         /** `filesDir` 下的附件目录名。 */
         const val DIR_NAME = "attachments"
 
-        /** 单附件上限 10MB（`「单图 ≤10MB」）。*/
+        /** 单附件上限 10MB。 */
         const val DEFAULT_MAX_BYTES: Long = 10L * 1024 * 1024
 
         /** 拷贝块 64 KiB（与 `ImportCache` 同口径）。 */
         private const val COPY_CHUNK = 64 * 1024
 
         /**
-         * 孤儿清理的"近期文件保护窗口"：10 分钟（v0.5.0 决策）。
+         * 孤儿清理的"近期文件保护窗口"：10 分钟。
          *
          * 写入是"先落盘、后写 DB"，启动清理与保存并发时，刚写的文件/`.part` 可能 DB 里还没有行。
          * 10 分钟远大于一次图片压缩+落盘+写库的耗时，足够避开竞态；残留垃圾下次启动再清。
-         * 依据：` 。
          */
         const val CLEANUP_RECENT_GUARD_MS: Long = 10 * 60 * 1000L
 
@@ -334,10 +329,8 @@ class AttachmentStore(filesDir: File) {
         /**
          * 进程级实例（`PulsezApp.onCreate` 安装）。
          *
-         * 为什么需要：`ExportService.clearAll(container)` 的签名只拿得到 [cc.pulsez.app.AppContainer]，
-         * 而 `AppContainer` 不暴露 Context/filesDir（本写作用域不含 `AppContainer.kt`，
-         * 不越界改它）。所以由 `PulsezApp` 在进程启动时把「按 `filesDir` 建好的实例」装到这里，
-         * `ExportService` 清空时取用；测试里显式 [install] 自己临时目录的实例。
+         * `ExportService.clearAll(container)` 需要访问附件目录，而 `AppContainer` 不暴露 `filesDir`。
+         * `PulsezApp` 在进程启动时安装按 `filesDir` 创建的实例，清空流程和测试再从这里取用。
          */
         @Volatile
         private var processStore: AttachmentStore? = null
@@ -355,7 +348,7 @@ class AttachmentStore(filesDir: File) {
          *
          * 为什么需要：进程级单例在 JVM 内跨测试存活，测试装了临时目录的实例后若不复原，同一
          * sandbox 的后续测试可能拿到指向已删除临时目录的 store（生产无影响，纯测试卫生）。
-         * **生产代码不得调用**。依据：` 建议 6。
+         * **生产代码不得调用**。
          */
         fun resetForTest() {
             processStore = null

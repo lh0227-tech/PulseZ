@@ -432,9 +432,9 @@ data class MemoryTable(
     }
 }
 
-
+// ---------------------------------------------------------------------------
 // 共享字符工具（TokenEstimator / BigramIndex 共用）
-
+// ---------------------------------------------------------------------------
 
 /** 判断一个 code point 是否属于 CJK 区（含中文标点、全角字符、扩展 A/兼容区）。 */
 internal fun isCjkCodePoint(codePoint: Int): Boolean = when (codePoint) {

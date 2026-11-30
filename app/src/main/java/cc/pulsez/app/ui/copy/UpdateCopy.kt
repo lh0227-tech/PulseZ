@@ -4,16 +4,15 @@ import cc.pulsez.app.update.UpdateConfig
 import cc.pulsez.app.update.UpdateUiState
 
 /**
- * 「检查更新」用户可见文案（v0.5.1只检查 + 非阻断提示 + 跳浏览器下载）。
+ * 「检查更新」用户可见文案（v0.5.1，D1-A：只检查 + 非阻断提示 + 跳浏览器下载）。
  *
- * 依据：
- * - （设置页顶部一行：状态与文案草案）、§4.5（对话框文案草案）、
- *   §4.6（手动检查失败一句「这次没连上发布页，过一会儿再试。」）；
+ * 文案要求：
+ * - 设置页顶部显示更新状态；对话框说明发现的新版本；手动检查失败时提示稍后重试。
  * - 说事实 + 下一步；不出现 token / 上下文 / 窗口 / 向量 / 缓存等禁用词；
  *   不承诺不存在的功能——本轮**不承诺 App 内下载/安装**，只说「用浏览器打开下载页」；
  * - 三问齐全（这是什么 / 要不要用 / 不用会怎样），角色代词只用 TA，按钮 ≤20 字。
  *
- * v0.5.2 13——新增「已跳过」状态文案与
+ * v0.5.2 W5：07/13（-A/§2-C）——新增「已跳过」状态文案与
  * 「浏览器打不开 → 复制下载地址」的可执行出路；剪贴板标签也收口在本文件（Android 13+
  * 系统「已复制」浮层会把它显示给用户，属用户可见文案）。
  *
@@ -38,7 +37,6 @@ internal object UpdateCopy {
     /**
      * 有新版但用户点过「稍后」的值（跟在当前版本后面；版本事实仍然可见）。
      *
-
      */
     const val IGNORED_VALUE = "已跳过"
 
@@ -49,11 +47,11 @@ internal object UpdateCopy {
     /** 手动检查失败的值（跟在当前版本后面；具体一句在 [MANUAL_FAILED]）。 */
     const val FAILED_VALUE = "没连上"
 
-    /** 有新版时的值：明确说出新版本号（线框「0.5.0 · 有新版本 0.5.1」）。*/
+    /** 有新版时的值：明确说出新版本号（ 线框「0.5.0 · 有新版本 0.5.1」）。 */
     fun availableValue(versionName: String): String = "有新版本 $versionName"
 
     /**
-     * 手动检查失败的一句人话（逐字）。
+     * 手动检查失败的一句人话（ 逐字）。
      *
      * 与 `UpdateConfig.MANUAL_FAILED_MESSAGE` 是**同一个常量**：状态里的 message 与 UI 显示
      * 只有一份字面量，改文案只改 `UpdateConfig` 一处。
@@ -79,7 +77,7 @@ internal object UpdateCopy {
      * 行的右侧值：**当前版本始终可见**，状态跟在后面。
      *
      * 这样无论处于哪个状态，用户都能回答「我现在装的是哪一版」；有新版时同一个值里就说清
-     * 「有新版本 X」（线框）。
+     * 「有新版本 X」（ 线框）。
      */
     fun rowValue(state: UpdateUiState, installedVersionName: String): String = when (state) {
         UpdateUiState.Idle -> installedVersionName
@@ -103,7 +101,7 @@ internal object UpdateCopy {
 
     /**
      * 检查中不可点（避免重复请求）；其余状态都可点：Idle/UpToDate/失败 = 重新检查，
-     * 有新版 = 开对话框，已跳过 = 手动再查一次（不新增第三个入口 已定不做）。
+     * 有新版 = 开对话框，已跳过 = 手动再查一次（不新增第三个入口， 已定不做）。
      */
     fun rowClickable(state: UpdateUiState): Boolean = state !is UpdateUiState.Checking
 
@@ -111,13 +109,13 @@ internal object UpdateCopy {
      * 有新版本时行尾一个 8dp 圆点（无数字、不制造待办压力）。
      *
      * [UpdateUiState.Ignored] **不显示**圆点：用户已经选了「稍后」，圆点会变成催更压力
-     * 此提示文案保持简短。
+     * （Lead 已定，-2）。
      */
     fun rowHasBadge(state: UpdateUiState): Boolean = state is UpdateUiState.Available
 
     // ------------------------------------------------------------ 非阻断对话框
 
-    /** 更新内容最多展示 3 条。*/
+    /** 更新内容最多展示 3 条。 */
     const val MAX_CHANGELOG_LINES: Int = 3
 
     /** 对话框标题：有新版本 0.5.2。 */
@@ -133,22 +131,22 @@ internal object UpdateCopy {
     /**
      * 不更新会怎样：不吓人、不索取、不承诺「必须更新」。
      *
-     * 依据「不更新也能接着用。只是新版本里修好的问题，这一版还没有。」；
-     * 不制造亏欠。
+     * 依据：「不更新也能接着用。只是新版本里修好的问题，这一版还没有。」；
+     *  不制造亏欠。
      */
     const val AFTER_CHANGELOG = "不更新也能接着用。只是新版本里修好的问题，这一版还没有。"
 
     /**
-     * 下载方式：说清「用浏览器打开下载页、不会自己装」（不承诺 App 内下载/安装）。
+     * 下载方式：说清「用浏览器打开下载页、不会自己装」（D1-A 不承诺 App 内下载/安装）。
      *
-     * 依据「若跳浏览器，正文补一句：会用浏览器打开下载页，装好回 PulseZ 就是新版。」
+     * 依据：「若跳浏览器，正文补一句：会用浏览器打开下载页，装好回 PulseZ 就是新版。」
      * + 「不制造不存在的功能」（本轮没有 App 内安装，所以明说「不会自己装」）。
      */
     const val DOWNLOAD_METHOD = "点「去下载」会用浏览器打开下载页，装好回 PulseZ 就是新版。PulseZ 不会自己装。"
 
     /**
      * 费用与隐私口径：更新不收费；出网只有一次静态文件请求，不带聊天内容/设备信息
-     * 。
+     *
      */
     const val FEE_PRIVACY = "检查更新不收费，也不会带上你的聊天内容或设备信息。"
 
@@ -160,7 +158,7 @@ internal object UpdateCopy {
 
     /**
      * 浏览器打不开时的一段说明：必须与界面行为一致（下方显示地址 + 「复制地址」按钮）。
-     * 依据 「给一句人话出路（复制地址）」。
+ * 给出清楚的说明和复制地址的出路。
      */
     const val BROWSER_UNAVAILABLE = "这台手机没找到能打开网页的浏览器。下载地址在下面，复制后粘到浏览器里打开。"
 
@@ -173,7 +171,7 @@ internal object UpdateCopy {
     /**
      * 剪贴板标签：Android 13+ 系统「已复制」浮层会把它显示给用户，属**用户可见文案**，
      * 必须与其它文案一起收口进本文件（不许硬编码在 `SettingsScreen.kt`）。
-     * 依据「用户可见更新文案只走 UpdateCopy」、§10 #20。
+     * 依据：-6「用户可见更新文案只走 UpdateCopy」、§10 #20。
      */
     const val CLIP_LABEL = "PulseZ 下载地址"
 

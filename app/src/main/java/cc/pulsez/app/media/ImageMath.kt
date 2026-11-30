@@ -4,26 +4,25 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 图片压缩/缩略图/发送前上限的**纯决策**（v0.5.0 `）。
+ * 图片压缩/缩略图/发送前上限的**纯决策**。
  *
  * 为什么把"算尺寸、算采样、判断要不要压缩、判断要不要铺白"抽成纯 Kotlin：
  * `BitmapFactory`/`Bitmap.compress` 在纯 JVM 单测里没有真实行为
- * ，所以只把可判定的部分做成纯函数用 JVM 测，
+ * 所以只把可判定的部分做成纯函数用 JVM 测，
  * 真正的解码/压缩胶水层标"真机待验"。
  *
- * 依据：
- * - 长边 ≤1536、JPEG 0.8：
- * - 透明底铺白 （透明 PNG 直接转 JPEG 会变黑底）；
- * - 发送前上限口径：` 第 320 行——原来的"请求体 ≤48MiB"
- *   永远不会触发（1536px JPEG 只有几百 KB），改成「单图压缩后 >2MB 或 3 图合计 >8MB 才提示」；
+ * 实现约定：
+ * - 长边 ≤1536、JPEG 0.8；
+ * - 透明底铺白，避免透明 PNG 直接转 JPEG 后变黑底；
+ * - 发送前上限为「单图压缩后 >2MB 或 3 图合计 >8MB 才提示」；
  * - 单图输入上限 10MB 沿用 `AttachmentStore.DEFAULT_MAX_BYTES`。
  */
 object ImageMath {
 
-    /** 压缩后长边上限。*/
+    /** 压缩后长边上限。 */
     const val MAX_EDGE: Int = 1_536
 
-    /** JPEG 质量（0–100）。*/
+    /** JPEG 质量（0–100）。 */
     const val JPEG_QUALITY: Int = 80
 
     /** 列表/气泡缩略图解码目标边长（bench：256px 足够 132dp 显示，多图历史不 OOM）。 */
@@ -32,16 +31,16 @@ object ImageMath {
     /** 点开大图时的解码目标边长（1280 足够手机屏，别解原图）。 */
     const val PREVIEW_EDGE: Int = 1_280
 
-    /** 草稿最多几张。*/
+    /** 草稿最多几张（ / ）。 */
     const val MAX_IMAGES: Int = 3
 
-    /** 单图输入上限 10MB（与 `AttachmentStore.DEFAULT_MAX_BYTES` 同口径）。*/
+    /** 单图输入上限 10MB（与 `AttachmentStore.DEFAULT_MAX_BYTES` 同口径）。 */
     const val MAX_INPUT_BYTES: Long = 10L * 1024 * 1024
 
-    /** 单图压缩后超过 2MB 才提示（的可触发口径）。*/
+    /** 单图压缩后超过 2MB 才提示。 */
     const val SINGLE_MAX_BYTES: Long = 2L * 1024 * 1024
 
-    /** 一轮合计超过 8MB 才提示（的可触发口径）。*/
+    /** 一轮合计超过 8MB 才提示。 */
     const val TOTAL_MAX_BYTES: Long = 8L * 1024 * 1024
 
     /** 解码采样方案：用 2 的幂 `inSampleSize` 先把超大图降到接近目标，避免先解全图 OOM。 */
@@ -124,10 +123,10 @@ object ImageMath {
     }
 
     /**
-     * 发送前体积检查（口径：单图 >2MB 或合计 >8MB 才提示，而不是永不触发的 48MiB）。
+ * 发送前体积检查：单图 >2MB 或合计 >8MB 才提示，避免使用难以触发的请求体上限。
      *
      * 注：v0.5 最多 3 张、单张又被 2MB 挡在前面，所以"合计 8MB"在当前参数下实际不会触发；
-     * 保留这条口径是为了以后放宽张数时不用重定阈值（与 的写法一致）。
+ * 保留这条口径是为了以后放宽张数时不用重定阈值。
      *
      * @param sizesBytes 本轮流准备发送的图片压缩后字节数
      */
@@ -156,7 +155,7 @@ object ImageMath {
      *
      * 依据：https://developer.android.com/reference/androidx/exifinterface/media/ExifInterface
      * （`ORIENTATION_*` 常量语义）；成熟实现参考 Coil `decode/ExifUtils.kt`
-     * （` 源码一手核对）。
+ *
      *
      * 注意：这些数字就是 `ExifInterface.ORIENTATION_*` 的取值，纯函数用 int 表达，
      * 不依赖 Android 类，方便 JVM 单测。
@@ -172,7 +171,7 @@ object ImageMath {
         else -> emptyList()
     }
 
-    /** 是否动图（GIF）：只发第一帧时 UI 要说明一句。*/
+    /** 是否动图（GIF）：只发第一帧时 UI 要说明一句（产品评审 N7）。 */
     fun isAnimatedMime(mime: String?): Boolean =
         mime?.lowercase()?.substringBefore(';')?.trim() == "image/gif"
 }

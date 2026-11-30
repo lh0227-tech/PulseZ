@@ -7,7 +7,7 @@ import android.content.Context
  *
  * 为什么读 PackageManager 而不是 `BuildConfig.VERSION_CODE`：`BuildConfig.VERSION_CODE` 是**编译时**
  * 常量，和用户手机上实际装的 APK 在正常升级路径下一致；但读系统里真实的包信息更接近
- * 「现在装的是哪一版」的事实，也和 的 `PackageInfo.longVersionCode`（API 28+，
+ * 「现在装的是哪一版」的事实，也和  的 `PackageInfo.longVersionCode`（API 28+，
  * `Long`）口径一致。取不到（极端情况）返回 0，等价于「任何正版本都比它新」——保守，不会卡死更新。
  *
  * 依据：https://developer.android.com/reference/android/content/pm/PackageInfo#getLongVersionCode()

@@ -7,17 +7,18 @@ import org.junit.Test
 import java.util.Locale
 
 /**
- * 朗读器状态机的纯 JVM 测试：使用 fake 引擎，不依赖 Robolectric 或真实 TTS。
+ * 朗读器状态机（v0.5 WP13）。纯 JVM：注入 fake 引擎，不碰 Robolectric / 真实 TTS。
  *
- * 检查 `INIT → READY / UNAVAILABLE` 状态、初始化完成后再调用 speak、停止与释放，
- * 并优先选择 zh-CN。`AndroidTtsEngine` 的平台胶水层仍需在设备上验证。
+ * 依据：（`INIT → READY / UNAVAILABLE`、OnInitListener 完成后才能 speak、
+ * stop/shutdown、zh-CN 优先）；（生命周期与可测口径）。
+ * 真实 `TextToSpeech` 胶水层（`AndroidTtsEngine`）不做自动断言，只能真机验。
  */
 class ReaderTest {
 
     /** 可编程的 fake 引擎：记录调用、可手动触发初始化/播报回调。 */
     private class FakeTtsEngine : TtsEngine {
         var initCallCount = 0
-        /** true = `initialize` 直接抛异常（模拟个别设备 `TextToSpeech` 构造/绑定崩溃）。 */
+        /** true = `initialize` 直接抛异常（模拟个别设备 `TextToSpeech` 构造/绑定崩溃，S3）。 */
         var initThrows = false
         private var initCallback: ((Int) -> Unit)? = null
 
@@ -222,7 +223,7 @@ class ReaderTest {
 
     @Test
     fun `initialize throwing degrades to unavailable instead of escaping`() {
-        // ：`TextToSpeech` 构造/绑定在个别设备上可能直接抛异常；
+        // S3：`TextToSpeech` 构造/绑定在个别设备上可能直接抛异常；
         // 这里不能让它从 Compose LaunchedEffect / viewModelScope 逃逸（会崩 App），
         // 必须兜成「初始化失败 → UNAVAILABLE」。
         val engine = FakeTtsEngine().apply { initThrows = true }
@@ -467,7 +468,7 @@ class ReaderTest {
 
     @Test
     fun `prefers offline chinese default when the engine default requires network`() {
-        // ：引擎默认是「联网中文音色」，但列表里有离线中文音色时，
+        // S1：引擎默认是「联网中文音色」，但列表里有离线中文音色时，
         // 默认音色也要离线优先（文字尽量不发到引擎厂商的云）。
         val engine = FakeTtsEngine().apply {
             voicesList = listOf(

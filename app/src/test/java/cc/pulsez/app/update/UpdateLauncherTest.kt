@@ -16,10 +16,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 「去下载」出口：只跳浏览器、零新权限（-A）。
+ * 「去下载」出口：只跳浏览器、零新权限（v0.5.1，D1-A）。
  *
- * Phase 1（普通 https 链接不需要权限，交给浏览器；不声明
- * `REQUEST_INSTALL_PACKAGES`、不做 App 内安装）、（打不开时要给人话出路）。
+ * 依据：（普通 https 链接不需要权限，交给浏览器；不声明
+ * `REQUEST_INSTALL_PACKAGES`、不做 App 内安装）（打不开时要给人话出路）。
  *
  * Robolectric：只验证 Intent 形状与失败降级，不启动真实浏览器、不联网。
  */
@@ -73,7 +73,7 @@ class UpdateLauncherTest {
             }
         }
         assertFalse(
-            "ActivityNotFoundException 要变成 false，让 UI 显示可读提示",
+            "ActivityNotFoundException 要变成 false 让 UI 说人话",
             UpdateLauncher.openDownloadPage(noBrowser, "https://releases.pulsez.cc/pulsez.apk"),
         )
     }

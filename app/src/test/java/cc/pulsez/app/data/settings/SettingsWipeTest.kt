@@ -15,14 +15,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 「清空所有数据」里的设置清空。
+ * 「清空所有数据」里的设置清空（v0.5.2，`` §4.6.1）。
  *
- * 口径：`wipeUserData` 后 `Settings` 必须**逐键等于默认值**，唯一例外是协议同意记录
+ * 验收口径：`wipeUserData()` 后 `Settings` 必须**逐键等于默认值**，唯一例外是协议同意记录
  * （版本 + 时间）按原值保留——用 data class 相等做「其余每个键都回默认」的断言，
- * 不是只断言「会删」清单里出现的那几项（漏键正是 03 的来源）。
+ * 不是只断言「会删」清单里出现的那几项（漏键正是评审 03 P1 的来源）。
  *
  * 环境：Robolectric + 真实 Preferences DataStore；`@Config(application = Application::class)`
- * 换掉 `PulsezApp`，避免它的后台「凭据迁移 / 更新检查」在测试期间改设置（ 测试同做法）。
+ * 换掉 `PulsezApp`，避免它的后台「凭据迁移 / 更新检查」在测试期间改设置（W1 测试同做法）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)

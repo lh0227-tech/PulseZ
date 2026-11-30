@@ -27,3 +27,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "pulsez"
 include(":app")
+include(":cardpack-core")

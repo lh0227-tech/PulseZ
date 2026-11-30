@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * SillyTavern JSON 角色卡：v1 平铺字段、chara_card_v3 的 data 节点、缺字段处理。
- *。
+ * 见 。
  */
 class JsonCardParserTest {
 

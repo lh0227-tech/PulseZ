@@ -59,7 +59,7 @@ class DeepSeekPayloadTest {
         val body = sendAndCapture(request(thinking = true))
 
         assertEquals("enabled", body["thinking"]?.jsonObject?.get("type")?.jsonPrimitive?.content)
-        // 默认低成本 low（产品补充 ：输入框只布尔，强度在设置页，默认低）。
+        // 默认低成本 low（产品补充 2026-11-20：输入框只布尔，强度在设置页，默认低）。
         assertEquals("low", body["reasoning_effort"]?.jsonPrimitive?.content)
     }
 
@@ -99,7 +99,7 @@ class DeepSeekPayloadTest {
         assertTrue("webSearch=true 时应有 tools，实际=$body", tools != null)
         assertEquals(1, tools!!.size)
         assertEquals("deepseek_web_search", tools[0].jsonObject["type"]?.jsonPrimitive?.content)
-        // Chat Completions 官方示例只写 type（第 6 条）。
+        // Chat Completions 官方示例只写 type。
         assertEquals(1, tools[0].jsonObject.size)
     }
 

@@ -6,10 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [CrisisReplyGuard] 的纯逻辑测试。
+ * [CrisisReplyGuard] 的纯逻辑测试（质检 A1）。
  *
  * 回归点：1:1 在 `ChatViewModel` 里有危机兜底，群聊的 send / retry 完全没有 → 群聊可以绕过
- * 的兜底话术。这里只测追加逻辑这个纯函数，不启动 ViewModel / 不连模型。
+ * 兜底话术。这里只测「追加逻辑」这个纯函数，不启动 ViewModel / 不连模型。
  */
 class CrisisReplyGuardTest {
 
@@ -21,7 +21,7 @@ class CrisisReplyGuardTest {
 
         assertTrue("原正文要保留", guarded.startsWith(reply))
         assertTrue("必须追加「找个人 / 身边信得过的人」类兜底", guarded.contains("找个人"))
-        // ：全仓没有「紧急联系人」功能，危机兜底文案改为可兑现的「身边信得过的人」。
+        // B4：全仓没有「紧急联系人」功能，危机兜底文案改为可兑现的「身边信得过的人」。
         assertTrue("兜底句要给可兑现的求助路径：$guarded", guarded.contains("身边信得过的人"))
     }
 

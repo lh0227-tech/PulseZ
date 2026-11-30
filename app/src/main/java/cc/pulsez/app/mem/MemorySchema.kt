@@ -12,25 +12,17 @@ import kotlinx.serialization.json.longOrNull
 /**
  * 记忆表 JSON 的解析与双时态合并。
  *
- * 对应文档：
- * - 03 §5.1（六个顶层字段的 JSON 契约）
- * - 03 §5.2（存储上限与渲染上限分离）
- * - 03 §5.3（双时态：覆盖写 validTo，不物理删除）
- * - 03 §5.4（conf < 0.6 不写、v ≤ 200 字、append-only）
- * - 03 §6.2–§6.3（分片抽取结果的合并规则）
- * - 02 §3 memory_item（schema）、02 §4.4（同 key 覆盖规则）
- *
  * 解析是"宁可漏、不可炸"的：任何坏输入都返回 null 或空表，绝不抛异常。
  */
 object MemorySchema {
 
-    /** 单条 `v` 的最大字数，超出截断（03 §5.1、§6.3）。 */
+    /** 单条 `v` 的最大字数，超出截断。 */
     const val MAX_VALUE_CHARS: Int = 200
 
-    /** 低于该置信度的条目不写入（03 §5.4）。 */
+    /** 低于该置信度的条目不写入。 */
     const val MIN_CONFIDENCE: Double = 0.6
 
-    /** 每条记忆最多保留的来源消息 id 数量（02 §3）。 */
+    /** 每条记忆最多保留的来源消息 id 数量。 */
     const val MAX_SOURCE_MESSAGE_IDS: Int = 5
 
     private val JSON = Json {
@@ -43,7 +35,7 @@ object MemorySchema {
     /**
      * 解析抽取模型输出的记忆表 JSON。
      *
-     * 容错行为（03 §5.1、§6.3）：
+     * 容错行为：
      * - 容忍 markdown 代码块包裹与前后解释文字（取第一个 `{` 到最后一个 `}`）
      * - 字段缺失 → 该列表为空；未知字段丢弃；类型不符的条目丢弃
      * - `conf < 0.6` 的条目丢弃
@@ -66,14 +58,14 @@ object MemorySchema {
     /**
      * 双时态合并：`old` 为已存的全集（含历史版本），`patch` 为本次新抽取的补丁。
      *
-     * 规则（03 §5.3–§5.4、§6.2，02 §4.4）：
+     * 规则：
      * 1. 同 key 且同值：刷新 conf / importance / lastSeenAt，不新增条目（保证"同一事实不出现两条有效记录"）。
      * 2. 同 key 不同值：旧条目写 `validTo = 新条目 validFrom` + `SUPERSEDED`，新条目追加为 ACTIVE；**不物理删除**。
      * 3. 不同 key：直接追加。
      * 4. events / prefs / boundaries 以归一化后的 value 作为去重键；loops 在 value 相同时更新 dueAt，
      *    dueAt 变化视为状态变更（旧的 superseded）。
      * 5. relation 按字段覆盖（新值非空优先），只保留当前值。
-     * 6. 合并后按 03 §5.2 的存储上限淘汰最弱（importance × 新鲜度最低）的有效条目（同样只标记、不删除）。
+     * 6. 合并后按存储上限淘汰最弱（importance × 新鲜度最低）的有效条目（同样只标记、不删除）。
      * 7. `patch` 中 conf < 0.6 或空 value 的条目直接忽略。
      *
      * @param old 已存记忆表
@@ -106,9 +98,9 @@ object MemorySchema {
         )
     }
 
-
+    // -----------------------------------------------------------------------
     // 解析
-
+    // -----------------------------------------------------------------------
 
     private fun extractObject(raw: String): JsonObject? {
         if (raw.isBlank()) return null
@@ -243,9 +235,9 @@ object MemorySchema {
 
     private fun truncateValue(text: String): String = text.trim().take(MAX_VALUE_CHARS)
 
-
+    // -----------------------------------------------------------------------
     // 合并
-
+    // -----------------------------------------------------------------------
 
     private fun sanitizeFacts(entries: List<Fact>): List<Fact> = entries
         .filter { it.isActive() && it.conf >= MIN_CONFIDENCE && it.value.isNotBlank() }
@@ -405,9 +397,9 @@ object MemorySchema {
     private fun normalizeText(raw: String): String =
         WHITESPACE_PATTERN.replace(raw.trim(), " ").lowercase()
 
-
+    // -----------------------------------------------------------------------
     // JSON 取值小工具（全部容错，类型不符返回 null）
-
+    // -----------------------------------------------------------------------
 
     private fun JsonObject.stringValue(vararg keys: String): String? {
         for (key in keys) {

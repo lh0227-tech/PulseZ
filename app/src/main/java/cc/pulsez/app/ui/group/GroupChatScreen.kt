@@ -77,7 +77,7 @@ import cc.pulsez.app.ui.chat.TypingDots
 import cc.pulsez.app.ui.theme.PulsezTheme
 
 /**
- * 「一起聊」群聊页（群聊语义按 定稿）。
+ * 「一起聊」群聊页（群聊语义已定稿）。
  *
  * 这不是"一群人轮流刷屏"，是「轮流被宠」：
  * - 一条用户消息**默认只有 1 条主回**；偶尔 1 条 ≤20 字的短反应，视觉更轻；
@@ -143,7 +143,7 @@ fun GroupChatScreen(
     // 短反应合并进主回那一项渲染，所以列表行数 ≠ 消息条数
     val rows = remember(state.messages) { state.messages.toMessageRows() }
     val itemCount = rows.size + if (state.typingSpeakerName != null) 1 else 0
-    // 发送前不拦：没匹配上的 @xxx 只提示一句「会当成普通文字」（规则 10、§5.4）
+    // 发送前不拦：没匹配上的 @xxx 只提示一句「会当成普通文字」（ 规则 10、§5.4）
     val mentionHint = remember(state.input, state.members) {
         unknownMentionHint(state.input, state.members)
     }
@@ -642,7 +642,7 @@ private fun shouldShowName(previous: GroupMessageUi?, message: GroupMessageUi): 
     return !sameSpeakerContinues
 }
 
-/** 顶栏：返回、叠放头像（≤4、重叠 12dp）、标题、记忆入口。*/
+/** 顶栏：返回、叠放头像（≤4、重叠 12dp）、标题、记忆入口。 */
 @Composable
 private fun GroupTopBar(
     title: String,
@@ -679,7 +679,7 @@ private fun GroupTopBar(
 
 /**
  * 叠放头像：最多显示 4 个，相邻重叠 12dp。
- * 重叠处压一圈页面底色的 2dp 环把两个头像分开——这是"切开"，不是装饰描边/光晕（禁用清单）。
+ * 重叠处压一圈页面底色的 2dp 环把两个头像分开——这是"切开"，不是装饰描边/光晕（ 禁用清单）。
  */
 @Composable
 private fun StackedAvatars(members: List<GroupMemberUi>, modifier: Modifier = Modifier) {
@@ -810,8 +810,8 @@ private fun GroupMessageItem(
  * 用户消息气泡（与 `ui/chat/UserMessageBubble` 同一套 token：深色 `onBackground` 底、
  * `background` 色文字、右下角小圆角）。群聊页要能对 `@名字` 高亮，所以这里用 [AnnotatedString] 重绘。
  *
- * 高亮方式按 的纪律：**不用彩色文字强调**（气泡底在浅/深色下恰好是反色，彩色不可控），
- * 用同色加粗 + 下划线，对比度天然与正文一致（允许「浅色下划线」）。
+ * 高亮方式按  的纪律：**不用彩色文字强调**（气泡底在浅/深色下恰好是反色，彩色不可控），
+ * 用同色加粗 + 下划线，对比度天然与正文一致（ 允许「浅色下划线」）。
  */
 @Composable
 private fun GroupUserMessageBubble(text: String, members: List<GroupMemberUi>) {
@@ -839,7 +839,7 @@ private fun GroupUserMessageBubble(text: String, members: List<GroupMemberUi>) {
 
 /**
  * 把用户正文里的 `@名字` 标成「同色加粗 + 下划线」；只在渲染时按当前成员名重算，
- * 不落库、不改写原文（规则 9：撤回/编辑/复制都要与原文一致）。
+ * 不落库、不改写原文（ 规则 9：撤回/编辑/复制都要与原文一致）。
  */
 private fun highlightMentions(text: String, members: List<GroupMemberUi>): AnnotatedString {
     val ranges = MentionParser.highlightRanges(text, members.toCoreMembers())
@@ -854,7 +854,7 @@ private fun highlightMentions(text: String, members: List<GroupMemberUi>): Annot
 }
 
 /**
- * 输入框下方的「没找到」提示：发送前只提示、不拦截（防误触第 4 条）。
+ * 输入框下方的「没找到」提示：发送前只提示、不拦截（ 防误触第 4 条）。
  *
  * @return 需要显示的 caption；没有未知 @ 时返回 null
  */
@@ -866,9 +866,9 @@ private fun unknownMentionHint(input: String, members: List<GroupMemberUi>): Str
 }
 
 /**
- * 短反应：更轻的一行（≤20 字、§5.7 caption + 行内名字）。
+ * 短反应：更轻的一行（ ≤20 字、§5.7 caption + 行内名字）。
  *
- * 同轮被 @ 的第二个人给短反应时，也要有「被叫到」标记（的 2dp 圆点）。
+ * F4：同轮被 @ 的第二个人给短反应时，也要有「被叫到」标记（ 的 2dp 圆点）。
  * 只加一个 2dp 圆点，无动画、无音效、无 tooltip。
  */
 @Composable
@@ -897,7 +897,7 @@ private fun ReactionLine(message: GroupMessageUi) {
     }
 }
 
-/** 生成中：只有**当前**发言者的名字 + 三点，绝不出现多个"正在写"。*/
+/** 生成中：只有**当前**发言者的名字 + 三点，绝不出现多个"正在写"。 */
 @Composable
 private fun TypingRow(name: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -911,7 +911,7 @@ private fun TypingRow(name: String) {
     }
 }
 
-/** 空态：一句话，动作就是下面的输入条。*/
+/** 空态：一句话，动作就是下面的输入条。 */
 @Composable
 private fun GroupEmptyState() {
     Box(

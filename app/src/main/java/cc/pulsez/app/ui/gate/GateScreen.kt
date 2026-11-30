@@ -57,7 +57,7 @@ fun GateScreen(
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            // v0.4 （附录 A 4.2）：只说 AI 身份 + 控制权，不承诺记忆。
+            // （ 附录 A 4.2）：只说 AI 身份 + 控制权，不承诺记忆。
             text = "这里没有真人。和你说话的是一个 AI。\n怎么聊、记不记得，你说了算。",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onBackground,
@@ -81,7 +81,7 @@ fun GateScreen(
             Text("我不满 18 岁")
         }
         Spacer(Modifier.height(24.dp))
-        // 协议版本摘要（v0.5.2 E）：
+        // 协议版本摘要（v0.5.2，10 P2 /  E）：
         // 升级与全新安装都显示，不加逻辑分支；**直接引用唯一常量**，不得在这里复制第二份字面。
         // 用户点进协议前就能看到「这一版改了什么」，不用先过门槛再回头翻。
         Text(

@@ -27,10 +27,9 @@ fun interface ManifestFetcher {
  * - 只 GET 静态 JSON：不带 `Authorization`、不带 cookie、不带 query、不设自定义 UA
  *   （OkHttp 默认 UA 只含库名/版本，不含 App/设备标识；测试里断言）；
  * - 响应体限长（[UpdateConfig.MAX_MANIFEST_BYTES]）：超长直接当这一源失败；
- * - 不打印 URL 内容/清单内容（release 也不打印）；
+ * - 不打印 URL 内容/清单内容（release 构建也不打印）；
  * - 每个源最多请求 1 次，不重试；两个源都失败 → null（静默）。
  *
- * 依据「降级逻辑」、§4.1「请求约束」、§6.4「更新源宕机」。
  */
 class VersionChecker(
     private val sources: List<UpdateSource>,
@@ -54,7 +53,7 @@ class VersionChecker(
             .url(url)
             .header("Accept", "application/json")
             // 让中间缓存别给旧清单（源站自己的 Cache-Control 仍生效；不加随机 query，
-            // 避免破坏 CDN 缓存）。已带 ETag 的设备可继续用 304 逻辑，本轮不做。
+            // 避免破坏 CDN 缓存。已带 ETag 的设备可继续用 304 逻辑，本轮不做。
             .header("Cache-Control", "no-cache")
             .get()
             .build()

@@ -17,8 +17,13 @@ import cc.pulsez.app.data.repo.ImportRepository
 import cc.pulsez.app.data.repo.ImportSummary
 import cc.pulsez.app.data.repo.ImportTarget
 import cc.pulsez.app.data.repo.ImportedSegment
+import cc.pulsez.app.data.repo.ScriptWindowRecord
+import cc.pulsez.app.data.repo.StreamingGroupTarget
 import cc.pulsez.app.data.settings.ImportPrefs
 import cc.pulsez.app.data.settings.isFullyConsolidated
+import cc.pulsez.app.script.ScriptRepository
+import cc.pulsez.app.script.ScriptSplitter
+import cc.pulsez.app.script.StreamedScriptSection
 import cc.pulsez.app.ui.importer.ImportRunner
 import cc.pulsez.app.ui.importer.BatchImportRunner
 import java.io.File
@@ -34,16 +39,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * 导入编排里不在 `ZipErrorCodes` 内的原因码（` 错误码表 / §2）。
+  * 导入编排里不在 `ZipErrorCodes` 内的原因码。
  *
  * UI/Store 只按码给「人话」，不展示正文。
  */
 object ImportErrorCodes {
 
-    /** 压缩包里一个 `chat_sessions/<id>.json` 都没有（§5 `NO_SESSIONS`）。 */
+    /** 压缩包里一个 `chat_sessions/<id>.json` 都没有。 */
     const val NO_SESSIONS: String = "NO_SESSIONS"
 
-    /** 用户主动停止（§5 `CANCELLED`）。 */
+    /** 用户主动停止。 */
     const val CANCELLED: String = "CANCELLED"
 
     /** 单会话里出现未归类异常（已跳过该会话，继续导入其它会话）。 */
@@ -62,7 +67,7 @@ internal data class ConsolidationEstimate(
 )
 
 /**
- * 确认屏的费用粗估（`「粗估」行、§2）：
+ * 确认屏的费用粗估：
  * 只读中央目录的声明大小，`tokens ≈ Σ字节 / 4`，`分片 = ⌈tokens / 40000⌉`，`¥0.096/片`。
  *
  * 语义：
@@ -88,39 +93,38 @@ internal fun estimateFromDeclaredSizes(declaredSizes: List<Long>): Consolidation
  * DeepSeek v3 导出 ZIP 的导入编排：预检、逐会话解析/落库、重建索引、可选记忆整理。
  *
  * 分层：**不碰 UI / Compose / Context**。ZIP 读取交给 [DeepSeekZip]、解析交给
- * [DeepSeekParser]、落库交给 [ImportRepository]、索引/记忆整理交给 的
+ * [DeepSeekParser]、落库交给 [ImportRepository]、索引/记忆整理交给
  * [ImportIndexer] / [ImportMemoryConsolidator]；本类只负责顺序、进度、取消、错误码与收尾。
  *
  * ## 关键设计
  * 1. **逐会话入库**：一个会话一次 `repo.importSessions(listOf(session))`，避免把整包会话同时读进
- *    内存（`「阶段 2」、` 内存策略）；第一个会话用调用方传入的
+ *    内存；第一个会话用调用方传入的
  *    `resumeCharacterId`（续导），之后用上一次返回的 `characterId`。
- * 2. **会话级失败不阻断**：解析失败 / 单条损坏记 issue + `sessionsFailed++` 继续（`
- *    §5.3「单段损坏：已跳过，其它照常导入」、` 三类计数）。
- *    只有「累计读取超限」这种归档级错误才向上抛（` 归档级错误中止）。
+ * 2. **会话级失败不阻断**：解析失败 / 单条损坏记 issue + `sessionsFailed++` 继续。
+ *    单段损坏会跳过并继续导入；只有「累计读取超限」这种归档级错误才向上抛。
  * 3. **索引按 DB 重建段**：续导时 `summary.segments` 为空，但库里已有 IMPORT 段；收尾统一查
  *    `segmentDao.forThread(threadId).filter { batonReason == "IMPORT" }` 重建，保证「继续上次导入」
- *    后索引仍然完整（` chunk 确定性 ID，重复索引幂等）。
+ *    后索引仍然完整（chunk ID 确定，重复索引幂等）。
  * 4. **记忆整理先算计划再跑**：`estimatedYuan > ¥1`（或调用方额外规则）时返回 `consentPending`，
  *    此时**已经完成索引、但没花整理费用**；上下文保存在 [pendingConsolidation]，由
- *    [resumeConsolidation] 在用户确认后继续（` §3 阶段 2）。
- *    「最近 90 天」范围内 0 片时自动回退「全部」重算（建议）；
+ *    [resumeConsolidation] 在用户确认后继续。
+ *    「最近 90 天」范围内 0 片时自动回退「全部」重算；
  *    回退后仍 0 片返回 [ImportOutcome.consolidation] = `shardsTotal == 0` 的结果（不标记、不花钱）。
- * 5. **不删除 ZIP**：cache 清理是 UI/任务层的职责（`「finally：删除 cache ZIP」）。
+ * 5. **不删除 ZIP**：cache 清理是 UI/任务层的职责。
  * 6. **导入历史也建向量（v0.4.1）**：用户同意（[embedConsent]）且「找旧事」配置齐全时，
  *    索引阶段按批（≤16）给导入 chunk 建向量，失败重试 2 次、仍失败跳过该批（关键词仍可召回），
- *    不阻断导入；未配置/用户关掉时保持 v0.4.0 的关键词-only。
+ *    不阻断导入；未配置/用户关掉时保持 v0.4.0 的关键词索引行为。
  *
  * @param database 可选：用于「从 DB 重建 IMPORT 段」与测试。为 null 时退化为只用本次
  *   `summary.segments`（续导且没有新段时索引会拿不到旧段——生产必须传，见 [AppContainer]）。
  *
- * 实现 [ImportRunner]（v0.4 建议）：只为让 `ImportTaskStore` 的状态机可注入 fake 做
+ * 实现 [ImportRunner]（v0.4 质检建议 A5）：只为让 `ImportTaskStore` 的状态机可注入 fake 做
  * 离线测试；接口定义在任务层 `ui/importer/ImportTaskStore.kt`，方法签名与本类逐字一致，
  * 业务语义、回调与可空性完全不变。
  */
 class DeepSeekImporter(
     private val repo: ImportRepository,
-    /** 导入偏好：读整理断点、写「已整理」标记（` 不重复收费 / §6 续跑）。*/
+    /** 导入偏好：读整理断点、写「已整理」标记。 */
     private val prefs: ImportPrefs,
     private val indexer: ImportIndexer,
     private val consolidator: ImportMemoryConsolidator,
@@ -136,6 +140,7 @@ class DeepSeekImporter(
     /** Test seam for verifying that a failed status write still closes the batch as resumable PARTIAL. */
     private val batchSourceIndexStatusWriter: suspend (batchId: String, segmentId: String, status: String) -> Boolean =
         { batchId, segmentId, status -> repo.setBatchSourceIndexStatus(batchId, segmentId, status) },
+    private val scriptRepository: ScriptRepository? = database?.let { ScriptRepository(it) },
 ) : ImportRunner, BatchImportRunner {
 
     /**
@@ -143,20 +148,20 @@ class DeepSeekImporter(
      *
      * 导入页据此把 `Running(INDEX)` 的阶段文案从「正在整理」换成
      * 「正在让 TA 以后能按意思找到这些旧事…」——这是**另一件花钱的事**（用用户的找旧事服务），
-     * 不能和「整理成记忆」混成一句话（` 的知情口径）。
+     * 不能和「整理成记忆」混成一句话。
      *
-     * 状态机 `ImportTaskStore` 不在 写作用域，所以不新增 phase；用这个窄信号补充语义。
+     * 状态机 `ImportTaskStore` 不新增 phase；用这个窄信号补充语义。
      */
     private val _semanticIndexing = MutableStateFlow(false)
     val semanticIndexing: StateFlow<Boolean> = _semanticIndexing.asStateFlow()
 
     /**
-     * 预检结果（` 阶段 1、§4.7）。只读中央目录，不 inflate 会话。
+     * 预检结果。只读中央目录，不 inflate 会话。
      *
      * @property sessions `chat_sessions/` 下的会话文件条数（`<id>.json`）
      * @property timeRange 索引里的最小/最大时间（无索引或解析不出为 null）
      * @property zipSize 文件实际字节数
-     * @property fingerprint `"$zipName:$zipSize"`，续导识别用（§6）
+ * @property fingerprint `"$zipName:$zipSize"`，续导识别用
      * @property estimatedYuan 整理费用粗估（声明大小未知为 null）
      * @property estimatedShards 整理分片数粗估（声明大小未知为 null）
      */
@@ -196,10 +201,10 @@ class DeepSeekImporter(
     )
 
     /**
-     * `consentPending` 时保存的续跑上下文（`确认后继续整理）。
+      * `consentPending` 时保存的续跑上下文，供用户确认后继续整理。
      *
      * 进程内对象（`ImportTaskStore` 是进程级单例）；进程被杀后不恢复——重开页面可从
-     * `ImportPrefs.consolidation` 的进度重新整理（`「整理续跑」）。
+      * 重开页面后可按 `ImportPrefs.consolidation` 保存的进度继续整理。
      */
     data class PendingConsolidation(
         val threadId: String,
@@ -226,7 +231,7 @@ class DeepSeekImporter(
         val zipSize = zip.length()
         val archiveFingerprint = contentFingerprint(zip)
         DeepSeekZip.open(zip).use { reader ->
-            // 版本校验：不是 v3 直接失败。manifest 缺失 → NOT_FOUND。
+        // 版本校验：不是 v3 直接失败。manifest 缺失 → NOT_FOUND。
             DeepSeekParser.parseManifest(reader.manifestText())
             val names = reader.sessionEntryNames()
             if (names.isEmpty()) {
@@ -288,7 +293,7 @@ class DeepSeekImporter(
     /**
      * 阶段 2 导入：逐会话解析 → 落库 → 重建索引 → 可选记忆整理。
      *
-     * 运行在 `Dispatchers.IO`（解压/JSON 都是 CPU 活，`「CPU 卡顿」）。
+     * 运行在 `Dispatchers.IO`，解压与 JSON 解析都在该调度器执行。
      *
      * @param onProgress 每处理完一个会话回调（含失败会话）
      * @param onIndexProgress 索引进度
@@ -335,7 +340,7 @@ class DeepSeekImporter(
                     "压缩包里没有找到对话",
                 )
             }
-            // 索引行的 updated_at 只作会话时间戳的兜底（§4.2/§4.3）；索引坏不影响导入。
+        // 索引行的 updated_at 只作会话时间戳的兜底；索引坏不影响导入。
             val indexById = runCatching {
                 reader.indexText()?.let { text -> DeepSeekParser.parseIndex(text) }
             }.getOrNull()?.associateBy { it.id }.orEmpty()
@@ -381,7 +386,7 @@ class DeepSeekImporter(
                         lastImportedAt = lastImportedAt?.let { maxOf(it, last) } ?: last
                     }
                 } catch (e: DeepSeekParseException) {
-                    // 会话级：读不出来就跳过，结果页计入「读不出来 Y 段」。
+            // 会话级：读不出来就跳过，结果页计入「读不出来 Y 段」。
                     sessionsFailed++
                     issues += Issue(e.code)
                 } catch (e: ZipImportException) {
@@ -422,7 +427,7 @@ class DeepSeekImporter(
             )
         }
 
-        // 收尾：从 DB 重建该 thread 的全部 IMPORT 段（续导时 summary.segments 可能为空，§3）。
+        // 收尾：从 DB 重建该 thread 的全部 IMPORT 段（续导时 summary.segments 可能为空）。
         val targetThreadId = threadId!!
         val targetCharacterId = characterId!!
         val segments = rebuildImportedSegments(targetThreadId, newSegments)
@@ -440,8 +445,8 @@ class DeepSeekImporter(
             }
         }
 
-        // 本地索引（关键词永远建用户同意且「找旧事」配置齐全时同时建向量）。
-        // 失败不阻断导入，只是一次性召回质量下降（验收 1：失败跳过不阻断）。
+        // 本地索引（关键词永远建；用户同意且「找旧事」配置齐全时同时建向量）。
+        // 失败不阻断导入，只是一次性召回质量下降（失败跳过不阻断）。
         val consent = try {
             embedConsent()
         } catch (cancel: CancellationException) {
@@ -491,11 +496,11 @@ class DeepSeekImporter(
                 val plan = planned.plan
                 if (plan.shards == 0) {
                     // 全部范围也没有可整理的内容：正常返回、**不写「已整理」标记**
-                    // （建议 标成已整理会永久藏掉入口）。
+        // （标成已整理会永久藏掉入口）。
                     // 结果页据 shardsTotal==0 显示「没有可整理的旧事。」；见 DeepSeekImportScreen。
                     consolidation = NOTHING_TO_CONSOLIDATE
                 } else {
-                    // ¥1 规则由 importer 判定；调用方规则用于「超当日剩余额度」等外部条件。
+        // ¥1 规则由 importer 判定；调用方规则用于「超当日剩余额度」等外部条件。
                     // 调用方规则读偏好失败不能把整次导入判失败——数据已经写完了，退化为只看 ¥1。
                     val callerWantsConsent = try {
                         requiresConsent(plan)
@@ -533,12 +538,12 @@ class DeepSeekImporter(
             }
         }
 
-        // 整段整理成功 → 记「已整理」标记（` 「不重复收费」）：
+        // 整段整理成功 → 记「已整理」标记：
         // 记忆面板据此收起「整理往事」入口，避免用户再点一次从 0 重跑全部分片。
         // 判定口径：`!cancelled && failed == 0 && done == total`
         // 且总分片数 > 0（0 片不标记——否则「全部早于 90 天」的档案会被永久标成已整理）。
         // 失败片/取消不标记——断点（doneShards/failedShards）在 ImportPrefs.consolidation 里，
-        // 下次续跑只跑未完成片（§6）。
+        // 下次续跑只跑未完成片。
         if (consolidation?.isFullyConsolidated() == true) {
             try {
                 prefs.markConsolidated(targetThreadId)
@@ -562,7 +567,7 @@ class DeepSeekImporter(
             lastImportedAt = lastImportedAt,
             // 整次导入是否新建了 TA：由**调用方传入的续导目标**决定，不能看每个会话的 summary
             // ——第一个会话新建后，后续会话都是用同一个 characterId 续导（会各自报 false）。
-            // 结果页的「撤销这次导入」只对本次新建的 TA 提供。
+        // 结果页的「撤销这次导入」只对本次新建的 TA 提供。
             createdNewCharacter = resumeCharacterId.isNullOrBlank(),
         )
         ImportOutcome(
@@ -616,35 +621,77 @@ class DeepSeekImporter(
                         repo.markBatchGroupPending(plan.id, target.id)
                         break
                     }
+                    var groupDone = 0
                     try {
-                        val sessions = ArrayList<ParsedDeepSeekSession>(windows.size)
-                        for (window in windows) {
-                            if (isCancelled()) throw CancellationException("cancelled")
+                        val alreadyDone = repo.checkBatchGroupDone(plan.id, target.id)
+                        if (alreadyDone != null) {
+                            groupResults += alreadyDone
+                            messagesInserted += alreadyDone.messagesInserted
+                            done += windows.size
+                            groupDone = windows.size
+                            onProgress(Progress(done, total, messagesInserted))
+                            continue
+                        }
+                        val orderedWindows = windows.sortedWith(
+                            compareBy<ImportBatchWindowPlan> { it.preview.sourceStartedAt == null }
+                                .thenBy { it.preview.sourceStartedAt ?: Long.MAX_VALUE }
+                                .thenBy { it.preview.sourceSessionId },
+                        )
+                        for (window in orderedWindows) {
                             val preview = window.preview
                             preview.damageCode?.let { throw DeepSeekParseException(it) }
                             if (preview.entryName !in entries) {
                                 throw ZipImportException(ZipErrorCodes.NOT_FOUND, "会话条目已不存在")
                             }
-                            val index = indexById[preview.sourceSessionId]
-                            sessions += DeepSeekParser.parseSession(
-                                text = reader.sessionText(preview.entryName),
-                                expectedSessionId = preview.sourceSessionId,
-                                fallbackUpdatedAt = index?.updatedAt,
-                                fallbackStartedAt = index?.insertedAt,
+                        }
+
+                        val isScriptMode =
+                            ImportRepository.normalizeImportMode(target.importMode) == ImportRepository.IMPORT_MODE_SCRIPT
+                        val result = if (isScriptMode) {
+                            importScriptGroupStreaming(
+                                reader = reader,
+                                plan = plan,
+                                target = target,
+                                orderedWindows = orderedWindows,
+                                indexById = indexById,
+                                isCancelled = isCancelled,
+                                onWindowAdvance = { deltaMessages ->
+                                    groupDone++
+                                    done++
+                                    messagesInserted += deltaMessages
+                                    onProgress(Progress(done, total, messagesInserted))
+                                },
+                            )
+                        } else {
+                            importChatGroupStreaming(
+                                reader = reader,
+                                plan = plan,
+                                target = target,
+                                orderedWindows = orderedWindows,
+                                indexById = indexById,
+                                isCancelled = isCancelled,
+                                onBatchAdvance = { processedCount, deltaMessages ->
+                                    groupDone += processedCount
+                                    done += processedCount
+                                    messagesInserted += deltaMessages
+                                    onProgress(Progress(done, total, messagesInserted))
+                                },
                             )
                         }
-                        val result = repo.commitBatchGroup(
-                            batchId = plan.id,
-                            groupId = target.id,
-                            sessions = sessions,
-                            isCancelled = isCancelled,
-                            userName = target.userName,
-                            styleSamples = target.styleSamples,
-                        )
                         groupResults += result
-                        messagesInserted += result.messagesInserted
+                        if (isScriptMode && result.messagesInserted > 0) {
+                            messagesInserted += result.messagesInserted
+                            onProgress(Progress(done, total, messagesInserted))
+                        }
+                        val remainingProgress = windows.size - groupDone
+                        if (remainingProgress > 0) {
+                            done += remainingProgress
+                            onProgress(Progress(done, total, messagesInserted))
+                        }
                     } catch (cancel: CancellationException) {
-                        repo.markBatchGroupPending(plan.id, target.id)
+                        withContext(NonCancellable) {
+                            repo.markBatchGroupPending(plan.id, target.id)
+                        }
                         cancelled = true
                         break
                     } catch (failure: Exception) {
@@ -664,10 +711,14 @@ class DeepSeekImporter(
                             sourceSessionsSkipped = 0,
                             messagesInserted = 0,
                             errorCode = code,
+                            importMode = ImportRepository.normalizeImportMode(target.importMode),
                         )
+                        val remainingProgress = windows.size - groupDone
+                        if (remainingProgress > 0) {
+                            done += remainingProgress
+                        }
+                        onProgress(Progress(done, total, messagesInserted))
                     }
-                    done += windows.size
-                    onProgress(Progress(done, total, messagesInserted))
                 }
             }
         } catch (cancel: CancellationException) {
@@ -861,7 +912,7 @@ class DeepSeekImporter(
     /**
      * 用户确认后继续记忆整理（`confirmConsolidation(true)` 调用），上下文来自 [pendingConsolidation]。
      *
-     * @param isCancelled 协作式取消；取消时 返回 `cancelled=true` 并保留续跑进度（§6）。
+ * @param isCancelled 协作式取消；取消时返回 `cancelled=true` 并保留续跑进度。
      */
     override suspend fun resumeConsolidation(
         threadId: String,
@@ -899,6 +950,330 @@ class DeepSeekImporter(
         }
     }
 
+    // ------------------------------------------------------------------ 流式分组实现
+
+    private suspend fun importChatGroupStreaming(
+        reader: DeepSeekZip,
+        plan: ImportBatchPlan,
+        target: ImportBatchGroupPlan,
+        orderedWindows: List<ImportBatchWindowPlan>,
+        indexById: Map<String, SessionIndexRow>,
+        isCancelled: () -> Boolean,
+        onBatchAdvance: (processedCount: Int, deltaMessages: Int) -> Unit,
+    ): ImportBatchGroupResult {
+        var streamingTarget = repo.prepareStreamingTarget(
+            batchId = plan.id,
+            groupId = target.id,
+            userName = target.userName,
+            styleSamples = target.styleSamples,
+            allowCreateNew = false,
+        )
+        val batchSessions = ArrayList<ParsedDeepSeekSession>(ImportRepository.CHAT_STREAM_BATCH_SIZE)
+        var importedSessions = 0
+        var skippedSessions = 0
+        var groupMessagesInserted = 0
+        var existingMessages = 0
+        var lastImportedAt: Long? = null
+        val assistantSamples = ArrayList<String>(MAX_STREAM_STYLE_SAMPLES)
+        val skippedNewIds = ArrayList<String>()
+
+        suspend fun flushChatBatch() {
+            if (batchSessions.isEmpty()) return
+            if (isCancelled()) throw CancellationException("cancelled")
+            if (streamingTarget == null) {
+                val alreadyImported = repo.findImportedSourceIds(
+                    batchSessions.map { it.sourceSessionId to it.turns.map { t -> t.sourceMessageId } },
+                )
+                if (batchSessions.all { it.sourceSessionId in alreadyImported }) {
+                    val skippedIds = batchSessions.map { it.sourceSessionId }
+                    val existingForBatch = repo.countExistingMessagesForSources(skippedIds).let { persisted ->
+                        if (persisted > 0) persisted
+                        else batchSessions.sumOf { s -> s.turns.map { it.sourceMessageId }.distinct().size }
+                    }
+                    skippedIds.forEach { id ->
+                        repo.markStreamingWindowSkippedExisting(plan.id, id)
+                        skippedNewIds += id
+                    }
+                    skippedSessions += skippedIds.size
+                    existingMessages += existingForBatch
+                    val flushedCount = batchSessions.size
+                    batchSessions.clear()
+                    onBatchAdvance(flushedCount, 0)
+                    return
+                }
+                streamingTarget = repo.prepareStreamingTarget(
+                    batchId = plan.id,
+                    groupId = target.id,
+                    userName = target.userName,
+                    styleSamples = target.styleSamples,
+                    allowCreateNew = true,
+                )
+            }
+            val resolvedTarget = requireNotNull(streamingTarget)
+            val batchResult = repo.commitStreamingChatBatch(
+                batchId = plan.id,
+                groupId = target.id,
+                target = resolvedTarget,
+                sessions = batchSessions,
+                isCancelled = isCancelled,
+            )
+            importedSessions += batchResult.sessionsImported
+            skippedSessions += batchResult.sessionsSkipped
+            groupMessagesInserted += batchResult.messagesInserted
+            existingMessages += batchResult.messagesExisting
+            if (batchResult.lastImportedAt != null) {
+                lastImportedAt = maxOf(lastImportedAt ?: Long.MIN_VALUE, batchResult.lastImportedAt)
+            }
+            for (sample in batchResult.assistantSamples) {
+                if (assistantSamples.size >= MAX_STREAM_STYLE_SAMPLES) break
+                assistantSamples += sample
+            }
+            val flushedCount = batchSessions.size
+            batchSessions.clear()
+            onBatchAdvance(flushedCount, batchResult.messagesInserted)
+        }
+
+        for (window in orderedWindows) {
+            if (isCancelled()) throw CancellationException("cancelled")
+            val preview = window.preview
+            val index = indexById[preview.sourceSessionId]
+            batchSessions += DeepSeekParser.parseSession(
+                text = reader.sessionText(preview.entryName),
+                expectedSessionId = preview.sourceSessionId,
+                fallbackUpdatedAt = index?.updatedAt,
+                fallbackStartedAt = index?.insertedAt,
+            )
+            if (batchSessions.size >= ImportRepository.CHAT_STREAM_BATCH_SIZE) {
+                flushChatBatch()
+            }
+        }
+        flushChatBatch()
+
+        val resolved = streamingTarget
+        return if (resolved == null) {
+            repo.completeSkippedGroup(
+                batchId = plan.id,
+                groupId = target.id,
+                target = null,
+                skippedSourceIds = skippedNewIds,
+                existingMessageCount = existingMessages,
+            )
+        } else {
+            repo.finalizeStreamingChatGroup(
+                batchId = plan.id,
+                groupId = target.id,
+                target = resolved,
+                sessionsImported = importedSessions,
+                sessionsSkipped = skippedSessions,
+                messagesInserted = groupMessagesInserted,
+                messagesExisting = existingMessages,
+                lastImportedAt = lastImportedAt,
+                userName = target.userName,
+                styleSamples = target.styleSamples,
+                assistantSamples = assistantSamples,
+            )
+        }
+    }
+
+    private suspend fun importScriptGroupStreaming(
+        reader: DeepSeekZip,
+        plan: ImportBatchPlan,
+        target: ImportBatchGroupPlan,
+        orderedWindows: List<ImportBatchWindowPlan>,
+        indexById: Map<String, SessionIndexRow>,
+        isCancelled: () -> Boolean,
+        onWindowAdvance: (deltaMessages: Int) -> Unit,
+    ): ImportBatchGroupResult {
+        val scriptRepo = scriptRepository ?: throw ImportException(ImportException.SESSION_FAILED)
+        val alreadyImportedIds = repo.findImportedSourceIds(
+            orderedWindows.map { it.preview.sourceSessionId to it.preview.sourceMessageIds },
+        )
+        if (target.targetCharacterId == null && orderedWindows.all { it.preview.sourceSessionId in alreadyImportedIds }) {
+            val skippedIds = orderedWindows.map { it.preview.sourceSessionId }
+            val existingCount = repo.countExistingMessagesForSources(skippedIds)
+            val result = repo.completeSkippedGroup(
+                batchId = plan.id,
+                groupId = target.id,
+                target = null,
+                skippedSourceIds = skippedIds,
+                existingMessageCount = existingCount,
+            )
+            repeat(orderedWindows.size) { onWindowAdvance(0) }
+            return result
+        }
+
+        val streamingTarget = requireNotNull(
+            repo.prepareStreamingTarget(
+                batchId = plan.id,
+                groupId = target.id,
+                userName = target.userName,
+                styleSamples = target.styleSamples,
+                allowCreateNew = true,
+            ),
+        )
+        var stagingScriptId: String? = null
+        try {
+            val scriptTitle = target.name.trim().ifBlank { ImportRepository.DEFAULT_CHARACTER_NAME }
+            stagingScriptId = scriptRepo.beginStagingScript(
+                threadId = streamingTarget.threadId,
+                title = scriptTitle,
+                sourceFileName = plan.zipName,
+                sourceFormat = "DEEPSEEK",
+            )
+            val pendingSections = ArrayList<StreamedScriptSection>(ScriptRepository.IMPORT_BATCH_MAX_SECTIONS)
+            var pendingChars = 0
+            var nextOrderIndex = 0
+            var windowSceneNumber = 0
+            val processedWindows = ArrayList<ScriptWindowRecord>(orderedWindows.size)
+            val skippedIds = ArrayList<String>()
+            var skippedExistingMessages = 0
+            var lastTailSessionId: String? = null
+            var lastTailTurns: List<DeepSeekTurn> = emptyList()
+            val assistantSamples = ArrayList<String>(MAX_STREAM_STYLE_SAMPLES)
+
+            for (window in orderedWindows) {
+                if (isCancelled()) throw CancellationException("cancelled")
+                val preview = window.preview
+                if (preview.sourceSessionId in alreadyImportedIds) {
+                    skippedIds += preview.sourceSessionId
+                    skippedExistingMessages += repo.countExistingMessagesForSources(listOf(preview.sourceSessionId))
+                    onWindowAdvance(0)
+                    continue
+                }
+                val index = indexById[preview.sourceSessionId]
+                val session = DeepSeekParser.parseSession(
+                    text = reader.sessionText(preview.entryName),
+                    expectedSessionId = preview.sourceSessionId,
+                    fallbackUpdatedAt = index?.updatedAt,
+                    fallbackStartedAt = index?.insertedAt,
+                )
+                windowSceneNumber++
+                lastTailTurns = extractScriptTailTurns(session.turns)
+                lastTailSessionId = session.sourceSessionId
+                for (turn in session.turns) {
+                    if (assistantSamples.size >= MAX_STREAM_STYLE_SAMPLES) break
+                    if (turn.role == DeepSeekTurn.ROLE_ASSISTANT) {
+                        val trimmed = turn.text.trim()
+                        if (trimmed.isNotEmpty()) {
+                            assistantSamples += trimmed.take(STYLE_SAMPLE_TRUNCATE_CHARS)
+                        }
+                    }
+                }
+                processedWindows += ScriptWindowRecord(
+                    sourceSessionId = session.sourceSessionId,
+                    title = session.title,
+                    sourceStartedAt = session.sourceStartedAt,
+                    sourceMessageCount = session.sourceMessageCount,
+                    lastTurnAt = session.turns.maxOf { it.at },
+                )
+
+                val formatted = formatSessionAsScriptText(session.turns)
+                val baseTitle = session.title?.trim()?.takeIf { it.isNotEmpty() } ?: "第 $windowSceneNumber 幕"
+                if (formatted.length <= ScriptSplitter.CHAPTER_SPLIT_MAX_CHARS) {
+                    pendingSections += StreamedScriptSection(
+                        orderIndex = nextOrderIndex++,
+                        title = baseTitle,
+                        content = formatted,
+                        charCount = formatted.length,
+                        isOutline = false,
+                    )
+                    pendingChars += formatted.length
+                } else {
+                    val subParts = ScriptSplitter.softSplit(
+                        text = formatted,
+                        minChars = ScriptSplitter.SOFT_SPLIT_MIN_CHARS,
+                        maxChars = ScriptSplitter.CHAPTER_SPLIT_MAX_CHARS,
+                    )
+                    if (subParts.size <= 1) {
+                        val content = subParts.firstOrNull() ?: formatted
+                        pendingSections += StreamedScriptSection(
+                            orderIndex = nextOrderIndex++,
+                            title = baseTitle,
+                            content = content,
+                            charCount = content.length,
+                            isOutline = false,
+                        )
+                        pendingChars += content.length
+                    } else {
+                        subParts.forEachIndexed { idx, part ->
+                            pendingSections += StreamedScriptSection(
+                                orderIndex = nextOrderIndex++,
+                                title = "$baseTitle (${idx + 1}/${subParts.size})",
+                                content = part,
+                                charCount = part.length,
+                                isOutline = false,
+                            )
+                            pendingChars += part.length
+                        }
+                    }
+                }
+
+                if (
+                    pendingSections.size >= ScriptRepository.IMPORT_BATCH_MAX_SECTIONS ||
+                    pendingChars >= ScriptRepository.IMPORT_BATCH_MAX_CHARS
+                ) {
+                    scriptRepo.appendStagingSectionsBatch(
+                        scriptId = stagingScriptId,
+                        threadId = streamingTarget.threadId,
+                        batch = pendingSections,
+                    )
+                    pendingSections.clear()
+                    pendingChars = 0
+                }
+                onWindowAdvance(0)
+            }
+
+            if (isCancelled()) throw CancellationException("cancelled")
+            if (processedWindows.isEmpty()) {
+                withContext(NonCancellable) {
+                    stagingScriptId?.let { runCatching { scriptRepo.discardStagingScript(it) } }
+                }
+                return repo.completeSkippedGroup(
+                    batchId = plan.id,
+                    groupId = target.id,
+                    target = streamingTarget,
+                    skippedSourceIds = skippedIds,
+                    existingMessageCount = skippedExistingMessages,
+                )
+            }
+            if (pendingSections.isNotEmpty()) {
+                scriptRepo.appendStagingSectionsBatch(
+                    scriptId = stagingScriptId,
+                    threadId = streamingTarget.threadId,
+                    batch = pendingSections,
+                )
+                pendingSections.clear()
+                pendingChars = 0
+            }
+
+            val result = repo.finalizeScriptBatchGroup(
+                batchId = plan.id,
+                groupId = target.id,
+                target = streamingTarget,
+                scriptRepository = scriptRepo,
+                stagingScriptId = stagingScriptId,
+                scriptTitle = scriptTitle,
+                processedWindows = processedWindows,
+                skippedSourceIds = skippedIds,
+                skippedExistingMessages = skippedExistingMessages,
+                tailSessionId = lastTailSessionId,
+                tailTurns = lastTailTurns,
+                userName = target.userName,
+                styleSamples = target.styleSamples,
+                assistantSamples = assistantSamples,
+                isCancelled = isCancelled,
+            )
+            stagingScriptId = null
+            return result
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                stagingScriptId?.let { runCatching { scriptRepo.discardStagingScript(it) } }
+                runCatching { repo.cleanupAbortedNewTarget(plan.id, target.id, streamingTarget) }
+            }
+            throw t
+        }
+    }
+
     // ------------------------------------------------------------------ 内部
 
     /** 一次整理计划 + 实际生效的范围（90 天空时会回退到全部）。 */
@@ -910,7 +1285,7 @@ class DeepSeekImporter(
     /**
      * 算整理计划；`LAST_90_DAYS` 范围内 0 片时**自动回退到 ALL 重算一次**。
      *
-     * 为什么回退（建议）：默认范围是最近 90 天，而导入的 ZIP 可能
+ * 回退原因：默认范围是最近 90 天，而导入的 ZIP 可能
      * 「全部早于 90 天」——此时 90 天计划是 0 片，修复前会被标记成「已整理」，记忆面板入口
      * 也被藏掉，用户再也没有入口整理全部范围。回退后若 ALL 仍 0 片（范围内确实没有可整理的
      * 往事），调用方不标记、只给一行「没有可整理的旧事」。
@@ -945,12 +1320,12 @@ class DeepSeekImporter(
     }
 
     /**
-     * 从数据库重建 `ImportedSegment` 列表（`「重建 List<ImportedSegment>」）。
+     * 从数据库重建 `ImportedSegment` 列表。
      *
-     * - 只取 `batonReason="IMPORT"` 的段（§4.5：仅标注，不驱动别的逻辑）；
+     * - 只取 `batonReason="IMPORT"` 的段；该标记不驱动其它逻辑；
      * - `messageIds` 用 `bySegment` 的写入顺序（导入段内时间严格递增，查询按 createdAt ASC）；
      * - DB 不存 `sourceSessionId`，这里优先用本次 summary 里的映射，续导拿不到时填空串
-     *   （的 index/plan/run 都不读它）。
+ *   （索引和整理流程都不读取它）。
      */
     private suspend fun rebuildImportedSegments(
         threadId: String,
@@ -975,19 +1350,61 @@ class DeepSeekImporter(
 
     companion object {
 
-        /** 费用粗估口径（§7「粗估」行）：tokens ≈ 字节 / 4。 */
+    /** 费用粗估口径：tokens ≈ 字节 / 4。 */
         const val BYTES_PER_TOKEN: Double = 4.0
 
-        /** 整理分片预算（§7：40k token/片；与 `BatonPolicy.shard` 的 40_000 一致）。 */
+    /** 整理分片预算：40k token/片；与 `BatonPolicy.shard` 的 40_000 一致。 */
         const val SHARD_TOKENS: Int = 40_000
 
-        /** 每片估算价（§7：¥0.096/片，按 40k 输入 + 2k 输出估；不是账单）。 */
+    /** 每片估算价：¥0.096/片，按 40k 输入 + 2k 输出估；不是账单。 */
         const val YUAN_PER_SHARD: Double = 0.096
 
-        /** 超过这个金额要二次确认（§2 >¥1）。*/
+    /** 超过 ¥1 要二次确认。 */
         const val CONSENT_YUAN_THRESHOLD: Double = 1.0
 
-        /** 续导指纹口径（§6）：`"zip 文件名:文件字节数"`。 */
+        private const val MAX_STREAM_STYLE_SAMPLES: Int = 20
+        private const val STYLE_SAMPLE_TRUNCATE_CHARS: Int = 160
+
+        internal fun formatSessionAsScriptText(turns: List<DeepSeekTurn>): String {
+            val sb = StringBuilder()
+            for (turn in turns) {
+                val body = turn.text.trim()
+                if (body.isEmpty()) continue
+                if (sb.isNotEmpty()) sb.append("\n\n")
+                sb.append(if (turn.role == DeepSeekTurn.ROLE_USER) "【你】\n" else "【TA】\n")
+                sb.append(body)
+            }
+            return sb.toString()
+        }
+
+        internal fun extractScriptTailTurns(
+            turns: List<DeepSeekTurn>,
+            maxMessages: Int = ImportRepository.SCRIPT_TAIL_MAX_MESSAGES,
+            maxChars: Int = ImportRepository.SCRIPT_TAIL_MAX_CHARS,
+        ): List<DeepSeekTurn> {
+            if (turns.isEmpty() || maxMessages <= 0 || maxChars <= 0) return emptyList()
+            val selected = ArrayList<DeepSeekTurn>(minOf(maxMessages, turns.size))
+            var totalChars = 0
+            for (i in turns.lastIndex downTo 0) {
+                if (selected.size >= maxMessages) break
+                val turn = turns[i]
+                val nextChars = totalChars + turn.text.length
+                if (nextChars > maxChars) {
+                    if (selected.isEmpty()) {
+                        var start = turn.text.length - maxChars
+                        if (start in 1 until turn.text.length && turn.text[start].isLowSurrogate()) start++
+                        selected.add(turn.copy(text = turn.text.substring(start)))
+                    }
+                    break
+                }
+                selected.add(turn)
+                totalChars = nextChars
+            }
+            selected.reverse()
+            return selected
+        }
+
+    /** 续导指纹口径：`"zip 文件名:文件字节数"`。 */
         fun fingerprintOf(zipName: String, zipSize: Long): String = "$zipName:$zipSize"
 
         /** Local archive identity for multi-window recovery; content, not name/size, determines resume. */

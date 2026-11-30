@@ -7,20 +7,20 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 带查询 / 片段的地址构造接口 URL。
+ * 带查询 / 片段的地址构造接口 URL（Q54-05，v0.5.5）。
  *
- * 缺陷：保存流程接受带 query / fragment 的地址（如
+ * 缺陷（第三方报告 Q54-05 / E07）：保存流程接受带 query / fragment 的地址（如
  * `https://example.invalid/v1?api-version=1`），但 `BaseUrl.endpoint` 旧实现是
  * `base + "/" + path` 的**字符串直接追加**，接口后缀会拼进 query 值：
  * `.../v1?api-version=1/chat/completions`，实际请求 path 仍是 `/v1`。
  *
  * 修后行为（`net/BaseUrl.kt`）：
- * 1. [BaseUrl.endpoint]：可解析时用 `HttpUrl.newBuilder.addPathSegments` 把接口后缀
- * 追加到 **path 末尾（query 之前）**，保留 query，丢弃 fragment；解析失败回退旧字符串拼接。
+ * 1. [BaseUrl.endpoint]：可解析时用 `HttpUrl.newBuilder().addPathSegments()` 把接口后缀
+ *    追加到 **path 末尾（query 之前）**，保留 query，丢弃 fragment；解析失败回退旧字符串拼接。
  * 2. [BaseUrl.withV1]：同理把 `v1` 作为路径段追加（path 已以 `/v1` 结尾则原样），保留 query。
- * 3. 标准地址（无 query / fragment）输出与 逐字符一致（本文件用断言锁住，防回归）。
+ * 3. 标准地址（无 query / fragment）输出与 v0.5.4 逐字符一致（本文件用断言锁住，防回归）。
  *
- * OkHttp 4.12.0 `HttpUrl.Builder` 的
+ * 依据：`` §1 Q54-05；OkHttp 4.12.0 `HttpUrl.Builder` 的
  * `addPathSegments` / `fragment(null)` 语义（本机用缓存里的 okhttp-4.12.0 实测：
  * path 追加在 query 之前、query 原样保留、fragment 丢弃）。
  */
@@ -63,7 +63,7 @@ class BaseUrlEndpointTest {
 
     @Test
     fun `无协议历史值带查询也按 URL 语义拼接`() {
-        // 及更早可能原样落盘这类值；请求侧先补 https 再拼路径（防御不退化）。
+        // v0.5.3 及更早可能原样落盘这类值；请求侧先补 https 再拼路径（F04 防御不退化）。
         assertEquals(
             "https://example.invalid/v1/chat/completions?api-version=1",
             BaseUrl.endpoint("example.invalid/v1?api-version=1", "chat/completions"),
@@ -162,7 +162,7 @@ class BaseUrlEndpointTest {
 
     @Test
     fun `endpoint 标准地址（无查询片段）输出与 v0_5_4 逐字符一致`() {
-        // 既有 BaseUrlSchemeTest 用例原样锁一遍： 只能是「带 query/fragment 时」的修正，
+        // 既有 BaseUrlSchemeTest 用例原样锁一遍：Q54-05 只能是「带 query/fragment 时」的修正，
         // 不能顺带改写标准地址的输出。
         assertEquals(
             "https://api.x.com/v1/chat/completions",
@@ -189,7 +189,7 @@ class BaseUrlEndpointTest {
 
     @Test
     fun `withV1 标准地址输出与 v0_5_4 逐字符一致`() {
-        // 生产调用点传进来的 base 都经过 BaseUrl.initial（= normalize，已去尾部 /），
+        // 生产调用点传进来的 base 都经过 BaseUrl.initial()（= normalize，已去尾部 /），
         // 覆盖正是这些形态。
         assertEquals("https://api.x.com/v1", BaseUrl.withV1("https://api.x.com"))
         assertEquals("https://api.x.com/v1", BaseUrl.withV1("https://api.x.com/v1"))
@@ -200,8 +200,8 @@ class BaseUrlEndpointTest {
 
     @Test
     fun `withV1 无协议与非法串保持旧输出`() {
-        // 后：无协议串会补 https 再解析并按 path 判断，但输出仍是原无协议写法
-        // （缓存键语义不变），与本用例的 断言逐个一致；非法串仍走字符串回退。
+        // v0.5.6 Q55-03 后：无协议串会补 https 再解析并按 path 判断，但输出仍是原无协议写法
+        // （缓存键语义不变），与本用例的 v0.5.4 断言逐个一致；非法串仍走字符串回退。
         assertEquals("api.deepseek.com/v1", BaseUrl.withV1("api.deepseek.com"))
         assertEquals("api.deepseek.com/v1", BaseUrl.withV1("api.deepseek.com/v1"))
         assertEquals("not a url/v1", BaseUrl.withV1("not a url"))

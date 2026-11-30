@@ -285,7 +285,7 @@ class GroupChatPagingUiTest {
 
         // Leave the pointer down while a real older-page response grows the latest row.
         // Compose test input retains unfinished gestures across calls (Android Developers:
-        // https://developer.android.com/reference/kotlin/androidx/compose/ui/test/SemanticsNodeInteraction(kotlin.Function1)).
+        // https://developer.android.com/reference/kotlin/androidx/compose/ui/test/SemanticsNodeInteraction#performTouchInput(kotlin.Function1)).
         list.performTouchInput {
             down(center)
             moveBy(Offset(0f, 42f), delayMillis = 80)

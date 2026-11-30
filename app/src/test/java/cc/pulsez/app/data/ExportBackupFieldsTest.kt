@@ -45,14 +45,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 验证导出字段契约与孤儿过滤。
+ * 导出字段契约与孤儿过滤（v0.5.2，brief §5.2-A / A1–A7 / §5.6.2-3）。
  *
  * Robolectric + 内存 Room（设施照 `AttachmentExportTest`）。覆盖：
  * - 新增字段逐项与实体一致（含可空字段 null/有值两态、`styleSamples` 的 `\u0001` 串与 null 两态）；
  * - 单聊 `characterId` = 角色 id / 群聊 = JSON `null`（不是 `""`）；既有 `""`/`0` 哨兵零变化；
  * - 外键孤儿会话整段跳过、其附件不导出、`skippedOrphanThreads` 计数；
  * - `exportTo` 把孤儿跳过数随 `Success` 上抛、文件完整；
- * - **端到端**：真实 `buildJson` 输出直接喂 `BackupParser.inspect` → Preview（禁止手写 JSON 冒充）。
+ * - **端到端（A7）**：真实 `buildJson` 输出直接喂 `BackupParser.inspect` → Preview（禁止手写 JSON 冒充）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -171,11 +171,11 @@ class ExportBackupFieldsTest {
     }
 
     /**
- * 核心种子：两个活跃角色（styleSamples 有值/为 null 两态）、两条单聊、一个群聊、
- * 一段含全部新增字段的 segment、两条记忆（null/有值两态）、消息、附件。
- *
- * @param withOrphan 追加「软删角色 + 其会话 + 消息 + 附件」的外键孤儿子种。
- */
+     * 核心种子：两个活跃角色（styleSamples 有值/为 null 两态）、两条单聊、一个群聊、
+     * 一段含全部新增字段的 segment、两条记忆（null/有值两态）、消息、附件。
+     *
+     * @param withOrphan 追加「软删角色 + 其会话 + 消息 + 附件」的外键孤儿子种。
+     */
     private suspend fun seed(withOrphan: Boolean) {
         seedCharacter("char-a", styleSamples = "样一\u0001样二")
         seedCharacter("char-b", styleSamples = null)
@@ -261,7 +261,7 @@ class ExportBackupFieldsTest {
         seedAttachment("att-g", messageId = "m-g1", fileName = "群图.jpg")
 
         if (withOrphan) {
-            // 软删角色 + 其会话：threadDao.active 不 join 角色，导出时必须按角色集合过滤掉。
+            // 软删角色 + 其会话：threadDao().active() 不 join 角色，导出时必须按角色集合过滤掉。
             seedCharacter("char-orphan", styleSamples = null, deletedAt = 123L)
             seedThread("thread-orphan", "char-orphan", ThreadKind.SINGLE, lastMessageAt = 50L)
             seedMessage("m-orphan", "thread-orphan", "seg-orphan", createdAt = 50L)
@@ -347,7 +347,7 @@ class ExportBackupFieldsTest {
         thread.getValue("memories").jsonArray.map { it.jsonObject }
             .first { it.getValue("value").jsonPrimitive.content == value }
 
-    // ---------------------------------------------------------------- / ：新增字段与既有空值
+    // ---------------------------------------------------------------- A1 / A3：新增字段与既有空值
 
     @Test
     fun `新增字段逐项与实体一致 既有空值表示零变化`() = runBlocking {
@@ -404,7 +404,7 @@ class ExportBackupFieldsTest {
         assertEquals("", thread(root, "thread-g").getValue("title").jsonPrimitive.content)
     }
 
-    // ---------------------------------------------------------------- ：thread.characterId 两态
+    // ---------------------------------------------------------------- A2：thread.characterId 两态
 
     @Test
     fun `单聊 characterId 是角色 id 群聊是 JSON null`() = runBlocking {
@@ -421,7 +421,7 @@ class ExportBackupFieldsTest {
         )
     }
 
-    // ---------------------------------------------------------------- / ：schema、孤儿过滤、附件
+    // ---------------------------------------------------------------- A4 / A5：schema、孤儿过滤、附件
 
     @Test
     fun `schema 仍为 3 且顶层必需键保留`() = runBlocking {
@@ -540,7 +540,7 @@ class ExportBackupFieldsTest {
         assertEquals(0, success.skippedOrphanThreads)
     }
 
-    // ---------------------------------------------------------------- / ：真实导出 → 识别
+    // ---------------------------------------------------------------- A7 / B-3：真实导出 → 识别
 
     @Test
     fun `真实 buildJson 输出可被 BackupParser 识别为预览 计数与种子一致`() = runBlocking {
@@ -557,7 +557,7 @@ class ExportBackupFieldsTest {
         assertEquals("att-a/att-g = 2 条", 2, preview.attachmentCount)
         assertEquals("孤儿跳过数随备份带出", 1, preview.skippedOrphanThreads)
 
-        // ExportPayload 的计数与真实字节数（UTF-8 字节，不是 String.length）。
+        // ExportPayload 的计数与真实字节数（B-4：UTF-8 字节，不是 String.length）。
         // 注意：exportedAt 是「导出当时」的时间，另跑一次 buildPayload 内容会差这一项，
         // 所以这里只比规模与字节数、不比整串。
         val payload = ExportService.buildPayload(db)

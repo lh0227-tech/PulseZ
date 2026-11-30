@@ -44,13 +44,13 @@ private const val NOTICE_VISIBLE_MILLIS: Long = 5_000
 /**
  * 记忆面板。
  *
- * 三条分支（` 验收）：
+ * 三条分支：
  * 1. 有导入旧事 → 顶部浅色提示块 +「整理往事」（可续跑、可停下、>¥1 先确认费用）；
  * 2. 没有记忆 → 空状态文案；
  * 3. 有记忆 → 分组列表 + 每行「…」菜单（忘掉 / 以后别再提这件事）。
  *
- * v0.4.1 追加：有 `dim=0` 的导入旧事且「找旧事」已配置时，多一块「让 TA 能按意思找旧事」
- * （补建向量；不自动执行、可停下；文案说清费用由用户的服务商收，`）。
+ * v0.4.1 WP10 追加：有 `dim=0` 的导入旧事且「找旧事」已配置时，多一块「让 TA 能按意思找旧事」
+ * （补建向量；不自动执行、可停下；文案说清费用由用户的服务商收）。
  *
  * 交互纪律：返回箭头 48dp + `AutoMirrored` 图标；触控目标 ≥48dp；
  * 不抢返回手势（页面级返回由 `AppRoot` 的预测性返回处理，本页不注册 `BackHandler`）；
@@ -79,7 +79,7 @@ fun MemoryScreen(
     onOpenFindOldThings: () -> Unit = {},
 ) {
     // 删除/别再提/整理结果这类反馈几秒后自己收起来；带引导按钮的提示留给用户操作。
-    // 是否有按钮、去哪个页面都由 state.noticeOpenTarget 决定（不再比较提示语字符串）。
+    // 是否有按钮、去哪个页面都由 state.noticeOpenTarget 决定（不再比较提示语字符串，S5）。
     LaunchedEffect(state.notice, state.noticeOpenTarget) {
         val notice = state.notice
         if (notice != null && state.noticeOpenTarget == null) {
@@ -112,7 +112,7 @@ fun MemoryScreen(
             )
         }
 
-        // 老数据「补建」：有 dim=0 的导入旧事且「找旧事」已配置才出现；
+        // 老数据「补建」（WP10，§15 V4）：有 dim=0 的导入旧事且「找旧事」已配置才出现；
         // 不自动执行，用户点了才用 TA 的找旧事服务（费用由服务商收）。
         if (state.semanticBackfillNeeded || state.backfilling) {
             SemanticBackfillBlock(
@@ -133,7 +133,7 @@ fun MemoryScreen(
         }
     }
 
-    // 费用二次确认（` 预估 >¥1 才问；确认前一分钱都没花）。
+    // 费用二次确认（预估 >¥1 才问；确认前一分钱都没花）。
     state.consentPlan?.let { plan ->
         AlertDialog(
             onDismissRequest = { onConfirmConsent(false) },
@@ -220,7 +220,7 @@ private fun NoticeLine(
     }
 }
 
-/** 引导按钮文案由目标派生（纯函数，`MemoryPanelLogicTest` 锁定）。*/
+/** 引导按钮文案由目标派生（纯函数，`MemoryPanelLogicTest` 锁定；S5）。 */
 internal fun openButtonLabel(target: NoticeOpenTarget): String = when (target) {
     NoticeOpenTarget.CHAT -> MemoryCopy.OPEN_SETTINGS
     NoticeOpenTarget.FIND_OLD_THINGS -> OPEN_FIND_OLD_THINGS
@@ -230,7 +230,7 @@ internal fun openButtonLabel(target: NoticeOpenTarget): String = when (target) {
 private const val OPEN_FIND_OLD_THINGS = "去添加"
 
 /**
- * 「这些是导入的旧事」提示块（` 导入未整理的分支）。
+ * 「这些是导入的旧事」提示块（导入未整理的分支）。
  *
  * 只要 thread 里还有 IMPORT 段就一直显示（部分整理过也显示，按钮变「再整理一些」）；
  * 整理完的段落仍在，但按钮文案按是否有断点区分，不假装「全整理完了」。
@@ -293,10 +293,10 @@ private fun ImportedHistoryBlock(
     }
 }
 
-// ------------------------------------------------------------------ 老数据补建
+// ------------------------------------------------------------------ 老数据补建（WP10）
 
 /**
- * 「让 TA 能按意思找旧事」提示块（v0.4.1 `）。
+ * 「让 TA 能按意思找旧事」提示块。
  *
  * 与上面的「整理往事」是两件事：这里只用用户填的「找旧事」服务给导入的旧事建检索向量，
  * 不调用聊天 AI、不写记忆。**不自动执行**：用户点了才跑（不静默花钱）。
@@ -390,10 +390,10 @@ private fun MemoryGroups(
 }
 
 /**
- * 一条记忆：正文 + 右侧「…」菜单（`每行右侧「…」）。
+ * 一条记忆：正文 + 右侧「…」菜单。
  *
  * 「以后别再提这件事」只对可以"被提起"的条目开放；RELATION（你们之间）没有这个语义，
- * 不显示（` 验收）。
+ * 不显示。
  */
 @Composable
 private fun MemoryRow(

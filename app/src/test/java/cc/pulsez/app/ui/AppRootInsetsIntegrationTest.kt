@@ -51,7 +51,7 @@ import org.robolectric.annotation.Config
 // first applicationContext that accesses it. Give this integration test its own Robolectric
 // instrumentation configuration/classloader so an earlier test's SettingsStore singleton cannot
 // redirect this test's writes. The extra package is an isolation marker; no app class lives there.
-// AndroidX PreferenceDataStoreDelegate.kt (1.1.1)
+// 依据：AndroidX PreferenceDataStoreDelegate.kt (1.1.1)
 // https://android.googlesource.com/platform/frameworks/support/%2B/4d1afbcddb04c4da9ff788d4ceb6add33f0e45ea/datastore/datastore-preferences/src/androidMain/kotlin/androidx/datastore/preferences/PreferenceDataStoreDelegate.kt
 // Robolectric SandboxManager.SandboxKey uses InstrumentationConfiguration; @Config adds these
 // instrumented packages to that configuration.
@@ -117,7 +117,7 @@ class AppRootInsetsIntegrationTest {
 
         compose.onNodeWithText(SINGLE_ROLE_NAME).assertHasClickAction().performClick()
         compose.waitForIdle()
-        // Wait for both ChatScreen composer and ChatViewModel.load setting ChatTopBar's non-clickable title
+        // Wait for both ChatScreen composer and ChatViewModel.load() setting ChatTopBar's non-clickable title
         // (and after ThreadsScreen's clickable CharacterCard finishes AnimatedContent exit).
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag(CHAT_COMPOSER_INPUT_TEST_TAG)

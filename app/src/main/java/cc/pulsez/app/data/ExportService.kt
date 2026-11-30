@@ -25,7 +25,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 
-/** 一次导出 payload 的完整结果与规模计数（internal，不是对外契约）。*/
+/** 一次导出 payload 的完整结果与规模计数（brief §5.3.2；internal，不是对外契约）。 */
 internal data class ExportPayload(
     val json: String,
     val byteSize: Int,
@@ -42,7 +42,7 @@ internal enum class ExportOverLimit { BYTES, MESSAGES, THREADS, CHARACTERS }
 internal sealed interface ExportResult {
     data class Success(
         val overLimit: List<ExportOverLimit>,
-        /** 本次因「角色已软删/不存在」整段跳过的会话数；0 表示没有跳过。*/
+        /** 本次因「角色已软删/不存在」整段跳过的会话数；0 表示没有跳过（X1）。 */
         val skippedOrphanThreads: Int = 0,
     ) : ExportResult
     data object WriteFailed : ExportResult
@@ -50,7 +50,7 @@ internal sealed interface ExportResult {
 }
 
 /**
- * 导出备份（不含图片本体、用量与费用、服务商地址与模型）。
+ * 导出备份（不含图片本体、用量与费用、服务商地址或模型）。
  *
  * 只导文本与元数据：不含向量（可由原文重建）、不含密钥、不含紧急联系人。
  * 带 schema 版本号，给以后的导入留兼容位。
@@ -59,17 +59,17 @@ internal sealed interface ExportResult {
  * `message.speakerCharacterId`、`memory_item.characterId` 一并带上，否则多角色/群聊数据
  * 导出去就丢了归属。仍然**不导密钥**（密钥在 SecretStore，不在本服务读取范围）。
  *
- * v0.5.0 起导出 **schema=3**：
+ * 导出 **schema=3**：
  * 顶层新增 `attachments` 数组，**只导元数据**——
  * `messageId / kind / mime / fileName / sizeBytes / width / height / createdAt`；
  * **绝不导** `localPath`（本机私有目录路径，换机/泄漏无意义）与 `remoteFileId`
  * （服务商文件句柄，属于账号内隐私，不能带出）。
- * `messageId` 让恢复方知道"哪条消息当时带过图"（` 决策）；
+ * `messageId` 让恢复方知道哪条消息当时带过图；
  * 只导**已绑定消息**的附件（草稿/孤儿不导出）。
  * 图片/文件**本体不进 JSON**：导出后新设备拿不到原图，只能看到「这条消息当时有图」的元数据。
- * 契约变更由文档代理同步 `。
+ * 图片和文件本体不包含在 JSON 中；这里只导出附件元数据。
  *
- * v0.5.2（前半）：
+ * 恢复所需的数据包括：
  * - 补齐恢复所需字段（message.segmentId/tokens、segment 时间跨度与换段原因、memory 可信度/重要度/
  *   发生与到期/首末见时间、character.styleSamples），schema 仍 3，既有字段名/含义/空值表示零变化；
  * - **角色已删除的整段会话不导出**（外键孤儿，只在配置回执里计数 `skippedOrphanThreads`；
@@ -78,29 +78,26 @@ internal sealed interface ExportResult {
  * - 明确「可导出、暂不可恢复」：**本版恢复不支持**——头像；图片/附件本体（元数据会导出但不恢复）；
  *   向量（只重建关键词，"按意思找旧事"需用户重新补建）；已删除的消息/角色；会话关系状态
  *   （`thread_state` 不导出）；用量与费用记录（本就不导出）；服务商地址与模型（不导出，要重新填）。
- *   恢复时按这份清单给用户逐项说明。
+ *   恢复界面会说明这些未恢复的数据。
  *
- * v0.6 多窗口导入：顶层可选 `importBatches` 保存批次、分组、窗口和来源归属；该数据只含状态/来源元数据，
- * 不复制聊天正文。依据：`
- * `data/db/PulsezDatabase.kt:140-205`、`data/repo/ImportRepository.kt:414-586,642-695`。
+ * 多窗口导入时，顶层可选的 `importBatches` 仅保存批次、分组、窗口和来源元数据，不复制消息正文。
  */
 object ExportService {
 
-    /** 当前导出 schema 版本（v0.5.0 起 = 3）。*/
+    /** 当前导出 schema 版本（v0.5.0 起 = 3）。 */
     const val SCHEMA: Int = 3
 
     suspend fun buildJson(container: AppContainer): String = buildPayload(container.database).json
 
     /**
-     * 纯数据层入口：只依赖 Room，不构造 `AppContainer`（`
-     * 导出/迁移这类可自动测的逻辑别被 AppContainer 卡住）。
+     * 纯数据层入口：只依赖 Room，不构造 `AppContainer`。
      *
      * 生产入口是 [buildJson] 的 `container` 重载，两者输出完全一致。
      */
     suspend fun buildJson(db: PulsezDatabase): String = buildPayload(db).json
 
     /**
-     * 组装一份完整导出（v0.5.2 前半）：
+     * 组装一份完整导出（v0.5.2 评审 02 前半，brief §5.2-A）：
      * 补齐恢复所需字段、过滤「角色已软删/不存在」的外键孤儿会话、统计规模与真实 UTF-8 字节数。
      *
      * 字段约定（写死，只增不改；schema 仍 3）：
@@ -133,7 +130,7 @@ object ExportService {
                         put("persona", character.persona)
                         put("greeting", character.greeting ?: "")
                         put("userName", character.userName ?: "")
-                        // v0.5.2：语气样本必须带上，否则恢复后 TA 说话的样子丢了。
+                        // v0.5.2（评审 02）：语气样本必须带上，否则恢复后 TA 说话的样子丢了。
                         // 实体是 `\u0001` 分隔串（Repositories.kt:49-51）；null 仍写 JSON null，不写 ""。
                         put("styleSamples", character.styleSamples)
                         put("sourceType", character.sourceType)
@@ -157,7 +154,7 @@ object ExportService {
         val threadArray = buildJsonArray {
             val threads = db.threadDao().active()
             threads.forEach { thread ->
-                // v0.5.2：外键孤儿会话——单聊指向的角色已软删/不存在 → 整条跳过
+                // v0.5.2（评审 02）：外键孤儿会话——单聊指向的角色已软删/不存在 → 整条跳过
                 // （其 messages/segments/memories/members 都不输出），并把跳过数带给 UI 回执。
                 // 群聊 characterId 为 null（Repositories.kt:138），保留。
                 val ownerId = thread.characterId
@@ -186,7 +183,7 @@ object ExportService {
                                 put("createdAt", message.createdAt)
                                 // v2：群聊里这条是谁说的；用户消息/单聊为空串
                                 put("speakerCharacterId", message.speakerCharacterId ?: "")
-                                // v0.5.2：段归属与用量，恢复时要还原到对应段。
+                                // v0.5.2（评审 02）：段归属与用量，恢复时要还原到对应段。
                                 put("segmentId", message.segmentId)
                                 put("tokens", message.tokens)
                                 message.citationsJson?.let { put("citationsJson", it) }
@@ -204,7 +201,7 @@ object ExportService {
                                 put("ordinal", segment.ordinal)
                                 put("summary", segment.summary ?: "")
                                 put("state", segment.state)
-                                // v0.5.2：段的时间跨度与换段原因，恢复后段头信息不丢。
+                                // v0.5.2（评审 02）：段的时间跨度与换段原因，恢复后段头信息不丢。
                                 put("firstMessageAt", segment.firstMessageAt)
                                 put("lastMessageAt", segment.lastMessageAt)
                                 put("tokenSum", segment.tokenSum)
@@ -224,11 +221,11 @@ object ExportService {
                                 put("status", memory.status)
                                 put("validFrom", memory.validFrom)
                                 put("validTo", memory.validTo ?: 0L)
-                                // v2：群聊里该角色自己的记忆；单聊为空串（按 thread 维度）
+                                 // v2：群聊里该角色自己的记忆；单聊为空串（按 thread 维度）
                                 put("characterId", memory.characterId ?: "")
-                                // v0.5.2：可信度/重要度/发生与到期/首末见时间。
+                                // v0.5.2（评审 02）：可信度/重要度/发生与到期/首末见时间。
                                 // confidence 实体是 Float，直接 put(Number)；JSON 数字不区分 float/double，
-                                // 按 Double 读。
+                                // W3b 按 Double 读。
                                 put("confidence", memory.confidence)
                                 put("importance", memory.importance)
                                 put("happenedAt", memory.happenedAt)
@@ -240,7 +237,7 @@ object ExportService {
                     }
                 }
 
-                // v2：群成员（ordinal 即发言顺序）
+                 // v2：群成员（ordinal 即发言顺序）
                 val memberArray = buildJsonArray {
                     db.threadMemberDao().membersOf(thread.id).forEach { member ->
                         add(
@@ -273,10 +270,10 @@ object ExportService {
         }
 
         // v3：附件元数据。只带白名单字段；localPath/remoteFileId 永不出现。
-        // v0.5.0 识图：补 `messageId` 建立"这条消息当时带过哪张图"的
+        // 补 `messageId`，让恢复方知道这条消息当时带过哪张图，
         // 关联；并且**只导已绑定到消息的附件**——草稿/孤儿附件不属于任何消息，导出后也无从还原，
-        // 只会让使用者拿到一堆对不上号的行。仍然不导图片本体/base64。
-        // v0.5.2：再加一层——`messageId` 必须属于**本次真的导出了**的消息（孤儿会话被跳过时，
+        // 只会让使用者拿到对不上号的行。仍然不导图片本体/base64。
+        // `messageId` 必须属于**本次真的导出了**的消息（孤儿会话被跳过时，
         // 它的附件元数据也不能出现，否则恢复侧会拿到指向不存在消息的行）。
         val attachmentArray = buildJsonArray {
             db.attachmentDao().allLive()
@@ -481,7 +478,7 @@ object ExportService {
     }
 
     /**
-     * 超限判据（**全部用 UTF-8 字节数 / 条数，不用 `String.length`**）。
+     * 超限判据（brief §5.2-E，**全部用 UTF-8 字节数 / 条数，不用 `String.length`**）。
      *
      * 顺序即优先级：BYTES → MESSAGES → THREADS → CHARACTERS；超限**仍完整导出、不截断用户数据**。
      * 常量唯一定义在 [BackupParser]，这里不写第二份数字。
@@ -494,10 +491,10 @@ object ExportService {
     }
 
     /**
-     * 把 JSON 写到 SAF 目标流。
+     * 把 JSON 写到 SAF 目标流（brief §5.2-B / §5.3.2）。
      *
      * **固定顺序：先 `jsonProvider()` 生成完整 JSON，成功后才 `open()`**——否则数据读取失败
-     * 会在 SAF 已创建的文档上留下 0 字节/半截内容（`CreateDocument` 在回调前就已建好文档）。
+     * 会在 SAF 已创建的文档上留下 0 字节/半截内容（`CreateDocument` 在回调前就已建好文档，R2）。
      * `open()`（云盘 provider 是阻塞 IPC）与 `write` **都在 `withContext(ioDispatcher)` 内**；
      * 失败语义：jsonProvider 抛错 → [ExportResult.DataFailed]；open 返回 null/抛错、write 抛错
      * → [ExportResult.WriteFailed]；成功 → `Success(emptyList(), 0)`。
@@ -535,9 +532,9 @@ object ExportService {
     }
 
     /**
-     * 生产导出等价物：整体在 `ioDispatcher`（默认 [Dispatchers.IO]）内
+     * 生产导出等价物（brief §5.3.2）：整体在 `ioDispatcher`（默认 [Dispatchers.IO]）内
      * 构建 payload（失败 → [ExportResult.DataFailed]，此时**不 open**）、算超限、再写流；
-     * 成功时把 `overLimit` 与 `payload.skippedOrphanThreads` 一起上抛（跳过数不得丢）。
+     * 成功时把 `overLimit` 与 `payload.skippedOrphanThreads` 一起上抛（X1：跳过数不得丢）。
      */
     internal suspend fun exportWith(
         payloadProvider: suspend () -> ExportPayload,
@@ -559,7 +556,7 @@ object ExportService {
     }
 
     /**
-     * 生产导出入口：`AppRoot` 的导出 launcher 只调它（payload 构建/写出/线程都在这层）。
+     * 生产导出入口：`AppRoot` 的导出 launcher 只调它（payload 构建/写出/线程都在这层，K1）。
      *
      * 可见性必须是 `internal`（第 6 轮阻断-2）：`ExportResult` 是 internal，public 函数暴露
      * internal 返回类型在 Kotlin 2.1.0 编译不过；**禁止把 `ExportResult` 提 public 来绕**。
@@ -575,13 +572,8 @@ object ExportService {
      * 清空全部数据：设置、导入偏好、群聊账本、库、密钥、用量、附件目录、三个缓存目录、
      * 同进程缩略图内存缓存。用户明确要求（确认框）时才调用。
      *
-     * v0.5.0 修复：旧实现只清 Room 与密钥，
-     * `filesDir/attachments` 里用户拍的照片会残留 —— 与「清空所有数据」的隐私承诺不符。
-     *
-     * v0.5.2 重写（` B / §4.3.5）：旧实现还漏了
-     * **4 个 DataStore**（设置 / 导入偏好 / 群聊账本 / 用量里的设置类字段）和
-     * **3 个缓存目录**（`cacheDir/voice`、`cacheDir/camera`、`cacheDir/import`），
-     * 确认框的「会删」清单与实现不一致；且密钥清空成功与否没有校验。本版按固定顺序重写：
+     * 清空流程覆盖数据库、设置、导入偏好、群聊账本、用量、密钥、附件目录、缓存目录和缩略图缓存。
+     * 只有在用户确认清空后才调用；具体执行顺序见下方步骤。
      *
      * 1. 【fail-fast】先取进程级 [AttachmentStore]（`PulsezApp.onCreate` 安装）；没装则**先抛**
      *    `STORE_NOT_INSTALLED`，避免「库清了、文件没清」的半清空状态；
@@ -625,6 +617,7 @@ object ExportService {
             // 原子转存到独立 raw queue。Room 的 clearAllTables 只清注册实体：
             // https://developer.android.com/reference/androidx/room/RoomDatabase#clearAllTables()
             container.database.clearAllTables()
+            container.scriptSearchStore.clearAll()
             // ③ 设置：单次 edit，保留协议同意记录；先失效密钥标志，再删密文（B ③→⑤）。
             container.settings.wipeUserData()
             // ④ 导入偏好（续导线索/整理进度/「已整理」标记）+ 群聊账本。
@@ -663,13 +656,14 @@ object ExportService {
             deleteTree(VoiceRecorderFiles.directory(cacheDir), delete)
             deleteTree(File(cacheDir, ImagePipeline.TEMP_DIR_NAME), delete)
             deleteTree(ImportCache.importDir(cacheDir), delete)
+            deleteTree(File(cacheDir, CardExportService.EXPORT_CACHE_DIR_NAME), delete)
             // ⑨ 同进程内存缓存：磁盘文件已删，但已解码的位图还在这张表里。
             ThumbnailCache.evictAll()
         }
     }
 
     /**
-     * 删除一个缓存目录（v0.5.2，` B ⑧ / §4.3.5）。
+      * 删除一个缓存目录。
      *
      * 这是清空流程里**唯一**的目录删除实现与判据；三个缓存目录都经它删除，测试也直接测它。
      *

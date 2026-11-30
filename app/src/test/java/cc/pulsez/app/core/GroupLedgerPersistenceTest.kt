@@ -7,9 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 群聊轮换账本序列化、反序列化与恢复的纯逻辑测试。
+ * 缺陷 D4 的纯逻辑验收：群聊轮换账本的「序列化 / 反序列化 / 恢复」。
  *
- * 的 `lastSpeakers` / `silentTurns` 只活在 ViewModel 内存里：杀进程重进后，
+ * v0.2.0 的 `lastSpeakers` / `silentTurns` 只活在 ViewModel 内存里：杀进程重进后，
  * 失败与 `[PASS]` 轮次（不落库）对冷落计数的影响全丢，轮换公平性会失真。
  * 这里不依赖 Android DataStore，只测核心事实：JSON 能写进去、能读回来、坏数据不崩、恢复规则正确。
  */

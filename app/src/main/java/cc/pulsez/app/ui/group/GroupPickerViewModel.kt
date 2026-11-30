@@ -21,7 +21,7 @@ data class GroupPickerUiState(
  * 成员选择。
  *
  * 这一版只读**现有**的 `container.characters.list()` 拿名字，不碰任何 data/core 新 API：
- * 「一起聊」通过写入 `thread.kind=GROUP` 和 `thread_member` 建群，并返回真实 `threadId`；
+ * 「一起聊」真正建群（write thread.kind=GROUP + thread_member，返回真实 threadId）由 Lead 接线，
  * 见 [buildDraft] 里的 TODO。
  */
 class GroupPickerViewModel(private val container: AppContainer) : ViewModel() {
@@ -80,7 +80,7 @@ class GroupPickerViewModel(private val container: AppContainer) : ViewModel() {
         if (members.size < GroupRules.MIN_MEMBERS) return null
         return GroupChatUiState(
             members = members,
-            // 群名先留默认「你们几个」 允许自定义群名，v0.2 不做入口
+            // 群名先留默认「你们几个」； 允许自定义群名，v0.2 不做入口
             title = GroupChatUiState.TITLE_DEFAULT,
         )
     }

@@ -15,10 +15,9 @@ import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 /**
- * ZIP 读取限额（`「限额」行）。
+ * ZIP 读取限额。
  *
- * 注意：条目上限以 的 `100_000` 为准；**不采用** ` 里的
- * `2_000`（「依据」明确要求以计划为准）。
+ * 注意：条目上限为 `100_000`。
  *
  * @property entries 中央目录条目总数上限（含目录条目）
  * @property entryBytes 单条解压后字节上限
@@ -28,8 +27,8 @@ import java.util.zip.ZipFile
  */
 data class ZipLimits(
     val entries: Int = 100_000,
-    val entryBytes: Long = 16L * 1024 * 1024,
-    val totalBytes: Long = 512L * 1024 * 1024,
+    val entryBytes: Long = 32L * 1024 * 1024,
+    val totalBytes: Long = 2L * 1024 * 1024 * 1024,
     val maxRatio: Long = 2_000L,
     val zipBytes: Long = 300L * 1024 * 1024,
 ) {
@@ -39,9 +38,9 @@ data class ZipLimits(
 }
 
 /**
- * 导入失败原因码。UI 层按码给「人话」，不展示任何正文（` 错误码表）。
+ * 导入失败原因码。UI 层按码给「人话」，不展示任何正文。
  *
- * 与计划 §5 表格的映射：
+ * 原因码映射：
  * - `NOT_ZIP`：魔数不对
  * - `BAD_ZIP`：打开期平台异常（坏格式 / 重名 / 平台路径校验 / JDK 17 对加密条目的 CEN 拒绝）
  * - `ENCRYPTED_OR_DAMAGED`：读取期平台异常（加密流、坏 deflate 数据、截断条目）
@@ -78,8 +77,7 @@ class ZipImportException(
 /**
  * 条目名规则（纯函数，独立可测）。
  *
- * 依据：`「条目名」行、`（Zip Slip：
- * `java.util.zip` 不检查 `../`，必须自己做）。本项目**不把 ZIP 解压到磁盘**，校验仍必须做：
+ * 条目名需要防止 `../` 路径穿越。本项目**不把 ZIP 解压到磁盘**，校验仍必须做：
  * 条目名参与白名单判断与后续会话 id 推导，脏名字不应流进下游。
  */
 object ZipEntryNames {
@@ -128,7 +126,7 @@ object ZipEntryNames {
 }
 
 /**
- * DeepSeek 导出 ZIP 的安全只读封装（` 契约、§5 安全与限额）。
+ * DeepSeek 导出 ZIP 的安全只读封装。
  *
  * 设计要点：
  * 1. **不落盘解压**：条目内容只读进内存，按条处理；`_files/` 图片等不在白名单内，不读。
@@ -138,9 +136,9 @@ object ZipEntryNames {
  *    CRC32 与「声明大小 == 实际字节数」双重对账。
  * 4. **一层公共前缀**：根上没有 `manifest.json`、但唯一顶层目录下有（第三方文档画成
  *    `deepseek_data-YYYY-MM-DD/` 目录树）时剥掉前缀，后续条目名统一规范化
- *    （` 未核实项 2 的防御性处理）。
+ *    这是针对未知导出结构的防御性处理。
  * 5. **严格 UTF-8**：`CodingErrorAction.REPORT`，只容忍并剥掉 UTF-8 BOM；不回退 GB18030
- *    （`GB18030 回退会把坏字节静默解成乱码，脏数据比失败更糟）。
+ *    不回退 GB18030，避免把坏字节静默解成乱码。
  *
  * 线程模型：实例非线程安全（内部有累计读取计数），按会话串行使用；`close()` 后释放文件句柄。
  */
@@ -247,7 +245,7 @@ class DeepSeekZip private constructor(
                 }
             }
         } catch (e: ZipException) {
-            // 读取期平台异常：加密流或坏 deflate 数据。不自己判加密（计划 §5「平台异常」行）。
+        // 读取期平台异常：加密流或坏 deflate 数据。不自己判加密。
             throw ZipImportException(ZipErrorCodes.ENCRYPTED_OR_DAMAGED, "条目读取失败", e)
         } catch (e: IOException) {
             throw ZipImportException(ZipErrorCodes.ENCRYPTED_OR_DAMAGED, "条目读取失败", e)
@@ -298,7 +296,7 @@ class DeepSeekZip private constructor(
 
     companion object {
 
-        /** 读块 64 KiB：与 `「8 KB–64 KB 块」一致。*/
+        /** 读块 64 KiB。 */
         private const val READ_CHUNK = 64 * 1024
 
         /** 预分配 BAOS 容量的上限（默认单条上限 16 MiB，正常条目一次分配）。 */
@@ -307,7 +305,7 @@ class DeepSeekZip private constructor(
         private const val UTF8_BOM_SIZE = 3
 
         /**
-         * 打开 ZIP 并建好白名单索引。**构造期异常统一 catch 成人话错误码**（计划 §5）。
+ * 打开 ZIP 并建好白名单索引。**构造期异常统一 catch 成人话错误码**。
          *
          * @throws ZipImportException `NOT_FOUND` / `NOT_ZIP` / `TOO_LARGE` /
          *   `TOO_MANY_ENTRIES` / `BAD_ZIP`
@@ -367,7 +365,7 @@ class DeepSeekZip private constructor(
                     normalized == ZipEntryNames.SESSION_INDEX ||
                     ZipEntryNames.isSessionFile(normalized)
                 ) {
-                    // 重名取第一条（` 对真实世界重复条目的处理口径）。
+                    // 重名时保留第一条。
                     result.putIfAbsent(normalized, entry)
                 }
             }

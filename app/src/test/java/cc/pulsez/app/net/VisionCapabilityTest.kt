@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 识图能力门禁测试。
+ * 识图能力门禁（，`` §2 Q3；`` B5）。
  *
  * 三条硬规则：
  * 1. 端点必须是 DeepSeek 官方 → 第三方端点永远不可用（**绝不回退 host**）；
@@ -54,7 +54,7 @@ class VisionCapabilityTest {
 
     @Test
     fun `第三方端点即使模型是 flash 也不可用`() {
-        // 关键断言：endpoint 判定不通过时，模型名再像也不放行（「绝不回退 host」）。
+        // 关键断言：endpoint 判定不通过时，模型名再像也不放行（技术评审 B5「绝不回退 host」）。
         assertFalse(
             VisionCapability.isAvailable(
                 deepSeekProvider = false,

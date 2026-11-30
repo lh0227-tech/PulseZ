@@ -9,7 +9,7 @@ import org.junit.Test
 
 /**
  * 导入管线：格式判别优先级、边界提示、谁是"她"、人设草稿。
- * 规范见、。
+ * 规范见 、§5、§7。
  */
 class ImportPipelineTest {
 

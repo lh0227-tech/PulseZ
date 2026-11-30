@@ -14,11 +14,7 @@ import cc.pulsez.app.wire.Pricing
  * 所以门禁与识图同一套口径：**只在 DeepSeek 官方端点 + 聊天密钥已配置时可用**，
  * 第三方端点不显示入口、不显示假开关。
  *
- * 依据：
- * - （ASR 不是 OpenAI 兼容端点）、
- *   §4.1「需要用户另配服务 / 按端点降级」；
- * - （不支持就置灰并说明）；
- * - 端点判定复用全工程唯一的 `Settings.isDeepSeekProvider()`（net/DeepSeekEndpoint.kt）。
+ * 端点判定复用 `Settings.isDeepSeekProvider()`（`net/DeepSeekEndpoint.kt`）。
  *
  * 纯函数、无 Android 依赖：可直接 JVM 单测（`VoiceInputGateTest`）。
  */
@@ -26,7 +22,7 @@ enum class AsrAvailability {
     /** DeepSeek 官方端点 + 聊天密钥已配置：语音输入可用。 */
     AVAILABLE,
 
-    /** 第三方端点：`/v1/tools/asr` 是 DeepSeek 私有形状，不可用（入口隐藏）。*/
+    /** 第三方端点：`/v1/tools/asr` 是 DeepSeek 私有形状，不可用（入口隐藏）。 */
     NOT_DEEPSEEK,
 
     /** DeepSeek 端点但还没填聊天密钥：不可用（引导去设置填密钥）。 */
@@ -71,14 +67,13 @@ enum class VoiceQuotaReason {
 }
 
 /**
- * 录音前的花费上限预检（第 11 项；复用 [UsageLimits] 的判定口径）。
+ * 录音前的花费上限预检；复用 [UsageLimits] 的判定口径。
  *
  * 口径：按**最长录音 60 秒**的预估费用（[Pricing.asrEstimateYuan]）先加到已花金额上，
  * 再看是否会达到/超过用户设的日/月上限（上限 0 = 不限制）。这样用户按下麦克风前就能
  * 知道「这一条可能把今天额度用光」，而不是录完/转写完才发现。
  *
- * 为什么不按已有录音长度预检：录音长度在按下时未知，只能按自限上限保守估；
- * 单次 60 秒预估约 ¥0.014（按官方 list 价折算，见 `），误报成本很低。
+ * 按下录音时还不知道实际时长，因此按录音器的最长时长保守估算。
  */
 object VoiceQuotaGate {
 

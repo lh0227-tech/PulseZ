@@ -9,7 +9,7 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-/** 图片处理失败的可读错误码（错误不吞，UI 按码换人话）。*/
+/** 图片处理失败的可读错误码（：错误不吞，UI 按码换人话）。 */
 object ImageErrorCodes {
     /** 解码/编码失败或不是图片（损坏文件、加密图、不支持的格式）。 */
     const val BAD_IMAGE = "BAD_IMAGE"
@@ -31,15 +31,15 @@ class ImageProcessingException(
 ) : Exception(code, cause)
 
 /**
- * 手写压缩流水线（v0.5.0 方案 A+）。
+ * 图片压缩流水线。
  *
  * 顺序（每一步都为了一个具体问题）：
  * 1. `inJustDecodeBounds` 先读尺寸 → 算 `inSampleSize`（先解全图会 OOM）；
  * 2. 按采样解码（`ARGB_8888`：要能画透明通道，铺白时才有原色）；
  * 3. **EXIF 方向转正**（相机竖拍/相册旋转；平台 `BitmapFactory` 不自动应用方向，
- *    官方推荐用 AndroidX ExifInterface，见 `）；
+ *    使用 AndroidX ExifInterface 读取方向信息；
  * 4. 等比缩到长边 ≤ [ImageMath.MAX_EDGE]（`createScaledBitmap`）；
- * 5. 透明底铺白（透明 PNG 直接转 JPEG 会变黑底）；
+ * 5. 透明底铺白，避免透明 PNG 直接转 JPEG 后变黑底；
  * 6. `compress(JPEG, 80)` → 字节 + 宽高。
  *
  * 线程：同步阻塞；调用方必须在 `Dispatchers.IO`（`ImagePipeline` 已统一包住）。

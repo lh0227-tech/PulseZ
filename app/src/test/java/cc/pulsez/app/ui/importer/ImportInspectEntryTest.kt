@@ -43,18 +43,18 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * VM 三个入口与状态语义。
+ * VM 三入口与状态语义（v0.5.2，brief §5.2-D/F3 / §5.6.2-5）。
  *
  * Robolectric + `Dispatchers.setMain(StandardTestDispatcher(testScheduler))`，并**显式**把
- * `workDispatcher` 注入成同一 scheduler 的 dispatcher。注入 `inspector`/
+ * `workDispatcher` 注入成同一 scheduler 的 dispatcher（brief §5.6.1）。注入 `inspector`/
  * `pipelineParse` 计数，锁住：
  * - 文件/粘贴/分享三入口的备份识别：Preview/Rejected 时 `raw == ""`、`pipelineParse` 0 次；
  * - `Normal` 分支仍写 `raw`、调用一次解析；两个方向都清旧状态；
- * - 分享入口一次性消费（二次调用不再 inspect、不再改状态）；
- * - `inspectAndParse` 首行空白守卫（状态零变化 + 两个注入缝 0 次）；
- * - `parse` 空 raw 回归、`resetToEdit` 清理清单；
- * - 防重入（suspend 注入缝挂起时 `busy == true`，第二次直调立即返回）；
- * - **端到端**：真实 `ExportService.buildJson` 输出 → VM 识别为备份预览（禁止手写 JSON 冒充）。
+ * - 分享入口一次性消费（二次调用不再 inspect、不再改状态，D2）；
+ * - `inspectAndParse` 首行空白守卫（F3：状态零变化 + 两个注入缝 0 次）；
+ * - `parse()` 空 raw 回归、`resetToEdit` 清理清单（D6）；
+ * - 防重入（B-1：suspend 注入缝挂起时 `busy == true`，第二次直调立即返回）；
+ * - **端到端（A7/B-3）**：真实 `ExportService.buildJson` 输出 → VM 识别为备份预览（禁止手写 JSON 冒充）。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -246,7 +246,7 @@ class ImportInspectEntryTest {
 
     @Test
     fun `普通 PASTE 6MB 无形状文本 仍是 Normal 并进入解析`() = vmTest {
-        // 真实 inspector（默认 BackupParser），只替换 pipeline 计数；6MB 用例见 H3。
+        // 真实 inspector（默认 BackupParser），只替换 pipeline 计数；6MB 用例见 brief H3。
         // 内存：约 6.3M 字符 ≈ 13 MB（用例内注明）。
         val pipelineCount = intArrayOf(0)
         val vm = ImportViewModel(
@@ -267,7 +267,7 @@ class ImportInspectEntryTest {
         assertNull(vm.state.value.backupRejected)
     }
 
-    // ---------------------------------------------------------------- 空白守卫
+    // ---------------------------------------------------------------- F3 空白守卫
 
     @Test
     fun `空白文本守卫 静默 状态零变化 两个注入缝 0 次`() = vmTest {
@@ -289,7 +289,7 @@ class ImportInspectEntryTest {
         assertNull(vm.state.value.error)
     }
 
-    // ---------------------------------------------------------------- parse 空 raw 回归
+    // ---------------------------------------------------------------- parse() 空 raw 回归
 
     @Test
     fun `parse 空 raw 保持既有提示 不调注入缝`() = vmTest {
@@ -332,7 +332,7 @@ class ImportInspectEntryTest {
         assertNull("必须清 createdId 防旧 id 重导航", vm.state.value.createdId)
     }
 
-    // ---------------------------------------------------------------- 防重入
+    // ---------------------------------------------------------------- 防重入（B-1）
 
     @Test
     fun `busy 防重入 第二次直调立即返回 状态只应用一次`() = vmTest {
@@ -374,7 +374,7 @@ class ImportInspectEntryTest {
         assertFalse(vm.state.value.busy)
     }
 
-    // ---------------------------------------------------------------- 端到端
+    // ---------------------------------------------------------------- 端到端（A7 / B-3）
 
     @Test
     fun `真实 buildJson 输出经 VM 识别为备份预览 不走人设解析`() {

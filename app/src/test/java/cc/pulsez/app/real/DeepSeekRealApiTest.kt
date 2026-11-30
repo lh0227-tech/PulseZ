@@ -24,21 +24,21 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 真实 DeepSeek API 冒烟测试（ · // 的端到端验证）。
+ * 真实 DeepSeek API 冒烟测试（v0.3 · 任务书 F1/F2/F3 的端到端验证）。
  *
- * ## 密钥安全（ 款 / ）
+ * ## 密钥安全（ 4 款 / 任务书）
  * - Key **只**从环境变量 `PULSEZ_REAL_KEY` 读取，代码、日志、断言消息里都不出现；
  * - 未设置该变量时（CI / 离线开发机）每个用例被 [Assume] 跳过，**不会失败**；
  * - 本测试不打印请求头、不打印完整请求体、不打印 Key。
  *
  * ## 费用控制
- * - 上限 15 次真实 HTTP 请求，按次计。计数用注入的 OkHttp 拦截器（只 `incrementAndGet`，
- * 不读、不打印任何请求内容），全部用例跑完后由 [z_request_budget] 断言不超限。
+ * - 任务书上限 15 次真实 HTTP 请求，按次计。计数用注入的 OkHttp 拦截器（只 `incrementAndGet`，
+ *   不读、不打印任何请求内容），全部用例跑完后由 [z_request_budget] 断言不超限。
  * - 每条 prompt 都尽量短；`max_tokens` 只给到够用。
  *
  * ## 用法
  * ```
- * $env:PULSEZ_REAL_KEY=(Get-Content '<keyfile>' -Raw).Trim
+ * $env:PULSEZ_REAL_KEY=(Get-Content '<keyfile>' -Raw).Trim()
  * gradle --no-daemon testDebugUnitTest --tests 'cc.pulsez.app.real.*' --rerun-tasks
  * Remove-Item Env:PULSEZ_REAL_KEY
  * ```
@@ -190,7 +190,7 @@ class DeepSeekRealApiTest {
         requireNotNull(finished) { "单轮联网搜索应正常结束；failure=${run.failure}" }
         assertTrue("联网搜索正文不能为空", run.content.isNotBlank())
         if (finished.citations.isEmpty()) {
-            // 引用是服务端扩展字段，格式/是否下发可能变化 → 只记录，不判失败（口径）。
+            // 引用是服务端扩展字段，格式/是否下发可能变化 → 只记录，不判失败（任务书口径）。
             println("[REALAPI] d_web_search_single WARN 引用为空（只记录，不判失败）")
         }
     }
@@ -223,8 +223,8 @@ class DeepSeekRealApiTest {
         val first = requireNotNull(turn1.finished) { "搜索多轮的第 1 轮必须成功；failure=${turn1.failure}" }
 
         // pulsez 现状：历史只回传正文，**不回传 reasoning_content / server_tool_calls**。
-        // 按官方文档，带 tools 时缺 reasoning_content 应 400；
-        // LlmClient 的 降级应当自动去掉 tools 重试一次并标记 webSearchDropped。
+        // 按官方文档（、§3.4），带 tools 时缺 reasoning_content 应 400；
+        // LlmClient 的 F2 降级应当自动去掉 tools 重试一次并标记 webSearchDropped。
         val history = listOf(
             ChatMessage("user", q1),
             ChatMessage("assistant", turn1.content),
@@ -384,7 +384,7 @@ class DeepSeekRealApiTest {
         val total = requests()
         report("z_request_budget", "totalHttpRequests" to total, "limit" to MAX_REQUESTS)
         assertTrue(
-            "真实请求数超过上限 $MAX_REQUESTS 次：实际 $total 次",
+            "真实请求数超过任务书上限 $MAX_REQUESTS 次：实际 $total 次",
             total <= MAX_REQUESTS,
         )
     }
@@ -467,9 +467,9 @@ class DeepSeekRealApiTest {
     private fun elapsedMs(sinceNanos: Long): Long = (System.nanoTime() - sinceNanos) / 1_000_000L
 
     /**
- * 打印一行结构化实测值，并落到 `build/realapi/report.txt`（Gradle 的 XML 也会抓 stdout，
- * 双份便于事后核对）。不含 Key、不含请求头。
- */
+     * 打印一行结构化实测值，并落到 `build/realapi/report.txt`（Gradle 的 XML 也会抓 stdout，
+     * 双份便于事后核对）。不含 Key、不含请求头。
+     */
     private fun report(case: String, vararg fields: Pair<String, Any?>) {
         val line = "[REALAPI] $case " + fields.joinToString(" ") { (k, v) -> "$k=$v" }
         println(line)
@@ -481,16 +481,16 @@ class DeepSeekRealApiTest {
     }
 
     companion object {
-        /** DeepSeek 官方地址。 */
+        /** DeepSeek 官方地址（ / 任务书）。 */
         private const val BASE_URL = "https://api.deepseek.com"
 
-        /** 指定模型。 */
+        /** 任务书指定模型。 */
         private const val MODEL = "deepseek-flash"
 
         /** Key 只经环境变量进入进程，绝不写进代码 / 命令行参数 / 日志。 */
         private const val ENV_KEY = "PULSEZ_REAL_KEY"
 
-        /** 硬上限：真实 HTTP 请求 ≤ 15 次（含探测与降级重试）。 */
+        /** 任务书硬上限：真实 HTTP 请求 ≤ 15 次（含探测与降级重试）。 */
         private const val MAX_REQUESTS = 15
 
         private val requestCounter = AtomicInteger(0)
@@ -506,9 +506,9 @@ class DeepSeekRealApiTest {
         private var thinkingLowFirstContentMs: Long? = null
 
         /**
- * 复用 `HttpFactory.create` 的 OkHttpClient（不另写 HTTP），只加一个**纯计数**拦截器：
- * 统计真实请求数以守住 15 次预算；不读取、不打印请求内容与请求头。
- */
+         * 复用 `HttpFactory.create()` 的 OkHttpClient（不另写 HTTP），只加一个**纯计数**拦截器：
+         * 统计真实请求数以守住 15 次预算；不读取、不打印请求内容与请求头。
+         */
         private val http: OkHttpClient by lazy {
             HttpFactory.create().newBuilder()
                 .addInterceptor { chain ->

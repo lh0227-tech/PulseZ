@@ -11,10 +11,10 @@ import org.junit.Test
 /**
  * 输入条主按钮状态机回归（纯 JVM，不碰 Android / Compose）。
  *
- *
- * -（官方同一位置：发送 ↑ / 停止 ■ / 空态不放假语音）、
- *（PulseZ 落地版：空输入禁用箭头）、 方案 A；
- * -（停止按钮叫「停下」）；
+ * 依据：
+ * - （官方同一位置：发送 ↑ / 停止 ■ / 空态不放假语音）、
+ *   （PulseZ 落地版：空输入禁用箭头）；
+ * - （停止按钮叫「停下」）；
  * - `cc.pulsez.app.media.DraftRules`（图片准备中禁止发送；失败态不阻塞打字发送）。
  */
 class ComposerPrimaryStateTest {
@@ -61,7 +61,7 @@ class ComposerPrimaryStateTest {
         val state = ComposerPrimary.resolve(drafts = listOf(ready()), hasText = false, streaming = false)
         assertEquals(ComposerPrimaryIcon.ARROW_UP, state.icon)
         assertEquals(ComposerPrimaryAction.SEND, state.action)
-        assertTrue("只有图片、没文字也能发", state.enabled)
+        assertTrue("只有图片、没文字也能发（v0.5 识图既有行为）", state.enabled)
     }
 
     @Test

@@ -94,9 +94,9 @@ fun UsageScreen(
                 )
             }
 
-            // v0.5 识图：单列「图片」小项（验收 6）。
+    // 识图：单列「图片」小项。
             // 数值是预估（每张最多 1024 输入 token），文案必须带"预估、以账单为准"，
-            // 不能让用户以为是精确账单（文案纪律：不制造假数字）。
+            // 不能让用户以为是精确账单（ 文案纪律：不制造假数字）。
             if (state.snapshot.todayImageYuan > 0.0) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -108,7 +108,7 @@ fun UsageScreen(
 
             // v0.5.1 语音：与「其中图片」同构的小项，只在今天真的花过语音钱时出现（> 0）。
             // 金额按服务端返回的音频时长预估（`Pricing.asrEstimateYuan`），标「预估、以账单为准」，
-            // 不能让用户以为是精确账单（` 数字纪律；` 分类记账口径）。
+            // 不能让用户以为是精确账单。
             if (state.snapshot.todayVoiceYuan > 0.0) {
                 Spacer(Modifier.height(4.dp))
                 Text(

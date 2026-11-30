@@ -30,7 +30,7 @@ internal object BaseUrl {
         return resolvedBases[normalized] ?: normalized
     }
 
-    /** 404 后补 /v1 成功时调用；只记成功结果，失败不改缓存。*/
+    /** 404 后补 /v1 成功时调用；只记成功结果，失败不改缓存。 */
     fun remember(configuredNormalized: String, working: String) {
         if (configuredNormalized.isEmpty() || working.isEmpty() || working == configuredNormalized) return
         resolvedBases[configuredNormalized] = working
@@ -43,7 +43,7 @@ internal object BaseUrl {
      * 服务商文档里的整个 `.../v1/chat/completions`。这里统一成不带尾部 `/` 的 base，
      * `/v1` 的自动补全由调用方在 404 时重试一次并**记住**（见 [initial] / [remember]）。
      *
-     * v0.5.6 旧实现先对**整个字符串** `trimEnd('/')`、再对**整个字符串**做端点后缀
+     * 旧实现先对**整个字符串** `trimEnd('/')`、再对**整个字符串**做端点后缀
      * `endsWith` 判断，于是 query / fragment 会被当成路径的一部分处理：
      * - `https://x/v1?route=foo/` 会丢掉 query 值末尾的斜线；
      * - `https://x/v1?route=/models` 会变成 `?route=`；
@@ -67,9 +67,6 @@ internal object BaseUrl {
      * 有意行为修复（旧实现整串处理导致的错误）：`https://models` 这类「host 恰好以
      * `/models` 结尾、没有 path」的地址，旧实现会剥成 `https:`；现在 host 不参与后缀判断。
      *
-     * 依据：`
-     * `
-     * `。
      */
     fun normalize(raw: String): String {
         val value = raw.trim()
@@ -79,7 +76,7 @@ internal object BaseUrl {
     }
 
     /**
-     * base 的 **path** 是否已以 `/v1` 结尾（v0.5.6 旧实现是整串字符串尾判）。
+     * base 的 **path** 是否已以 `/v1` 结尾（旧实现是整串字符串尾判）。
      *
      * 旧实现 `base.endsWith("/v1")` 对带 query / fragment 的地址必然判错：
      * `https://x/v1?api-version=1` 末尾是 query，被判 false → 404 重试链里 [withV1] 会把
@@ -96,19 +93,17 @@ internal object BaseUrl {
     /**
      * 404 时补 `/v1` 重试用；已经以 `/v1` 结尾就原样返回。
      *
-     * v0.5.5 base 可能带 query（如 `https://x/v1?api-version=1`）。字符串尾判会把
+      * v0.5.5：base 可能带 query（如 `https://x/v1?api-version=1`）。字符串尾判会把
      * `/v1` 追加进 query 值（`...?api-version=1/v1`）。改成 URL 感知：可解析时按 **path**
      * 判断是否已以 `/v1` 结尾，未结尾就把 `v1` 作为路径段追加（在 query 之前）、保留 query、
      * 丢弃 fragment（fragment 本来就不会发送）；解析失败（空地址 / 非 http(s) scheme 等）
      * 回退原来的字符串拼接，保持历史行为不变。
      *
-     * v0.5.6 追加分支改为与 [normalize] 共用 [parseAddress] 的位置切片，无协议历史值
+      * 追加分支改为与 [normalize] 共用 [parseAddress] 的位置切片，无协议历史值
      * 也能 URL 感知——`api.x.com?api-version=1` 由旧回退拼成 `api.x.com?api-version=1/v1`
      * （把 `/v1` 拼进 query 值），现在得到 `api.x.com/v1?api-version=1`（仍无协议，缓存键
      * 语义不变）；标准地址输出与 v0.5.5 逐字符一致（`BaseUrlNormalizeTest` 锁定）。
      *
-     * 依据：` OkHttp 4.12.0
-     * `HttpUrl.Builder.addPathSegments` 的「路径段追加在 query 之前」语义（本机实测）。
      */
     fun withV1(base: String): String {
         val value = base.trim()
@@ -119,7 +114,7 @@ internal object BaseUrl {
     }
 
     /**
-     * 给用户填的地址补协议（` 用户口径、§2 修复映射）。
+     * 给用户填的地址补协议。
      *
      * 口径：
      * - 已含 `://`（`https://` / `http://` / 自定义 scheme）→ **原样保留**，不静默改写用户输入；
@@ -129,8 +124,8 @@ internal object BaseUrl {
      *   `localhost` / `127.0.0.1` / `10.0.2.2`，手机连局域网 http（如 `http://192.168.x.x:11434`）
      *   会被系统明文策略拦下。能否连通由系统的网络明文策略决定，与这里的保存口径无关。
      * - 不含 `://` → 补 `https://`（服务商文档常把地址写成 `api.deepseek.com/v1`）。
-     *   依据：`（根因已核实）——`net/JsonHttp.kt:46` 把拼好的串
-     *   直接交给 `Request.Builder().url()`，而 OkHttp 要求绝对 URL（含 scheme），否则抛
+      *   `net/JsonHttp.kt` 把拼好的串交给 `Request.Builder().url()`；无协议地址不能作为
+      *   绝对 URL 解析，否则会抛
      *   `IllegalArgumentException`，被 `LlmClient` / `EmbeddingClient` 映射成
      *   `BadResponse("invalid base url")`。
      *
@@ -148,13 +143,13 @@ internal object BaseUrl {
     /**
      * 拼接接口地址，例如 endpoint("https://api.x.com/v1", "models")。
      *
-     * 防御历史遗留值：v0.5.3 及更早的保存流程只 `trim` 后原样落盘，无协议地址
+      * 防御历史遗留值：v0.5.3 及更早的保存流程只 `trim` 后原样落盘，无协议地址
      * （如 `api.deepseek.com/v1`）会留在设置里；如果直接拼给 OkHttp 会抛
      * `IllegalArgumentException`（被映射成 `invalid base url`，聊天/找旧事全部请求失败，
      * 但保存时却显示成功）。这里统一先补 scheme 再拼路径，保证这类存量值能正常出网；
      * [normalize] / [initial] 的语义保持不变（缓存键仍是用户填的归一化值，不引入二次迁移）。
      *
-     * v0.5.5 base 可能带 query / fragment（保存流程接受这种地址，如
+      * v0.5.5：base 可能带 query / fragment（保存流程接受这种地址，如
      * `https://x/v1?api-version=1`）。旧实现是**字符串直接追加**，会把接口后缀拼进 query 值
      * （`.../v1?api-version=1/chat/completions`，实际请求 path 仍是 `/v1`）。改成 URL 感知：
      * - 只剥掉与本次要拼接的 [path] 完全匹配的端点后缀，避免 [initial] 已归一化后再次把
@@ -163,9 +158,8 @@ internal object BaseUrl {
      *   保留 query，丢弃 fragment（fragment 本来就不会发送）；
      * - 解析失败（空地址 / 自定义 scheme 等）→ 回退旧的字符串拼接，保持历史行为。
      *
-     * 依据：` OkHttp 4.12.0
-     * `HttpUrl.Builder.addPathSegments`/`fragment(null)` 语义（本机实测：path 在 query 之前、
-     * query 保留、fragment 丢弃）；二次归一化边界依据：[initial] 与 [normalizePath]。
+      * 本机实测：路径追加在 query 之前、query 保留、fragment 丢弃；二次归一化边界由
+      * [initial] 与 [normalizePath] 处理。
      */
     fun endpoint(base: String, path: String): String {
         val suffix = path.trimStart('/')
@@ -204,8 +198,7 @@ internal object BaseUrl {
      * 整个 `.../v1/chat/completions`。ASR 路径以官方 `/v1/tools/asr` 为准，所以先归一化到
      * origin 再拼，避免出现 `.../v1/v1/tools/asr` 或 `.../chat/completions/v1/tools/asr`。
      *
-     * 依据（`POST {origin}/v1/tools/asr`）、
-     * §3.5.1（`/v1/tools/...` 带 /v1，与根路径的 chat/files 不同）。
+     *
      *
      * @return 解析失败/空串返回空串（调用方按「地址无效」处理）
      */
@@ -227,7 +220,7 @@ internal object BaseUrl {
 
     /**
      * 把 base 地址拆成「前缀 = 原样的 `scheme://authority`（无协议时就是 authority）+
-     * 原始 path + 原始 query」的位置信息（v0.5.6）。fragment 不在保留范围内。
+     * 原始 path + 原始 query」的位置信息。fragment 不在保留范围内。
      *
      * 只用 `HttpUrl` 做**可解析性 + Host 合法性**校验，真正的字符重组仍基于原串位置切片：
      * `HttpUrl.toString()` 会做 host 小写、去显式默认端口等规范化，直接拿它当输出会让
@@ -297,7 +290,7 @@ internal object BaseUrl {
     ) {
         val path: String get() = source.substring(authorityEnd, pathEnd)
 
-        /** 只看 path 的 `/v1` 尾判（有无 query / fragment 都成立）。*/
+        /** 只看 path 的 `/v1` 尾判（有无 query / fragment 都成立）。 */
         fun pathEndsWithV1(): Boolean = path.trimEnd('/').endsWith("/v1")
 
         /** 保留原前缀与 query，只替换 path。 */
@@ -307,7 +300,7 @@ internal object BaseUrl {
         }
     }
 
-    /** 只对 path 做归一化：去尾 `/` → 剥端点后缀 → 再去尾 `/`（v0.5.6）。*/
+    /** 只对 path 做归一化：去尾 `/` → 剥端点后缀 → 再去尾 `/`。 */
     private fun normalizePath(path: String, endpointSuffix: String? = null): String {
         var value = path.trimEnd('/')
         val matchingSuffix = endpointSuffix?.trim('/')?.takeIf { it.isNotEmpty() }
@@ -324,7 +317,7 @@ internal object BaseUrl {
         return value
     }
 
-    /** 解析失败时的旧行为（v0.5.5 及更早）：整串去尾 `/` + 整串剥端点后缀。*/
+    /** 解析失败时的旧行为（v0.5.5 及更早）：整串去尾 `/` + 整串剥端点后缀。 */
     private fun normalizeByString(value: String): String {
         var result = value.trimEnd('/')
         for (suffix in ENDPOINT_SUFFIXES) {

@@ -6,12 +6,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
 /**
- * DeepSeek 导出 v3 的 DTO 与解析结果契约。
+  * DeepSeek 导出 v3 的 DTO 与解析结果契约。
  *
- * 依据：
- * - `（ZIP 结构、会话与消息字段）
- * - `（fragment 类型与消息状态）
- * - `（字段默认值、Json 配置）、§4.3（映射表与输出结构）
+  * 当前 DTO 覆盖 ZIP、会话与消息字段、fragment 类型、消息状态及输出映射。
  *
  * 三条硬约束：
  * 1. 字段全部可选或带默认值：缺字段不能让整段会话解析失败；
@@ -27,7 +24,7 @@ internal val deepSeekJson = Json {
  * `manifest.json`。
  *
  * `export_format_version` 保留为 [JsonElement]：官方目前给数字 `3`，但同一语义给字符串 `"3"`
- * 也能接受（§4.2）；最终必须等于 [ManifestVersion.SUPPORTED]。
+ * 也能接受；最终必须等于 [ManifestVersion.SUPPORTED]。
  */
 @Serializable
 data class DeepSeekManifestDto(
@@ -37,7 +34,7 @@ data class DeepSeekManifestDto(
 /**
  * `chat_session_index.json` 里的一行（会话索引）。
  *
- * 只保留下游实际用到的三个字段：Chatbox 与 DSH 两个官方实现都只校验这三项。
+ * 只保留下游实际用到的三个字段。
  */
 @Serializable
 data class SessionIndexRowDto(
@@ -49,7 +46,7 @@ data class SessionIndexRowDto(
 /**
  * `chat_sessions/<id>.json`：一段会话 + 完整消息树（`parent_id` 连成树，支持重新生成/编辑产生的分支）。
  *
- * 字段名严格按 `没有出现在这里的一律忽略（`ignoreUnknownKeys`）。
+ * 字段名与导出 JSON 对应；没有出现在这里的一律忽略（`ignoreUnknownKeys`）。
  */
 @Serializable
 data class DeepSeekSessionDto(
@@ -67,8 +64,8 @@ data class DeepSeekSessionDto(
  *
  * @property id 会话内自增；子节点 id 恒大于父节点
  * @property parentId 根为 null
- * @property role `USER` / `ASSISTANT`；文本方向以 fragment 类型为准（§4.3 映射表）
- * @property status `FINISHED` / `INCOMPLETE` / `WIP` 可保留，其它整条丢弃（§4.3）
+ * @property role `USER` / `ASSISTANT`；文本方向以 fragment 类型为准
+ * @property status `FINISHED` / `INCOMPLETE` / `WIP` 可保留，其它整条丢弃
  */
 @Serializable
 data class DeepSeekMessageDto(
@@ -81,7 +78,7 @@ data class DeepSeekMessageDto(
 )
 
 /**
- * 消息内容片段。类型语义见 `映射表见 `。
+ * 消息内容片段。类型语义和映射规则由解析器处理。
  *
  * `elapsed_secs` / `files` 只做契约占位：pulsez 不持久化思考内容与图片，解析时丢弃。
  */
@@ -93,7 +90,7 @@ data class DeepSeekFragmentDto(
     val files: List<DeepSeekFileDto> = emptyList(),
 )
 
-/** `FILE` fragment 里的附件描述。pulsez v0.4 不导图片（§1.2），只用于识别并计 issue。*/
+/** `FILE` fragment 里的附件描述。pulsez v0.4 不导图片，只用于识别并计 issue。 */
 @Serializable
 data class DeepSeekFileDto(
     val id: String? = null,
@@ -103,7 +100,7 @@ data class DeepSeekFileDto(
     @SerialName("export_path") val exportPath: String? = null,
 )
 
-/** `parseManifest` 的返回值。v0.4 只支持版本 3。*/
+/** `parseManifest` 的返回值。v0.4 只支持版本 3。 */
 data class ManifestVersion(val exportFormatVersion: Int) {
     companion object {
         const val SUPPORTED = 3
@@ -125,7 +122,7 @@ data class SessionIndexRow(
 /**
  * 一条可入库的消息（已线性化、已过滤、时间已钳制）。
  *
- * 落库时映射为 `role=user/assistant`、`status="OK"`、`createdAt=at`，见 `。
+ * 落库时映射为 `role=user/assistant`、`status="OK"`、`createdAt=at`。
  *
  * @property sourceMessageId 源会话里这条消息的 `messages[].id`。**只用于幂等键**：
  *   用 `UUID.nameUUIDFromBytes("deepseek:v3:<characterId>:<sessionId>:<sourceMessageId>")`
@@ -144,11 +141,11 @@ data class DeepSeekTurn(
 }
 
 /**
- * 解析一段会话的结果（落库的输入）。
+ * 解析一段会话的结果，供后续落库使用。
  *
  * 语义决定：**0 条可导入消息时抛 [DeepSeekParseException.EMPTY_SESSION]**，不返回空会话。
  * 理由：v0.4 结果页要区分"读不出来"与"导入 0 条"，让调用方按会话跳过并计数更直白，
- * 也避免空态悄悄流进后续段落/索引逻辑（不静默）。
+ * 也避免空态悄悄流进后续段落/索引逻辑（ 5：不静默）。
  */
 data class ParsedDeepSeekSession(
     val sourceSessionId: String,
@@ -185,6 +182,16 @@ data class DeepSeekSessionPreview(
     val lastAssistantSnippet: String = "",
     /** Heuristic flag for short Q&A or heavy code-block lookup noise. */
     val looksLikeToolNoise: Boolean = false,
+    /** Total character count across linearized turns (body-free stat). */
+    val totalChars: Int = 0,
+    /** Linearized valid turn count (body-free stat). */
+    val turnCount: Int = 0,
+    /** Linearized assistant turn count (used for weighted group average). */
+    val assistantTurnCount: Int = 0,
+    /** Average assistant reply length in characters across assistant turns. */
+    val avgAssistantChars: Int = 0,
+    /** Ratio of assistant turns with length >= 500 chars. */
+    val longAssistantTurnRatio: Float = 0f,
 ) {
     override fun toString(): String =
         "DeepSeekSessionPreview(" +
@@ -199,13 +206,18 @@ data class DeepSeekSessionPreview(
             "firstUserSnippetLength=${firstUserSnippet.length}, " +
             "firstAssistantSnippetLength=${firstAssistantSnippet.length}, " +
             "lastAssistantSnippetLength=${lastAssistantSnippet.length}, " +
-            "looksLikeToolNoise=$looksLikeToolNoise)"
+            "looksLikeToolNoise=$looksLikeToolNoise, " +
+            "totalChars=$totalChars, " +
+            "turnCount=$turnCount, " +
+            "assistantTurnCount=$assistantTurnCount, " +
+            "avgAssistantChars=$avgAssistantChars, " +
+            "longAssistantTurnRatio=$longAssistantTurnRatio)"
 }
 
 /**
  * 解析过程中的非致命问题。
  *
- * **只含原因码与消息下标，不含正文/标题**（` 隐私收敛、§5 隐私行）。
+ * **只含原因码与消息下标，不含正文/标题**。
  *
  * @property messageIndex 该消息在源 `messages` 数组里的 0 基下标；与具体消息无关时为 null。
  */
@@ -213,10 +225,10 @@ data class Issue(val code: String, val messageIndex: Int? = null)
 
 /** [Issue.code] 的取值。上游 UI 只按原因码给人话，不展示正文。 */
 object DeepSeekIssueCode {
-    /** 回溯到的根不是 USER：保留，但记一下（§4.3「根必须 USER」的软处理）。 */
+    /** 回溯到的根不是 USER：保留，但记一下。 */
     const val ROOT_NOT_USER = "ROOT_NOT_USER"
 
-    /** `parent_id` 指向不存在的消息或成环：整段退化为按 id 升序，仍可导入（§4.3）。 */
+    /** `parent_id` 指向不存在的消息或成环：整段退化为按 id 升序，仍可导入。 */
     const val BRANCH_BROKEN = "BRANCH_BROKEN"
 
     /** `current_message_id` 有值但在 `messages` 里找不到：回落到最大 id。 */
@@ -237,7 +249,7 @@ object DeepSeekIssueCode {
     /** 未知 fragment 类型（含 `null`）：丢弃并计 issue，便于发现新版导出。 */
     const val UNKNOWN_FRAGMENT = "UNKNOWN_FRAGMENT"
 
-    /** `FILE` 附件：v0.4 不落图，丢弃并计 issue。*/
+    /** `FILE` 附件：v0.4 不落图，丢弃并计 issue。 */
     const val FILE_DROPPED = "FILE_DROPPED"
 
     /** 消息状态不在 FINISHED/INCOMPLETE/WIP：整条丢弃并计 issue。 */
@@ -245,8 +257,7 @@ object DeepSeekIssueCode {
 }
 
 /**
- * 解析失败（包级或会话级）。**不吞异常变成空结果**：调用方（导入编排）按会话跳过并计数，
- * 结果页展示对应人话（` 错误码表）。
+ * 解析失败（包级或会话级）。**不吞异常变成空结果**：调用方按会话跳过并计数，结果页展示对应人话。
  *
  * @property code 原因码；UI 层按码给文案，不带任何用户正文。
  */
@@ -259,13 +270,13 @@ class DeepSeekParseException(
         /** JSON 本身坏掉 / 顶层结构不是预期形态。 */
         const val MALFORMED_JSON = "MALFORMED_JSON"
 
-        /** `export_format_version` 缺失或不是 3（§2 只支持 v3）。*/
+        /** `export_format_version` 缺失或不是 3；当前只支持 v3。 */
         const val VERSION_UNSUPPORTED = "VERSION_UNSUPPORTED"
 
-        /** `session.id` 与 ZIP 内文件名不一致。*/
+        /** `session.id` 与 ZIP 内文件名不一致。 */
         const val SESSION_ID_MISMATCH = "SESSION_ID_MISMATCH"
 
-        /** 会话或消息时间戳无法解析：整段会话跳过（§4.3）。 */
+        /** 会话或消息时间戳无法解析：整段会话跳过。 */
         const val BAD_TIMESTAMP = "BAD_TIMESTAMP"
 
         /** 过滤后没有任何可导入消息：整段会话跳过。 */

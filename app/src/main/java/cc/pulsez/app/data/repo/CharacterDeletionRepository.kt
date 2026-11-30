@@ -5,6 +5,8 @@ import cc.pulsez.app.data.attachments.AttachmentStore
 import cc.pulsez.app.data.db.DeletedCharacterEntity
 import cc.pulsez.app.data.db.PendingAttachmentDeleteEntity
 import cc.pulsez.app.data.db.PulsezDatabase
+import cc.pulsez.app.script.Fts4ScriptSearchStore
+import cc.pulsez.app.script.ScriptSearchStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,6 +20,7 @@ data class CharacterDeletionResult(
 class CharacterDeletionRepository(
     private val db: PulsezDatabase,
     private val onCharactersDeleted: (suspend (List<String>) -> Unit)? = null,
+    private val searchStore: ScriptSearchStore = Fts4ScriptSearchStore(db),
     private val deleteFile: suspend (AttachmentStore, String) -> Unit = { store, path ->
         withContext(Dispatchers.IO) { store.delete(path) }
         Unit
@@ -32,23 +35,38 @@ class CharacterDeletionRepository(
         if (ids.isEmpty()) return CharacterDeletionResult(0, 0)
 
         val prepared = db.withTransaction {
-            val liveIds = ids.filter { db.characterDao().byId(it) != null }
+            val liveChars = ids.mapNotNull { db.characterDao().byId(it) }
+            val liveIds = liveChars.map { it.id }
             if (liveIds.isEmpty()) return@withTransaction PreparedDeletion(emptyList(), emptyList())
 
             liveIds.forEach { id -> db.deletedCharacterDao().tombstone(DeletedCharacterEntity(id, at)) }
 
             val attachments = liveIds.flatMap { id -> db.attachmentDao().forCharacterSingleChats(id) }
                 .distinctBy { it.id }
-            val cleanupRows = attachments.map { attachment ->
+            val attachmentCleanupRows = attachments.map { attachment ->
                 PendingAttachmentDeleteEntity(
                     attachmentId = attachment.id,
                     localPath = attachment.localPath,
                     requestedAt = at,
                 )
             }
-            if (cleanupRows.isNotEmpty()) {
-                db.pendingAttachmentDeleteDao().upsertAll(cleanupRows)
-                db.attachmentDao().deleteByIds(cleanupRows.map { it.attachmentId })
+            val knownPaths = attachmentCleanupRows.map { it.localPath }.toMutableSet()
+            val avatarCleanupRows = liveChars.mapNotNull { character ->
+                val avatarPath = character.avatarUri?.trim()?.takeIf { it.isNotEmpty() && !it.contains("://") }
+                    ?: return@mapNotNull null
+                if (!knownPaths.add(avatarPath)) return@mapNotNull null
+                PendingAttachmentDeleteEntity(
+                    attachmentId = "avatar_${character.id}",
+                    localPath = avatarPath,
+                    requestedAt = at,
+                )
+            }
+            val allCleanupRows = attachmentCleanupRows + avatarCleanupRows
+            if (allCleanupRows.isNotEmpty()) {
+                db.pendingAttachmentDeleteDao().upsertAll(allCleanupRows)
+            }
+            if (attachmentCleanupRows.isNotEmpty()) {
+                db.attachmentDao().deleteByIds(attachmentCleanupRows.map { it.attachmentId })
             }
 
             for (characterId in liveIds) {
@@ -69,13 +87,16 @@ class CharacterDeletionRepository(
                     db.memoryDao().deleteForThread(threadId)
                     db.chunkDao().deleteTermsForThread(threadId)
                     db.chunkDao().deleteForThread(threadId)
+                    searchStore.deleteByThread(threadId)
+                    db.scriptDao().deleteSectionsForThread(threadId)
+                    db.scriptDao().deleteDocForThread(threadId)
                     db.messageDao().deleteForThread(threadId)
                     db.segmentDao().deleteForThread(threadId)
                     db.threadDao().deleteById(threadId)
                 }
                 db.characterDao().deleteById(characterId)
             }
-            PreparedDeletion(liveIds, cleanupRows.map { it.attachmentId })
+            PreparedDeletion(liveIds, allCleanupRows.map { it.attachmentId })
         }
 
         val unresolved = retryPendingAttachmentFiles(store, prepared.attachmentIds.toSet())

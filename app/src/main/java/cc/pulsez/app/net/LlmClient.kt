@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * ## 超时策略（重要）
  * - `callTimeout` 保持 0，长回答不会被腰斩（由 [HttpFactory] 保证）。
- * - **首字超时**：从请求发出到最后一次收到字节。默认 90s（口径；docs 写 120s），
+ * - **首字超时**：从请求发出到最后一次收到字节。默认 90s，
  *   按 prompt 估算长度放大：`60s + tokens / 20000 s`，上限 180s。
  * - **流中心跳**：只在收到第一个 event 之后才启动；45s 无 event 判死。
  * - **keep-alive 不算"没输出"**：收到任何一行（含 `: keep-alive` 注释行、空帧）都刷新
@@ -74,7 +74,7 @@ class LlmClient(
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
-    /** 用户配置的归一化 base（缓存键，不随 /v1 解析改变）。*/
+    /** 用户配置的归一化 base（缓存键，不随 /v1 解析改变）。 */
     private val configuredBaseUrl: String = BaseUrl.normalize(baseUrl)
 
     /** DeepSeek 的终态安全拒绝必须撤下之前已经流出的内容；其它兼容端点保留原行为。 */
@@ -83,7 +83,7 @@ class LlmClient(
     @Volatile
     private var resolvedBaseUrl: String = BaseUrl.initial(baseUrl)
 
-    /** 服务商是否支持 stream_options（400 一次后记住）。*/
+    /** 服务商是否支持 stream_options（遇到 400 后记住一次）。 */
     @Volatile
     private var supportsStreamOptions: Boolean = true
 
@@ -152,13 +152,13 @@ class LlmClient(
             var usage: Usage? = null
             var failure: ApiError? = null
             // 服务商的拒绝信号。DeepSeek 终态拒绝时即使已流出正文也必须按 Filtered 收尾；
-            // 其它兼容端点仍只在无正文时按旧行为处理。图片场景的用户提示由发送链路处理。
+            // 其它兼容端点仍只在无正文时按旧行为处理。图片场景的人话映射留在发送链路。
             var refusalSeen = false
             var sawContent = false
             // 带联网工具的请求被 400 拒绝后，是否已经做过一次"去掉 tools"的降级重试。
             // 独立布尔量（不复用 attempts）保证**只降级一次**，不会因为 404/stream_options 也重试过而漏掉或重试两次。
             var webSearchDropped = false
-            // 联网搜索 / 思考多轮协议（https://api-docs.deepseek.com/guides/web_tools/）：
+            // 联网搜索 / 思考多轮协议（依据：https://api-docs.deepseek.com/guides/web_tools/）：
             // - 思考开启时每步传 reasoning_content（无新思考步为 ""），收到 step_reasoning_done 时推进末步偏移，
             //   使存在 server_tool_calls 时只回传最后一步推理（含 ""）；
             // - 思考关闭时不传 reasoning_content，仅当流内出现推理信号（sawReasoningSignal）时才切片返回，
@@ -167,8 +167,8 @@ class LlmClient(
             var lastStepReasoningOffset = 0
             var sawReasoningSignal = false
             var serverToolCallsJson: String? = null
-            // Search citations are de-duplicated by (url, startIndex, endIndex) while preserving order,
-            // This preserves repeated references to the same URL at distinct text positions.
+            // 联网搜索引用：按 (url, startIndex, endIndex) 去重并保序，
+            // 不再只按 url 去重而吞掉同一来源在不同正文位置的多次引用。
             val citations = LinkedHashMap<Triple<String, Int?, Int?>, Citation>()
 
             try {
@@ -212,7 +212,7 @@ class LlmClient(
 
                     if (!resp.isSuccessful) {
                         val code = resp.code
-                        // 错误体只读一次（readErrorBody 会消费 body）：分类与 的关键词判定共用。
+                        // 错误体只读一次（readErrorBody 会消费 body）：分类与降级的关键词判定共用。
                         val errorBody = JsonHttp.readErrorBody(resp)
                         val error = ApiErrorMapper.fromHttp(code, errorBody)
                         activeCall.compareAndSet(call, null)
@@ -226,7 +226,7 @@ class LlmClient(
                         }
                         // 带联网工具的请求 400，且错误体像"历史没回传 reasoning_content /
                         // server_tool_calls"或"不认识 deepseek_web_search"：去掉 tools 再试一次，
-                        // **保留思考设置**。依据 与 。
+                        // **保留思考设置**。
                         // 只降级一次；降级后仍失败就走下面的正常错误分类（或 stream_options 回退）。
                         if (code == 400 &&
                             (activeRequest.webSearch || activeRequest.readUrl) &&
@@ -260,7 +260,7 @@ class LlmClient(
                         break
                     }
 
-                    // 200 + JSON 错误体：错误不走 SSE，单独分支（第 4 条）。
+                    // 200 + JSON 错误体：错误不走 SSE，单独分支（ 第 4 条）。
                     val contentType = body.contentType()?.toString()?.lowercase().orEmpty()
                     if (contentType.contains("application/json") && !contentType.contains("event-stream")) {
                         val text = runCatching { body.string() }.getOrDefault("")
@@ -280,7 +280,7 @@ class LlmClient(
                             // 思考 / 联网搜索时服务端可能几分钟只发 `: keep-alive` 注释行，
                             // 旧实现把这些行 continue 掉、不刷新计时，90s 首字超时会把请求自己掐断。
                             // 现在任何一行（注释、空帧、event:、data:）都刷新首字截止时间与心跳时间。
-                            // 依据DeepSeek 官方 rate_limit 文档的 keep-alive 说明。
+                            // 依据：DeepSeek 官方 rate_limit 文档对 keep-alive 的说明。
                             val activeAt = System.nanoTime()
                             lastEventAtNanos.set(activeAt)
                             firstDeadlineNanos.set(activeAt + firstByteNanos)
@@ -411,7 +411,7 @@ class LlmClient(
             terminal = when {
                 // DeepSeek 安全复核会等完整输出后才给终态拒绝；此时前缀可能已流到 UI，
                 // 因此正文是否为空都必须按失败收尾，由上层撤下正文/思考/引用。
-                // DeepSeek safety documentation: https://api-docs.deepseek.com/guides/safety/（Handle Refusals）。
+                // 依据：https://api-docs.deepseek.com/guides/safety/（Handle Refusals）。
                 // 其它 OpenAI 兼容端点保留原来的「只有空正文才是 Filtered」行为。
                 failure == null && (deepSeekApiEndpoint || !sawContent) &&
                     (refusalSeen || finishReason == "content_filter") ->
@@ -451,7 +451,7 @@ class LlmClient(
     /**
      * 非流式补全，用于记忆抽取等不需要逐字显示的场景。
      *
-     * 失败抛 [ApiException]；429 / 5xx / IOException 按 退避重试 2 次
+     * 失败抛 [ApiException]；429 / 5xx / IOException 按  退避重试 2 次
      * （2s，可注入）。返回 choices[0].message.content。
      */
     suspend fun complete(request: ChatRequest): String = withTransientRetry {
@@ -462,7 +462,7 @@ class LlmClient(
      * JSON 模式补全（`response_format: {"type":"json_object"}`）。
      *
      * 服务端 400 表示不支持 response_format 时，自动去掉该字段重试一次
-     * （的兼容处理）。
+     * （ 的兼容处理）。
      */
     suspend fun completeJson(request: ChatRequest): String = withTransientRetry {
         try {
@@ -536,14 +536,14 @@ class LlmClient(
         val terminalRefusal = !message?.stringOrNull("refusal").isNullOrEmpty() ||
             first.stringOrNull("finish_reason") == "content_filter"
         // DeepSeek 的非流式安全拒绝同样不得把正文前缀作为成功返回。
-        // DeepSeek safety documentation: https://api-docs.deepseek.com/guides/safety/（Chat Completions refusal）。
+        // 依据：https://api-docs.deepseek.com/guides/safety/（Chat Completions refusal）。
         if (deepSeekApiEndpoint && terminalRefusal) {
             throw ApiException(ApiError.Filtered(httpCode, raw = null))
         }
         // 其它兼容端点保留旧行为：正文非空优先；空正文 refusal/filter 才按 Filtered 处理。
         if (!content.isNullOrEmpty()) return content
         // v0.5.0 识图：服务商对图片的拒绝。上层按 Filtered 换人话。
-        // v0.5.0 非流式也要认 `finish_reason=content_filter`
+        // v0.5.0：非流式也要认 `finish_reason=content_filter`
         // 且正文为空的形态（流式终态已映射，见 stream() 的 terminal 判定）。
         if (terminalRefusal) {
             throw ApiException(ApiError.Filtered(httpCode, raw = null))
@@ -557,7 +557,7 @@ class LlmClient(
 
     // ------------------------------------------------------------------ 内部
 
-    /** 404 补 /v1 成功后：实例内记住，并写入进程级缓存（下次新建 client 直接用）。*/
+    /** 404 补 /v1 成功后：实例内记住，并写入进程级缓存（下次新建 client 直接用）。 */
     private fun rememberResolvedBase(working: String) {
         if (working == resolvedBaseUrl) return
         resolvedBaseUrl = working
@@ -578,7 +578,7 @@ class LlmClient(
 
     private fun firstByteTimeoutFor(messages: List<ChatMessage>): Long {
         val promptTokens = promptTokenEstimator(messages).coerceAtLeast(0).toLong()
-        // 60s + prompt_tokens / 20000 秒把默认值定为 90s，取二者较大值。
+        // 60s + prompt_tokens / 20000 秒；默认值为 90s，取二者较大值。
         val scaled = firstByteScaleBaseMs + promptTokens / FIRST_BYTE_SCALE_TOKENS * 1_000L
         val maxMs = maxOf(firstByteTimeoutMs, firstByteTimeoutCapMs)
         return scaled.coerceIn(firstByteTimeoutMs, maxMs)
@@ -615,7 +615,7 @@ class LlmClient(
         )
     }
 
-    /** usage 可能分帧出现：后到的非空字段覆盖，缺的字段不覆盖（「usage 只在最后一帧，累积时别覆盖」）。*/
+    /** usage 可能分帧出现：后到的非空字段覆盖，缺的字段不覆盖（「usage 只在最后一帧，累积时别覆盖」）。 */
     private fun mergeUsage(previous: Usage?, next: Usage?): Usage? {
         if (next == null) return previous
         if (previous == null) return next
@@ -657,7 +657,7 @@ class LlmClient(
      * 解析联网搜索引用：`annotations[].url_citation`。
      *
      * 只取 `type == "url_citation"` 且 url 非空的项；按 `(url, startIndex, endIndex)` 去重并保持首次出现顺序，
-     * 保留同一来源在正文不同位置的角标跨度。
+      * 保留同一来源在正文不同位置的角标跨度。
      * 未知类型 / 缺字段静默跳过（服务端扩展字段只会增不会减，不能因为多一种就整轮失败）。
      */
     private fun parseCitations(
@@ -715,7 +715,7 @@ class LlmClient(
     private enum class StreamTimeout { FIRST_BYTE, HEARTBEAT, DRAIN }
 
     companion object {
-        /** 首字超时基准（90s 写 120s，取）。*/
+        /** 首字超时基准：90s。 */
         const val DEFAULT_FIRST_BYTE_TIMEOUT_MS: Long = 90_000L
 
         /** 流中心跳：收到第一个 event 之后才开始计。 */
@@ -740,9 +740,9 @@ class LlmClient(
 
         /**
          * 粗略 prompt token 估算：中文约 1.5 字/token、英文约 4 字/token，取偏保守的 2 字/token。
-         * 只用于放大首字超时，不参与计费（计费以 usage 为准，没有 usage 才本地估算，见）。
+         * 只用于放大首字超时，不参与计费（计费以 usage 为准，没有 usage 才本地估算，见 ）。
          *
-         * v0.5.0 识图：图片按官方口径 **≤1024 token/张** 保守计入
+ * v0.5.0 识图：图片按官方口径 **≤1024 token/张** 保守计入
          * （「缩放后每张最多 1024 token」）。这直接放大首字超时与总上下文估算，
          * 与 ⑤ 段文本预算无关（图片不占文本预算，见 `PromptAssembler.USER_MESSAGE_MAX_TOKENS`）。
          * 数值来源：`TokenEstimator.VISION_TOKENS_PER_IMAGE`（标"估算"）。
@@ -767,7 +767,7 @@ private fun JsonObject.hasNonNull(key: String): Boolean = this[key]?.let { it !i
  *
  * 命中关键词（大小写不敏感）来自两处官方口径：
  * - 请求带 `tools` 时，历史轮必须回传 `reasoning_content`（缺了 400）与 `server_tool_calls`
- *   （缺了静默丢页面），见
+ *   （缺了静默丢页面）；
  * - `deepseek_web_search` 是 DeepSeek 私有工具类型，第三方 OpenAI 兼容服务不认识。
  *
  * 只认「400 + 这组关键词」：其它 400（上下文超长、内容被拦、参数非法）**不降级**，

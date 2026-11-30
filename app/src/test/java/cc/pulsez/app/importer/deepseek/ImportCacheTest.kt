@@ -16,8 +16,8 @@ import org.junit.rules.TemporaryFolder
 /**
  * `ImportCache` 纯函数单测：限长拷贝、可用空间、魔数嗅探头、残留清理。
  *
- * `ContentResolver` 胶水层（[ImportCache.copyToCache]）无法纯 JVM 测，按
- * 把逻辑拆到纯函数验证；不依赖 Robolectric。
+ * `ContentResolver` 胶水层（[ImportCache.copyToCache]）无法纯 JVM 测，按 ``
+ * §8.3 把逻辑拆到纯函数验证；不依赖 Robolectric。
  */
 class ImportCacheTest {
 

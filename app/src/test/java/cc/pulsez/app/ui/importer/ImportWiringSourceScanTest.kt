@@ -7,19 +7,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 接线源码扫描（rev9/rev10 修正后）。
+ * 接线源码扫描（v0.5.2，brief §5.6.2-8，rev9/rev10 修正后）。
  *
  * 纯 JVM 源码扫描（单测 cwd = `app/`，依据 `DeepSeekRealApiTest.kt:477`）。机器可判定地锁住
  * `AppRoot` 的四处接线**真的**改成了新路径、且旧路径没有并存：
  * 1. 导出 launcher 调 `ExportService.exportTo(`（不是旧的 `buildJson` + 无回执）；
- * 2. 分享（ 起）由 Activity 级事件流 `shareText` 下发：导入页组合里的
- * `LaunchedEffect(shareText, vm)` 只调 `vm.onShareText(share)`，**不预写 raw**；
+ * 2. 分享（v0.5.6 Q55-02 起）由 Activity 级事件流 `shareText` 下发：导入页组合里的
+ *    `LaunchedEffect(shareText, vm)` 只调 `vm.onShareText(share)`，**不预写 raw**；
  * 3. 文件回调区块（`GetContent` → 其后第一个 `ImportScreen(`）走 `readPickedText` +
- * `vm.inspectAndParse(`，无 `readBytes`/`onRawChange`/`vm.parse(Source.FILE)`；
+ *    `vm.inspectAndParse(`，无 `readBytes`/`onRawChange`/`vm.parse(Source.FILE)`；
  * 4. `ImportScreen(` 调用点的 `onPickFile` 保持 `{ filePicker.launch }` 且**不包** `resetToEdit`；
- * `onPickAnotherFile`/`onCancelBackup` 各 1 次且含 `resetToEdit`（K2）。
+ *    `onPickAnotherFile`/`onCancelBackup` 各 1 次且含 `resetToEdit`（K2）。
  *
- * 先断言源码非空，防路径/读取失败导致「空串上断言恒真」静默变绿。
+ * 先断言源码非空，防路径/读取失败导致「空串上断言恒真」静默变绿（B-2）。
  */
 class ImportWiringSourceScanTest {
 
@@ -64,11 +64,11 @@ class ImportWiringSourceScanTest {
     }
 
     /**
- * `ImportScreen(` 调用区块：用**括号配平**截取整个调用（到它的闭合 `)`）。
- *
- * 不能用 `Route.DeepSeekImport` 当右边界：`onOpenZipImport = { nav.push(Route.DeepSeekImport) }`
- * 出现在新增的 `onPickAnotherFile`/`onCancelBackup` 之前，会把区块截短（实测踩到）。
- */
+     * `ImportScreen(` 调用区块：用**括号配平**截取整个调用（到它的闭合 `)`）。
+     *
+     * 不能用 `Route.DeepSeekImport` 当右边界：`onOpenZipImport = { nav.push(Route.DeepSeekImport) }`
+     * 出现在新增的 `onPickAnotherFile`/`onCancelBackup` 之前，会把区块截短（实测踩到）。
+     */
     private fun importScreenCallBlock(): String {
         val start = appRootText.indexOf("ImportScreen(")
         assertTrue("AppRoot 里找不到 ImportScreen( 调用点", start >= 0)
@@ -103,12 +103,12 @@ class ImportWiringSourceScanTest {
         assertTrue("导出 launcher 必须调 ExportService.exportTo(", appRootText.contains("ExportService.exportTo("))
         assertTrue("文件/分享入口必须走 vm.inspectAndParse(", appRootText.contains("vm.inspectAndParse("))
         assertTrue(
-            "分享入口必须调 vm.onShareText(share)，文本来自事件流",
+            "分享入口必须调 vm.onShareText(share)（v0.5.6 起文本来自事件流）",
             appRootText.contains("vm.onShareText(share)"),
         )
         assertFalse("不得再有旧的预写 raw 分享路径", appRootText.contains("vm.onRawChange(initialShareText)"))
         assertFalse(
-            "不得再用手写字段 initialShareText，改用 Activity 级事件流",
+            "不得再用手写字段 initialShareText（v0.5.6 改成 Activity 级事件流）",
             appRootText.contains("initialShareText ="),
         )
     }
@@ -132,7 +132,7 @@ class ImportWiringSourceScanTest {
         assertFalse("分享区块不得残留 vm.parse(Source.SHARE)", block.contains("vm.parse(Source.SHARE)"))
     }
 
-    // ---------------------------------------------------------------- ImportScreen 调用点
+    // ---------------------------------------------------------------- ImportScreen 调用点（B-2 / 阻断-1）
 
     @Test
     fun `onPickFile 保持只打文件选择器 不包 resetToEdit`() {
@@ -163,7 +163,7 @@ class ImportWiringSourceScanTest {
             Regex("onCancelBackup\\s*=\\s*vm::resetToEdit").containsMatchIn(block),
         )
         // 注意：不能断言「整个 ImportScreen( 区块内 resetToEdit 0 次」——该区块必然有 2 次
-        // 当选择其他文件或取消备份时，这种断言必须失败。
+        // （onPickAnotherFile / onCancelBackup），那种断言必红（brief 阻断-1）。
     }
 
     // ---------------------------------------------------------------- ImportScreen.kt
@@ -173,9 +173,9 @@ class ImportWiringSourceScanTest {
         assertTrue("ImportScreen 必须用 importStep(", importScreenText.contains("importStep("))
         assertTrue("ImportScreen 必须有 onPickAnotherFile 参数", importScreenText.contains("onPickAnotherFile"))
         assertTrue("ImportScreen 必须有 onCancelBackup 参数", importScreenText.contains("onCancelBackup"))
-        // （点名的 1 条反转）：中间态文案已删除，预览态改为「恢复/取消」。
+        // W3b（brief §6.7.6 点名的 1 条反转）：中间态文案已删除，预览态改为「恢复/取消」。
         assertFalse(
-            "备份预览不得再残留 PREVIEW_NOT_READY",
+            "备份预览不得再残留 W3a 中间态 PREVIEW_NOT_READY",
             importScreenText.contains("BackupCopy.PREVIEW_NOT_READY"),
         )
         assertTrue("无状态 composable 不得引用 vm.", !Regex("\\bvm\\.").containsMatchIn(importScreenText))

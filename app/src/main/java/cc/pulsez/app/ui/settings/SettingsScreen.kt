@@ -78,7 +78,7 @@ import cc.pulsez.app.update.VersionManifest
  *
  * 文案纪律：不出现 token / 上下文 / 模型参数；"上限"默认不限制，由用户自己填。
  *
- * v0.4 新增「创作模式」开关。
+ * ：新增「创作模式」开关。
  * - 默认关、用户主动开；**第一次打开时**给一次说明（普通 `AlertDialog`，非阻断，
  *   按钮「开启 / 先不用」），之后不再弹；
  * - 关掉不弹窗（"随时能关"）；聊天页顶栏另有「出戏」一键退出。
@@ -108,7 +108,7 @@ fun SettingsScreen(
     /** 首次说明已经给过（开启 / 先不用 / 点外面关掉都算），之后不再弹。 */
     onCreativeModeIntroSeen: () -> Unit = {},
     /**
-     * 朗读器状态（v0.5）。
+ * 朗读器状态。
      *
      * 由 AppRoot 从 `AppContainer.reader` 收集后传入：音色行要用 `voices`，
      * 初始化失败时要在「声音」组里显示「这台手机暂时不能朗读」+ 出路。
@@ -123,7 +123,7 @@ fun SettingsScreen(
     /** 音色变化（空串 = 系统默认/第一个可用中文音色）。 */
     onReadVoiceChange: (String) -> Unit = {},
     /**
-     * 「检查更新」状态（v0.5.1）。
+     * 「检查更新」状态。
      *
      * 由 AppRoot 从 `AppContainer.updateRepository.state` 收集后传入：页面本身**不主动联网**，
      * 进设置只展示上次/启动时的检查结果（「用户打开设置页 → 读内存结果，不自动再请求」）。
@@ -136,27 +136,26 @@ fun SettingsScreen(
     /**
      * 点「去下载」：用浏览器打开清单里的 apkUrl。
      *
-     * 返回**是否成功打开浏览器**（v0.5.2）：false 时对话框正文显示下载地址 +
-     * 「复制地址」出路，不再只给一句 Toast。依据。
+     * 返回**是否成功打开浏览器**：false 时对话框正文显示下载地址 +
+     * 「复制地址」出路，避免只给一句 Toast。
      */
     onDownloadUpdate: (String) -> Boolean = { false },
 ) {
     // 首次说明只在"还没看过"时由开关打开动作触发；点外面/返回关闭等同「先不用」。
     var showCreativeIntro by rememberSaveable { mutableStateOf(false) }
-    // 朗读首用说明（v0.5）。两种打开方式：
+    // 朗读首用说明。两种打开方式：
     // - 第一次把开关从关打开：带「开启 / 先不用」两个按钮；
     // - 设置里的「朗读说明 · 再看一遍」：只有「知道了」，不改开关。
     var showReadIntro by rememberSaveable { mutableStateOf(false) }
     var readIntroFirstUse by rememberSaveable { mutableStateOf(false) }
-    // v0.5 识图：「发图片说明 · 再看一遍」的回看弹窗（只读，不改任何设置）。
+    // 「发图片说明 · 再看一遍」的回看弹窗（只读，不改任何设置）。
     var showImageIntro by rememberSaveable { mutableStateOf(false) }
-    // 「检查更新」的非阻断对话框（v0.5.1）：只在用户点「有新版本」行时打开；
-    // 本轮不承诺 App 内下载/安装，点「去下载」只跳浏览器（Phase 1）。
+    // 「检查更新」的非阻断对话框：只在用户点「有新版本」行时打开；「去下载」只跳浏览器。
     var updateDialogManifest by remember { mutableStateOf<VersionManifest?>(null) }
-    // 浏览器打不开的失败态（v0.5.2）：true 时对话框正文显示地址 + 「复制地址」。
+    // 浏览器打不开的失败态：true 时对话框正文显示地址 + 「复制地址」。
     // 关窗 / 「稍后」/ 重试成功后复位，不残留到下次打开。
     var updateDownloadFailed by remember { mutableStateOf(false) }
-    // 「去装语音包」的系统入口（修）：拿不到就 null，不显示假入口。
+    // 「去装语音包」的系统入口：没有系统处理界面时不显示入口。
     val context = LocalContext.current
     val ttsInstallDataIntent = remember(context) { resolveTtsInstallDataIntent(context) }
     Column(
@@ -180,10 +179,10 @@ fun SettingsScreen(
             )
         }
 
-        // 「检查更新」放在设置最上方、所有分组之前（线框）：
+        // 「检查更新」放在设置最上方、所有分组之前：
         // - 值始终先显示当前版本（从 BuildConfig 读，不手写），有新版时同一行给「有新版本 X」+ 圆点；
         // - 点行 = 手动检查（Checking 时不可点）；有新版本时点行打开非阻断对话框（不新开页面）。
-        // 依据 零新权限。
+        // 不增加权限。
         UpdateRow(
             state = updateState,
             installedVersionName = cc.pulsez.app.BuildConfig.VERSION_NAME,
@@ -194,17 +193,15 @@ fun SettingsScreen(
                     // 检查中：整行已不可点（见 UpdateCopy.rowClickable），这里兜底不重复请求。
                     UpdateUiState.Checking -> Unit
                     // 没查过 / 已是最新 / 已跳过 / 上次没连上：都当作「手动再查一次」。
-                    // 已跳过时也允许手动再查，不另加一个查看已跳过版本的入口。
                     else -> onCheckUpdate()
                 }
             },
         )
 
-        // 「聊天」组放最前，让用户能在首次说明后立即调整思考强度；该行必须首屏可见。
-        // 「思考强度」只在 DeepSeek 端点显示；
+        // 「聊天」组放最前：一次性提示会把用户送到这里改思考强度，这一行必须首屏可见
+        // 。组内「思考强度」只在 DeepSeek 端点显示；
         // 「创作模式」与端点无关，所有服务商都显示。
         GroupTitle("聊天")
-        // 创作模式状态由 `Settings.creativeMode` 和 `Settings.creativeModeIntroSeen` 保存。
         CreativeModeRow(
             checked = settings.creativeMode,
             onCheckedChange = { enabled ->
@@ -226,7 +223,7 @@ fun SettingsScreen(
             )
         }
 
-        // 「声音」组（v0.5 建议放在「聊天」组下方）。
+        // 「声音」组：建议放在「聊天」组下方。
         // 自动朗读与端点无关（系统 TTS），所以所有服务商都显示。
         GroupTitle(ReadCopy.GROUP)
         ReadToggleRow(
@@ -282,7 +279,7 @@ fun SettingsScreen(
                 showReadIntro = true
             },
         )
-        // 初始化失败 / 没有中文语音数据：说清事实 + 出路（验收 4）。
+    // 初始化失败 / 没有中文语音数据：说清事实 + 出路。
         // 不用 error 色：这不是用户做错了什么，也不是聊天失败。
         if (readState.status == ReaderStatus.UNAVAILABLE) {
             Text(
@@ -310,9 +307,8 @@ fun SettingsScreen(
         }
 
         GroupTitle("连接")
-        // 聊天行与「找旧事」行都允许先保存地址和模型、之后再补密钥。
-        // 地址已保存时状态行应如实显示，不能再写「还没配置」。
-        // 三态判定/取值复用 [CredentialRowCopy]（与找旧事行同一个纯函数），逐态单测锁死。
+        // 允许先保存服务地址和模型、之后再补密钥。聊天行与「找旧事」行共用三态判定，
+        // 避免地址已保存、密钥待补时仍显示「还没配置」。
         val chatRowStatus = CredentialRowCopy.status(
             hasKey = settings.hasChatKey,
             baseUrl = settings.chatBaseUrl,
@@ -329,8 +325,7 @@ fun SettingsScreen(
         )
         // 思考 / 搜索是 DeepSeek 私有能力：其它服务商不显示胶囊，这里说明一句原因，
         // 避免用户以为开关丢了。
-        // 拆分后这句紧跟在「聊天」行后面：它是聊天能力说明，不能贴到「找旧事」行下面
-        // （用户指令 2026-11-21：两套服务不能混在一起）。
+        // 这句紧跟在「聊天」行后面，避免把聊天能力说明放到「找旧事」行下面。
         if (!settings.isDeepSeekProvider()) {
             Text(
                 // 同一句话收口到聊天页常量，测试锁一份即可。
@@ -339,14 +334,14 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
             )
-            // v0.5 识图：非 DeepSeek 端点入口隐藏，这里给一句原因（不要假开关）。
+            // 非 DeepSeek 端点不显示识图入口，并在这里说明原因，避免出现无法使用的假开关。
             Text(
                 text = ImageCopy.OTHER_PROVIDER,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
             )
-            // v0.5.1 语音输入：同样只支持 DeepSeek 端点，与识图同样式展示原因。
+            // 语音输入也只支持 DeepSeek 端点，与识图一样显示原因。
             Text(
                 text = VoiceCopy.OTHER_PROVIDER,
                 style = MaterialTheme.typography.bodySmall,
@@ -354,7 +349,7 @@ fun SettingsScreen(
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
             )
         } else {
-            // 首用说明的常驻回看入口（验收 5「可回看」）：
+            // 首用说明的常驻回看入口（「可回看」）：
             // 真实入口，不跳页、不改状态，只把同一份逐字说明再显示一次。
             SettingRow(
                 title = ImageCopy.INTRO_ENTRY_TITLE,
@@ -362,17 +357,15 @@ fun SettingsScreen(
                 onClick = { showImageIntro = true },
             )
         }
-        // 「找旧事」行单独进自己的设置页（用户指令 2026-11-21：不再复用聊天页的展开区）。
-        // （v0.5.3）：允许「先存地址+模型、密钥后补」（` 方案丙），
-        // 但状态行必须如实——保存成功退出后不能再显示「没配」（QC 复现的正是这个自相矛盾）。
-        // 三态判定复用聊天行同一函数 [CredentialRowCopy.status]（两行口径一致），逐态单测锁死
-        // （`ConfigEmbeddingTest`）；「没配」句子与行下说明仍由 [FindOldThingsCopy] 自己的文案常量决定。
+        // 「找旧事」单独进入自己的设置页，不复用聊天页的展开区。
+        // 地址和模型可以先保存、密钥之后补；状态行如实说明地址已存但还缺密钥，避免显示「没配」。
+        // 三态判定复用聊天行；未配置文案与行下说明保留「找旧事」自己的表达。
         val findOldThingsStatus = CredentialRowCopy.status(
             hasKey = settings.hasEmbedKey,
             baseUrl = settings.embedBaseUrl,
         )
         SettingRow(
-            // 名称+说明要能回答三问：这是什么 / 要不要用 / 不用会怎样（-11-20 修订）。
+            // 名称和说明回答三问：这是什么 / 要不要用 / 不用会怎样。
             // 用户可见文案不出现"记忆检索/关键词/向量"。
             title = FindOldThingsCopy.TITLE,
             value = FindOldThingsCopy.value(findOldThingsStatus, settings.embedModel),
@@ -387,11 +380,12 @@ fun SettingsScreen(
             // 行下一句回答「要不要用 / 不用会怎样」：大的收益与大代价同句说清，不改也行。
             description = WindowTierCopy.DESCRIPTION,
             onClick = {
-                // 四档循环：32k → 64k → 300k → 64k…（"极致"留在高级里手填）
+                // 常用三档循环：64k → 128k → 300k → 64k（老值 32k 或其它值点击后进入 64k）
                 val next = when (settings.windowTier) {
-                    Settings.TIER_32K -> Settings.TIER_64K
-                    Settings.TIER_64K -> Settings.TIER_300K
-                    else -> Settings.TIER_32K
+                    Settings.TIER_64K -> Settings.TIER_128K
+                    Settings.TIER_128K -> Settings.TIER_300K
+                    Settings.TIER_300K -> Settings.TIER_64K
+                    else -> Settings.TIER_64K
                 }
                 onWindowTierChange(next)
             },
@@ -419,8 +413,8 @@ fun SettingsScreen(
 
         GroupTitle("关于")
         SettingRow(title = "服务协议 · 隐私说明", value = "", onClick = onOpenAgreement)
-        // 导出不含图片本体、用量/花费或服务商地址和模型，因此标题使用「导出备份」，不承诺包含全部数据。
-        // 说明文案集中在 `BackupCopy`，讲清备份是什么、是否需要使用以及不用时的影响。
+        // 导出备份不含图片本体、用量/花费、服务商地址与模型，因此名称不承诺「全部数据」。
+        // 文案与导入侧的「这是一份 PulseZ 备份」对应；详细说明由 `BackupCopy` 提供并由测试校验。
         SettingRow(
             title = BackupCopy.SETTINGS_TITLE,
             value = "",
@@ -446,7 +440,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(32.dp))
     }
 
-    // 创作模式首次说明（文案逐字）：
+    // 创作模式首次说明（ 文案逐字）：
     // - 普通 AlertDialog，非阻断、不锁任何操作；不做"确认不会伤害自己"那类承诺；
     // - 只出现一次：开启 / 先不用 / 点外面 / 返回关闭，四种走法都会把「已看过」落盘；
     // - 按钮触控 ≥48dp。
@@ -465,7 +459,7 @@ fun SettingsScreen(
         )
     }
 
-    // 自动朗读首用说明（v0.5 **逐字**）：
+    // 自动朗读首用说明（**逐字**）：
     // - 只在「第一次把自动朗读从关打开」时弹；「先不用」/点外面/返回关闭都记已看过（只提示一次）；
     // - 从「朗读说明 · 再看一遍」打开时只读内容，不重复触发开关（按钮只有「知道了」）；
     // - 非阻断：不选「开启」也能继续用 App，聊天照常。
@@ -526,7 +520,7 @@ fun SettingsScreen(
         )
     }
 
-    // 发图片说明回看（v0.5 逐字）：只读内容，不改任何设置；
+    // 发图片说明回看（逐字）：只读内容，不改任何设置；
     // 按钮只有「知道了」（首用弹窗在聊天页、"知道了 / 以后再说"，这里不重复触发开关）。
     if (showImageIntro) {
         AlertDialog(
@@ -555,10 +549,9 @@ fun SettingsScreen(
         )
     }
 
-    // 「有新版本」非阻断对话框（v0.5.1）：
-    // - 标题/正文/按钮逐字在 `UpdateCopy`；正文回答三问（是什么 / 要不要用 / 不用会怎样）；
-    // - 「稍后」记忽略版本（同版本不再自动提示），「去下载」只跳浏览器（本轮不做 App 内安装）；
-    // - 点外面/返回 = 只关对话框，不记「稍后」（最后一行）。
+    // 「有新版本」对话框不阻断操作：文案由 `UpdateCopy` 提供；
+    // 「稍后」记录忽略版本，「去下载」只打开浏览器，不在应用内下载或安装；
+    // 点外面或返回只关闭对话框，不记录为「稍后」。
     updateDialogManifest?.let { manifest ->
         UpdateAvailableDialog(
             manifest = manifest,
@@ -581,13 +574,13 @@ fun SettingsScreen(
 }
 
 /**
- * 设置页最上方的「检查更新」行（v0.5.1）。
+ * 设置页最上方的「检查更新」行。
  *
  * - 整行 ≥48dp 可点（可在行内任意位置点，不要求瞄准标题）；
  * - 右侧值始终先显示当前版本（由调用方从 `BuildConfig.VERSION_NAME` 传入，不手写版本号），
  *   有新版时同一行显示「0.5.0 · 有新版本 0.5.1」+ 8dp 圆点（无数字，不制造待办压力）；
  * - 检查中不可点（`UpdateCopy.rowClickable`），其它状态可点（重查 / 打开对话框）；
- * - 状态变化用 `liveRegion` 播报一次（无障碍）；圆点本身不做焦点。
+ * - 状态变化用 `liveRegion` 播报一次（ 无障碍）；圆点本身不做焦点。
  */
 @Composable
 private fun UpdateRow(
@@ -642,14 +635,13 @@ private fun UpdateRow(
 }
 
 /**
- * 「有新版本」非阻断对话框（设置页与 AppRoot 启动提示共用；v0.5.1）。
+ * 「有新版本」非阻断对话框（设置页与 AppRoot 启动提示共用）。
  *
  * 文案全部来自 `UpdateCopy`（逐字 + 禁用词由 `UpdateCopyTest` 锁）；这里只负责布局与按钮动作：
  * - 主按钮「去下载」：[onDownload] 由调用方用浏览器打开下载页（不做 App 内安装）；
  * - 次按钮「稍后」：[onLater] 记忽略版本并关窗；点外面/返回只关窗（[onDismiss]），不算「稍后」；
- * - 浏览器打不开（[downloadFailed] = true，v0.5.2）：正文追加失败说明 + **清单里
- *   apkUrl 原文** + 「复制地址」按钮（48dp），给用户真能执行的下一步；主按钮仍是「去下载」（重试）。
-
+ * - 浏览器打不开（[downloadFailed] = true）：正文追加失败说明、清单里的 apkUrl 原文和「复制地址」按钮，
+ *   让用户能手动继续；主按钮「去下载」可以重试。
  * - 按钮高 ≥48dp；对话框不阻断任何其它操作，返回手势先关对话框。
  */
 @Composable
@@ -678,7 +670,7 @@ internal fun UpdateAvailableDialog(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                // 失败出路：不再只给 Toast——地址就显示在这里，旁边一键复制。
+                // 浏览器打不开时，在对话框正文显示地址并提供复制，给出可执行的后续操作。
                 if (downloadFailed) {
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -695,7 +687,7 @@ internal fun UpdateAvailableDialog(
                     )
                     TextButton(
                         onClick = onCopyUrl,
-                        modifier = Modifier.heightIn(min = 48.dp), // 触控 ≥48dp
+                        modifier = Modifier.heightIn(min = 48.dp), // ：触控 ≥48dp
                     ) {
                         Text(UpdateCopy.COPY_URL)
                     }
@@ -724,7 +716,6 @@ internal fun UpdateAvailableDialog(
 /**
  * 把下载地址写进系统剪贴板并给一句确认；空地址不写、返回 false。
  *
- * 依据 「复制地址」。
  * 不新增权限：ClipboardManager 是系统服务，零权限。
  * 标签也走 `UpdateCopy`：剪贴板标签在 Android 13+ 的系统浮层里对用户可见（§5-6/§10 #20）。
  */
@@ -791,19 +782,17 @@ private fun SettingRow(
 }
 
 /**
- * 凭证设置行的三种状态（v0.5.3聊天行与「找旧事」行**共用**）。
+ * 聊天行与「找旧事」行共用的三种凭证状态。
  *
- * 为什么不是布尔「配了/没配」：允许**先存地址和模型、密钥后补**；
- * `KeySaveDecision.NoKeyYet` 只写地址和模型并返回成功。
- * 旧实现只看 `hasKey && 地址非空`，于是「保存成功退出 → 设置行仍写没配 / 还没配置」，与刚发生的
- * 保存自相矛盾。聊天行和「找旧事」行使用同一判断口径。
+ * 服务地址和模型可以先保存，密钥之后再补。若只用「已配置/未配置」两态，地址已保存但缺少密钥时，
+ * 设置行会错误地显示「没配」，与刚完成的保存不符。
  *
  * 三态如实：
  * - [CONFIGURED]：地址已存 + 密钥可用（密钥标记在、地址非空）→ 显示模型名；
  * - [ENDPOINT_ONLY]：地址（+模型）已存，但密钥还没填/不可用 → 如实说「地址已存，还没填密钥」；
  * - [NOT_CONFIGURED]：地址也没存 → 各自行的「没配」句子（见 [CredentialRowCopy.value] 的入参）。
  *
- * `CredentialSaveWorkflow.writeEndpointOnly` 在 `NoKeyYet` 时只保存地址和模型。
+ * `CredentialSaveWorkflow.writeEndpointOnly` 在缺少密钥时只保存地址和模型，因此设置行需要单独表示该状态。
  */
 internal enum class CredentialRowStatus {
     /** 地址 + 模型已存，密钥可用：显示模型名（空则兜底「已配置」）。 */
@@ -817,16 +806,15 @@ internal enum class CredentialRowStatus {
 }
 
 /**
- * 聊天行与「找旧事」行共用的三态判定与取值（v0.5.3两行同口径）。
+ * 聊天行与「找旧事」行共用的三态判定与取值。
  *
- * 为什么收口成一个入口：两行的「已配置」与「地址已存，还没填密钥」必须逐字一致，否则两页口径
- * 会再次分叉（下一轮还会抓）；只有「未配置」的句子按行保留——聊天是「还没配置」，
+ * 共用判定可让两行的「已配置」与「地址已存，还没填密钥」保持一致；只有「未配置」的句子按行保留——聊天是「还没配置」，
  * 找旧事是「没配（也能用）」（后者额外强调「也能用」，是该行三问的一部分，逐字已由测试锁定）。
  *
  * 纯函数 + 常量：不读 Compose / DataStore，JVM 单测可直接断言（`ConfigEmbeddingTest`）。
  */
 internal object CredentialRowCopy {
-    /** 地址+模型已存、密钥还没填（两行共用同一句，v0.5.3）。*/
+    /** 地址+模型已存、密钥还没填（两行共用同一句）。 */
     const val VALUE_ENDPOINT_ONLY = "地址已存，还没填密钥"
 
     /** 已配置但模型名为空时的兜底（两行共用，旧行为不变）。 */
@@ -863,9 +851,9 @@ internal object CredentialRowCopy {
 }
 
 /**
- * 「让 TA 更会找旧事」设置行文案（v0.4.1 WP-find-old-things；v0.5.3 加三态）。
+ * 「让 TA 更会找旧事」设置行文案。
  *
- * 三问对应（-11-20 修订）：
+ * 三问对应：
  * - 这是什么：另配一个服务，TA 会按意思找到以前的聊天；
  * - 要不要用：可选；
  * - 不用会怎样：不配也能用，只是找得没那么准。
@@ -890,7 +878,7 @@ internal object FindOldThingsCopy {
     const val DESCRIPTION = "可选：另配一个服务，TA 会按意思找到以前的聊天；不配也能用，只是找得没那么准。"
 
     /**
-     * 地址已存、密钥还没填时的行下方说明（v0.5.3）。
+     * 地址已存、密钥还没填时的行下方说明。
      *
      * 只说当前事实与后果、不吓人：密钥没填之前 TA 不会去按意思找，但按原话找照旧可用
      * （「按原话找」沿用 [cc.pulsez.app.ui.config.EmbedConfigCopy.OPTIONAL_NOTE] 的既有用户口径）。
@@ -911,12 +899,12 @@ internal object FindOldThingsCopy {
 }
 
 /**
- * 「创作模式」开关一行（v0.4）。
+ * 「创作模式」开关一行。
  *
  * - 整行 ≥48dp 可点、语义 `Role.Switch`；右侧 [Switch] 只做视觉（`onCheckedChange = null`），
  *   点击由整行承担，避免"点字没反应、只有点小开关才生效"。
  * - 视觉用 Material 3 默认开关、开启态走 `primary`（= signal），不加新样式/动效。
- * - 说明文案逐字对齐 不出现 token / 上下文等禁用词。
+ * - 说明文案逐字对齐 ；不出现 token / 上下文等禁用词。
  */
 @Composable
 private fun CreativeModeRow(
@@ -954,7 +942,7 @@ private fun CreativeModeRow(
 }
 
 /**
- * 「自动朗读 TA 的回复」开关一行（v0.5）。
+ * 「自动朗读 TA 的回复」开关一行。
  *
  * 与 [CreativeModeRow] 保持同一套视觉/语义：
  * - 整行 ≥48dp 可点、语义 `Role.Switch`；右侧 [Switch] 只做视觉（`onCheckedChange = null`）；
@@ -1004,8 +992,8 @@ private fun ReadToggleRow(
  * - 总开关关着时**不置灰**：禁用态不能被聚焦、读屏会跳过，用户既不知道那里有东西、
  *   也不知道为什么点不了（「禁用态」、§5.2）。改用一行常驻说明表达从属关系。
  * - 组底部说明用 `caption` + `inkMuted`（colorScheme.onSurfaceVariant），**不用红/黄**
- *   （禁彩色文字强调、§2 限制 signal 面积）。
- * - 文案逐字对齐 不出现 token。
+ *   （不使用彩色文字强调；限制 signal 面积）。
+ * - 文案逐字对齐 ；不出现 token。
  */
 @Composable
 private fun ReasoningEffortSection(
@@ -1093,7 +1081,7 @@ private fun ReasoningEffortSection(
 /**
  * 一个强度选项：radio + 标题 + 一行说明，整行 ≥48dp 可点。
  *
- * 选中态只靠 radio 圆点表达、文字不换色「状态不靠颜色表达」、
+ * 选中态只靠 radio 圆点表达、文字不换色：「状态不靠颜色表达」、
  * 「不用彩色文字强调」。
  */
 @Composable
@@ -1135,11 +1123,11 @@ private fun EffortOptionRow(effort: String, selected: Boolean, onClick: () -> Un
     }
 }
 
-/** 展开/收起时长与曲线（200ms，同一条曲线，不做弹跳）。*/
+/** 展开/收起时长与曲线（200ms，同一条曲线，不做弹跳）。 */
 private val SectionEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 private const val SECTION_ANIM_MILLIS = 200
 
-/** 三档说明，逐字对齐 （每项一行 ≤18 字左右，费钱/慢的完整解释只在组底部说一次）。*/
+/** 三档说明，逐字对齐 （每项一行 ≤18 字左右，费钱/慢的完整解释只在组底部说一次）。 */
 private fun effortDescription(effort: String): String = when (effort) {
     Settings.EFFORT_HIGH -> "想得更细，慢一点，也多花一点钱。"
     Settings.EFFORT_MAX -> "最细，也最慢最贵。"
@@ -1153,49 +1141,85 @@ private fun effortLabel(effort: String): String = when (effort) {
 }
 
 /**
- * 「TA 记得多清楚」值文案与行下说明（v0.4.1 文案修复，` 三·#9）。
+ * 「TA 记得多清楚」值文案与行下说明（v0.4.1 文案修复）。
  *
  * 第八条三问：标题问「记多清楚」，值必须答「记多少」，不能答成本词（原「最省 / 省一点」）。
- * 四档用 ` 的档位名；行下说明补上「大的代价」与「不改也行」：
+ * 四档使用对应档位名；行下说明补上「大的代价」与「不改也行」：
  * 档位越大，每轮带给 TA 的旧内容越多 —— 越记得住最近的细节，也越贵。
  *
  * 收口成常量的原因同 [CreativeModeCopy]：纯 JVM 逐字断言（`WarmCopyTest`）。
  */
 internal object WindowTierCopy {
-    /** 32k：最省，记性一般。*/
+    /** 32k：兼容老用户已保存的档位，不落入「极致」。 */
     const val TIER_SAVE_MORE = "省得更多"
 
     /** 64k：聊得快，也省。 */
     const val TIER_SAVE = "省着用"
 
-    /** 300k：默认，记得住最近几个月的细节。 */
-    const val TIER_DEFAULT = "默认"
+    /** 128k（单聊选项简标）：均衡。 */
+    const val TIER_BALANCED = "均衡"
+
+    /** 128k（全局设置默认值文案）：均衡（默认）。 */
+    const val TIER_DEFAULT = "均衡（默认）"
+
+    /** 300k：超长，适合长剧情。 */
+    const val TIER_LONG = "超长"
 
     /**
-     * 手填上限（` 的「极致」档）。
+     * 手填上限（「极致」档）。
      *
-     * 设置行只循环 32k/64k/300k 三个标准值（手填入口在高级里，v0.4 未实现），
-     * 因此这里只对「已有非标准值」显示；**不为了凑四档去改档位逻辑**。
+     * 未知/自定义值按「极致」显示，不显示内部数字。
      */
     const val TIER_MAX = "极致"
 
     /** 行下说明：说清代价 + 「不改也行」（不用也不影响聊天，只是记得少一点）。 */
-    const val DESCRIPTION = "点一下可切换「省得更多 / 省着用 / 默认」：档位越大，TA 越记得住最近的细节，每句也越贵。不改也行。"
+    const val DESCRIPTION = "点一下可切换「省着用 / 均衡（默认） / 超长」：档位越大，TA 越记得住最近的细节，每句也越贵。不改也行。"
 
-    /** 档位数值 → 值文案（未知值按手填的「极致」档显示，不显示内部数字）。 */
+    /** 切换后触发当前段交接时的归档安抚提示。 */
+    const val ARCHIVE_HINT = "发送下一句前会先把前面的对话整理归档，不会丢记忆。"
+
+    /** 单聊右上角菜单项与弹层标题。 */
+    const val THREAD_ENTRY_TITLE = "当前对话记忆长度"
+
+    /** 单聊选项 1：跟随全局默认。 */
+    const val FOLLOW_DEFAULT = "跟随默认"
+
+    /** 单聊弹层说明：只对当前对话生效 + 调高/调低的权衡。 */
+    const val THREAD_DIALOG_DESCRIPTION =
+        "只对这个对话生效，不影响别的对话。调高适合长剧情，对话更连贯但花销更高；调低更省钱，早年的事会自动归档，需要时再翻出。"
+
+    /** 档位数值 → 全局设置值文案（不显示内部数字）。 */
     fun label(tier: Int): String = when (tier) {
         Settings.TIER_32K -> TIER_SAVE_MORE
         Settings.TIER_64K -> TIER_SAVE
-        Settings.TIER_300K -> TIER_DEFAULT
+        Settings.TIER_128K -> TIER_DEFAULT
+        Settings.TIER_300K -> TIER_LONG
         else -> TIER_MAX
     }
+
+    /** 档位数值 → 简短档位名（用于单聊选项与状态简标）。 */
+    fun shortLabel(tier: Int): String = when (tier) {
+        Settings.TIER_32K -> TIER_SAVE_MORE
+        Settings.TIER_64K -> TIER_SAVE
+        Settings.TIER_128K -> TIER_BALANCED
+        Settings.TIER_300K -> TIER_LONG
+        else -> TIER_MAX
+    }
+
+    /** 单聊菜单项右侧当前生效状态简标。 */
+    fun threadOverrideBadge(overrideTier: Int?): String =
+        overrideTier?.let(::shortLabel) ?: FOLLOW_DEFAULT
+
+    /** 「跟随默认」选项的副文案，展示当前全局档位名。 */
+    fun followDefaultSubtitle(globalTier: Int): String =
+        "当前全局：${shortLabel(globalTier)}"
 }
 
 private fun limitLabel(yuanX100: Int): String =
     if (yuanX100 <= 0) "不限制" else "¥${yuanX100 / 100}"
 
 /**
- * 创作模式用户可见文案（v0.4 **逐字**对齐）。
+ * 创作模式用户可见文案。
  *
  * 收口成常量有两个原因：
  * 1. 文案是产品/合规定稿，改动必须显式（`CreativeModeCopyTest` 逐字断言，防手滑改字）；
@@ -1209,7 +1233,7 @@ internal object CreativeModeCopy {
     /** 设置页「聊天」组里的开关标题。 */
     const val SETTING_TITLE = "创作模式"
 
-    /** 开关下一行说明。*/
+    /** 开关下一行说明。 */
     const val SETTING_DESCRIPTION = "角色扮演、强冲突剧情或写长故事时打开：回复更长更入戏；平时闲聊不用开。"
 
     /** 首次说明弹窗标题。 */
@@ -1237,10 +1261,9 @@ internal object CreativeModeCopy {
 // ---------------------------------------------------------------- 朗读「去装语音包」入口
 
 /**
- * 「声音」组里 UNAVAILABLE 时的可点入口标题（修）。
+ * 「声音」组里 UNAVAILABLE 时的可点入口标题。
  *
- * 不放进 `ReadCopy` 的写作用域只允许动本文件的 入口，`ui/copy/ReadCopy.kt` 文案
- * 不在允许范围内；这里两句新文案只服务于本入口。
+ * 不放进 `ReadCopy`：这两句文案只服务于本入口。
  */
 private const val READ_INSTALL_DATA_ENTRY = "去装语音包"
 
@@ -1248,7 +1271,7 @@ private const val READ_INSTALL_DATA_ENTRY = "去装语音包"
 private const val READ_INSTALL_DATA_DESCRIPTION = "装完回到这里，会自动再试一次。"
 
 /**
- * 解析「装朗读数据」的系统界面（修）。
+ * 解析「装朗读数据」的系统界面。
  *
  * 依据：`TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA` 是官方 Activity Action，
  * 「Triggers the platform TextToSpeech engine to start the activity that installs the
@@ -1269,10 +1292,9 @@ private fun resolveTtsInstallDataIntent(context: Context): Intent? = runCatching
 }.getOrNull()
 
 /**
- * 创作模式首次说明弹窗（v0.4 抽出复用，供 SettingsScreen 与 ChatScreen 共用）。
+ * 创作模式首次说明弹窗，供设置页与聊天页共用。
  *
- * 沿用 [CreativeModeCopy] 原样逐字文案与 `>= 48.dp` 触控目标；
- * 依据：app/src/main/java/cc/pulsez/app/ui/settings/SettingsScreen.kt:460
+ * 使用 [CreativeModeCopy] 中的同一份文案，按钮触控高度至少为 `48.dp`。
  */
 @Composable
 internal fun CreativeModeIntroDialog(

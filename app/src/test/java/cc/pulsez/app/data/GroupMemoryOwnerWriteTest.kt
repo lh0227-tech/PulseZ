@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 群聊「各自记忆」落库验收（ 记忆隔离）。
+ * 群聊「各自记忆」落库验收（ 记忆隔离、）。
  *
  * 用真实 Room（Robolectric + 内存库）跑通完整链路：
  * 群历史 → 按角色选分片 → 抽取（Fake 模型输出）→ `MemoryRepository.applyPatch(ownerId = A)`，
@@ -94,7 +94,7 @@ class GroupMemoryOwnerWriteTest {
                 patch
             },
             applyPatch = { json ->
-                // 真实落库：写入维度固定 ownerId = A（群聊角色维度）
+                // 真实落库：写入维度固定 ownerId = A（群聊角色维度，）
                 memory.applyPatch(
                     threadId = group.id,
                     patchJson = json,

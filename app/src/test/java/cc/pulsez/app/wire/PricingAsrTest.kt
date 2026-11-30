@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * ASR 费用预估（ 语音基建）。
+ * ASR 费用预估。
  *
  * 口径：官方 list 价 $0.116/小时音频（不用限时 5 折，保守估）；
  * 汇率按项目既有估算口径 1 USD ≈ 7.2 CNY（汇率未核实）。
@@ -31,7 +31,7 @@ class PricingAsrTest {
     @Test
     fun `1 秒约 0 元但大于 0`() {
         // 1 秒 = 1/3_600_000 小时 × 0.116 美元 × 7.2 ≈ 0.000232 元（约 0.023 分）。
-        // 与 的「10 秒 ≈ ¥0.0023」同量级。
+        // 与 「10 秒 ≈ ¥0.0023」同量级。
         val oneSecond = Pricing.asrEstimateYuan(1_000L)
         assertEquals(2.32e-4, oneSecond, 1e-12)
         assertTrue(oneSecond > 0.0)

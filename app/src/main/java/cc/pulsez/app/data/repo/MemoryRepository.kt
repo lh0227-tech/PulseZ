@@ -15,7 +15,10 @@ import cc.pulsez.app.mem.MemoryStatus
 import cc.pulsez.app.mem.MemoryTable
 import cc.pulsez.app.mem.Pref
 import cc.pulsez.app.mem.Relation
+import cc.pulsez.app.mem.QuantizedVector
+import cc.pulsez.app.mem.VectorMath
 import cc.pulsez.app.util.Ids
+import java.util.PriorityQueue
 
 /** 向量服务的最小抽象；net 层实现，避免数据层直接依赖 HTTP。 */
 interface Embedder {
@@ -23,7 +26,7 @@ interface Embedder {
 }
 
 /**
- * 记忆与检索块的持久化适配（memory_item / chunk / chunk_term–§7）。
+ * 记忆与检索块的持久化适配（ memory_item / chunk / chunk_term，–§7）。
  *
  * 设计要点：
  * - 记忆表保存**双时态全集**（含被覆盖条目），渲染只取 active（03 §5.3）；
@@ -37,7 +40,7 @@ class MemoryRepository(private val db: PulsezDatabase) {
     /**
      * 读某个 owner 维度的记忆表。
      *
-     * @param ownerId 群聊传该角色 id；单聊传 null（沿用 thread 维度）。
+      * @param ownerId 群聊传该角色 id；单聊传 null（沿用 thread 维度）。
      *   旧单聊调用 `load(threadId)` 不受影响（ownerId 默认 null）。
      */
     suspend fun load(threadId: String, ownerId: String? = null): MemoryTable {
@@ -223,10 +226,10 @@ class MemoryRepository(private val db: PulsezDatabase) {
     }
 
     /**
-     * 新增一条「别再提这件事」的边界（BOUNDARY）——用户对记忆的直接控制（唯一新增 API）。
+      * 新增一条「别再提这件事」的边界（BOUNDARY），供用户直接控制记忆。
      *
      * 语义：用户说过「不要提这件事 / 别再聊这个」之后，把它写进 `boundaries`。
-     * ` 的「许可」判据要求「不在 boundaries 里」才允许自然提起；渲染时
+      * 只有用户允许的记忆才可自然提起；渲染时
      * `boundaries` 还会**全量渲染**（§5.2），所以写进来就能立刻生效。
      *
      * 实现要点：
@@ -237,8 +240,7 @@ class MemoryRepository(private val db: PulsezDatabase) {
      * - `validFrom = now`、`status = ACTIVE`，`segmentId = null`（不是模型抽取产物，不挂段）；
      * - 空文本直接忽略（UI 侧不应产生，但防御脏输入）。
      *
-     * 依据（记忆「可见/可改/可删 + 不想被提起清单」是控制权）、
-     * §2.4（禁止场景「在 boundaries 里」） （用户控制/撤销口径）、§8
+     * 依据：（记忆「可见/可改/可删 + 不想被提起清单」是控制权）、
      * （许可）、§5.2（boundaries 上限 20 且全量渲染）。
      *
      * @param ownerId 群聊传角色 id（只影响该角色的记忆）；单聊传 null（默认）
@@ -255,7 +257,7 @@ class MemoryRepository(private val db: PulsezDatabase) {
                     Boundary(
                         value = value,
                         conf = 1.0,
-                        // 5 = 最高重要度 boundaries 全量渲染、§5.5 优先级最高。
+                        // 5 = 最高重要度： boundaries 全量渲染、§5.5 优先级最高。
                         importance = 5,
                         validFrom = now,
                         status = MemoryStatus.ACTIVE,
@@ -272,7 +274,7 @@ class MemoryRepository(private val db: PulsezDatabase) {
     /**
      * 读关系状态（thread_state）。
      *
-     * 已知缺口（v2 不在 契约内）：`thread_state` 只有 threadId 单行主键，
+     * 已知缺口（v2 不在  契约内）：`thread_state` 只有 threadId 单行主键，
      * 没有 characterId 维度。群聊里若读共享行，会把 A 的关系状态塞给 B，违反「记忆按角色隔离」。
      * 因此群聊 owner 维度一律返回 null（安全降级），单聊行为不变。
      */
@@ -362,6 +364,134 @@ class MemoryRepository(private val db: PulsezDatabase) {
     suspend fun keywordSearch(threadId: String, terms: List<String>, limit: Int = 6): List<String> =
         if (terms.isEmpty()) emptyList() else db.chunkDao().searchTerms(threadId, terms, limit).map { it.chunkId }
 
+    /**
+     * 全历史候选检索（解除 2,000 条硬上限）：
+     * - 有 [queryVec] 时分页流式扫描全 thread 未删向量轻量投影（每页 1,000 条），用小顶堆维护 Top [vectorPoolLimit]；
+     * - 同时走全历史未删关键词倒排拿 Top [keywordPoolLimit]；
+     * - 合并去重后按 ≤500 分批查完整 [ChunkEntity] 返回；
+     * - 传入 [excludedScriptSectionIds] 时在候选收集阶段排除对应剧本分段（总纲/当前幕），避免挤占预算。
+     */
+    suspend fun recallCandidates(
+        threadId: String,
+        queryVec: FloatArray?,
+        queryTerms: List<String>,
+        vectorPoolLimit: Int = 64,
+        keywordPoolLimit: Int = 64,
+        excludedScriptSectionIds: Set<String> = emptySet(),
+    ): List<ChunkEntity> {
+        val candidateIds = LinkedHashSet<String>()
+        if (queryVec != null && queryVec.isNotEmpty() && vectorPoolLimit > 0) {
+            val topVector = PriorityQueue<ScoredVectorCandidate>(
+                vectorPoolLimit,
+                compareBy<ScoredVectorCandidate> { it.cosine }
+                    .thenBy { it.lastMessageAt }
+                    .thenByDescending { it.id },
+            )
+            var offset = 0
+            while (true) {
+                val page = db.chunkDao().vectorMetaPage(threadId, VECTOR_SCAN_PAGE_SIZE, offset)
+                if (page.isEmpty()) break
+                for (meta in page) {
+                    if (excludedScriptSectionIds.isNotEmpty() &&
+                        meta.scriptSectionId != null &&
+                        meta.scriptSectionId in excludedScriptSectionIds
+                    ) {
+                        continue
+                    }
+                    if (meta.dim <= 0 || meta.dim != queryVec.size || meta.vec.size != meta.dim) continue
+                    val cosine = VectorMath.cosine(queryVec, QuantizedVector(meta.dim, meta.vec, meta.scale))
+                    if (!cosine.isFinite()) continue
+                    if (topVector.size < vectorPoolLimit) {
+                        topVector.add(ScoredVectorCandidate(meta.id, cosine, meta.lastMessageAt))
+                    } else {
+                        val min = topVector.peek() ?: continue
+                        val better = cosine > min.cosine ||
+                            (cosine == min.cosine && (meta.lastMessageAt > min.lastMessageAt ||
+                                (meta.lastMessageAt == min.lastMessageAt && meta.id < min.id)))
+                        if (better) {
+                            topVector.poll()
+                            topVector.add(ScoredVectorCandidate(meta.id, cosine, meta.lastMessageAt))
+                        }
+                    }
+                }
+                if (page.size < VECTOR_SCAN_PAGE_SIZE) break
+                offset += page.size
+            }
+            topVector.forEach { candidateIds.add(it.id) }
+        }
+        val prefetchedById = HashMap<String, ChunkEntity>()
+        if (queryTerms.isNotEmpty() && keywordPoolLimit > 0) {
+            val distinctTerms = queryTerms.distinct()
+            when {
+                excludedScriptSectionIds.isEmpty() -> {
+                    val safeTerms = distinctTerms.take(SQLITE_TERM_LIMIT)
+                    if (safeTerms.isNotEmpty()) {
+                        db.chunkDao().searchLiveTerms(threadId, safeTerms, keywordPoolLimit)
+                            .forEach { candidateIds.add(it.chunkId) }
+                    }
+                }
+                excludedScriptSectionIds.size <= MAX_SQL_EXCLUDED_SECTIONS -> {
+                    val excludedList = excludedScriptSectionIds.toList()
+                    val maxTerms = minOf(SQLITE_TERM_LIMIT, SQLITE_COMBINED_BIND_BUDGET - excludedList.size)
+                    val safeTerms = distinctTerms.take(maxTerms)
+                    if (safeTerms.isNotEmpty()) {
+                        db.chunkDao().searchLiveTermsExcludingSections(
+                            threadId = threadId,
+                            terms = safeTerms,
+                            excludedSectionIds = excludedList,
+                            limit = keywordPoolLimit,
+                        ).forEach { candidateIds.add(it.chunkId) }
+                    }
+                }
+                else -> {
+                    // 极罕见超大总纲数（>450）：放宽 SQL LIMIT 召回后在内存按 scriptSectionId 过滤，避免超出 SQLite 变量上限
+                    val safeTerms = distinctTerms.take(SQLITE_TERM_LIMIT)
+                    if (safeTerms.isNotEmpty()) {
+                        val expandedLimit = maxOf(
+                            keywordPoolLimit * 4,
+                            keywordPoolLimit + excludedScriptSectionIds.size * 4,
+                        ).coerceAtMost(MAX_EXPANDED_KEYWORD_POOL)
+                        val rawIds = db.chunkDao().searchLiveTerms(threadId, safeTerms, expandedLimit)
+                            .map { it.chunkId }
+                        if (rawIds.isNotEmpty()) {
+                            rawIds.chunked(ImportRepository.SQLITE_VARIABLE_BATCH)
+                                .flatMap { batch -> db.chunkDao().byIds(batch) }
+                                .forEach { chunk -> prefetchedById[chunk.id] = chunk }
+                            var kept = 0
+                            for (id in rawIds) {
+                                val chunk = prefetchedById[id] ?: continue
+                                if (chunk.scriptSectionId != null && chunk.scriptSectionId in excludedScriptSectionIds) {
+                                    continue
+                                }
+                                candidateIds.add(id)
+                                kept++
+                                if (kept >= keywordPoolLimit) break
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (candidateIds.isEmpty()) return emptyList()
+        val missingIds = candidateIds.filterNot { it in prefetchedById }
+        if (missingIds.isNotEmpty()) {
+            missingIds.chunked(ImportRepository.SQLITE_VARIABLE_BATCH)
+                .flatMap { batch -> db.chunkDao().byIds(batch) }
+                .forEach { chunk -> prefetchedById[chunk.id] = chunk }
+        }
+        return candidateIds.mapNotNull { id ->
+            val chunk = prefetchedById[id] ?: return@mapNotNull null
+            if (excludedScriptSectionIds.isNotEmpty() &&
+                chunk.scriptSectionId != null &&
+                chunk.scriptSectionId in excludedScriptSectionIds
+            ) {
+                null
+            } else {
+                chunk
+            }
+        }
+    }
+
     /** 按 id 批量取检索块原文（关键词检索出 id 后再取，保持打分顺序由调用方决定）。 */
     suspend fun chunksByIds(ids: List<String>): List<ChunkEntity> =
         if (ids.isEmpty()) emptyList() else db.chunkDao().byIds(ids)
@@ -370,7 +500,18 @@ class MemoryRepository(private val db: PulsezDatabase) {
         db.chunkDao().invalidateByMessage(threadId, messageId, at)
     }
 
+    private data class ScoredVectorCandidate(
+        val id: String,
+        val cosine: Float,
+        val lastMessageAt: Long,
+    )
+
     private companion object {
         const val SOURCE_SEPARATOR = "\u0001"
+        const val VECTOR_SCAN_PAGE_SIZE = 1000
+        const val SQLITE_TERM_LIMIT = 500
+        const val SQLITE_COMBINED_BIND_BUDGET = 900
+        const val MAX_SQL_EXCLUDED_SECTIONS = 450
+        const val MAX_EXPANDED_KEYWORD_POOL = 4000
     }
 }

@@ -11,13 +11,13 @@ import java.time.ZoneId
 /**
  * [MemorySchema] 的解析容错与双时态合并测试。
  *
- * 对应文档：03、02 memory_item、02。
+ * 对应文档：03 §5.1–§5.4、§6.2–§6.3、02 §3 memory_item、02 §4.4。
  */
 class MemorySchemaTest {
 
     private val now = 1_700_000_000_000L
 
-    // MemTime 按设备时区解释 `YYYY-MM-DD`（避免与导入侧 TextParser 口径不一致），
+    // MemTime 自 v0.4 D7③ 起按设备时区解释 `YYYY-MM-DD`（避免与导入侧 TextParser 口径不一致），
     // 期望值必须用同一口径构造，否则测试结果会随跑测机器的时区变化（而不是随代码变化）。
     private fun date(iso: String): Long =
         LocalDate.parse(iso).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -143,7 +143,7 @@ class MemorySchemaTest {
         assertNull(current.validTo)
         assertEquals(now, current.validFrom)
         assertEquals(now, current.lastSeenAt)
-        // 同一 key 只有一条有效记录（03 8）
+        // 同一 key 只有一条有效记录（03 §10 验收 8）
         assertEquals(1, merged.activeFacts().size)
     }
 
@@ -201,7 +201,7 @@ class MemorySchemaTest {
         val merged = MemorySchema.merge(MemoryTable(), patch, now)
         assertEquals(130, merged.facts.size)
         assertEquals(MemoryTable.MAX_FACTS, merged.activeFacts().size)
-        // 被淘汰的条目只标记失效，不物理删除（03）
+        // 被淘汰的条目只标记失效，不物理删除（03 §5.3）
         assertEquals(10, merged.facts.count { it.status == MemoryStatus.SUPERSEDED })
     }
 

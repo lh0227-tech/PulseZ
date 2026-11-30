@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 语音输入状态机（ 基建层，纯 JVM）。
+ * 语音输入状态机（v0.5.1 基建层，纯 JVM）。
  *
- * 覆盖约束：TRANSCRIBING 不能重录、录音中离开页面/锁屏/开始发送要取消并丢弃、
+ * 覆盖任务书约束：TRANSCRIBING 不能重录、录音中离开页面/锁屏/开始发送要取消并丢弃、
  * 错误后能回 IDLE、转写成功不自动发送（只回 IDLE）。
  */
 class VoiceInputStateTest {
@@ -42,7 +42,7 @@ class VoiceInputStateTest {
 
     @Test
     fun `权限允许后只回空闲 不自动录音`() {
-        // 送检前修复：用户点「允许」时已经松手，不能自动开录音；
+        // ：用户点「允许」时已经松手，不能自动开录音；
         // 否则会变成「没按住却在录」，到 60 秒自停还会转写计费。
         val transition = VoiceInputReducer.reduce(
             VoiceInputState.RequestingPermission,
@@ -294,7 +294,7 @@ class VoiceInputStateTest {
             listOf(VoiceInputEffect.REQUEST_PERMISSION),
             machine.dispatch(VoiceInputEvent.Start(permissionGranted = false)),
         )
-        // 允许后回 Idle、不录音（送检前修复）。
+// 允许后回 Idle、不录音。
         assertTrue(machine.dispatch(VoiceInputEvent.PermissionResult(granted = true)).isEmpty())
         assertEquals(VoiceInputState.Idle, machine.state.value)
         // 再按住才真正录音。

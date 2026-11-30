@@ -7,31 +7,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 清空一致性「执行中」窗口收口后的守卫接线扫描（ 授权）。
+ * 清空一致性「执行中」窗口收口后的守卫接线扫描（v0.5.4 修订，Lead 2026-11-22 授权）。
  *
- * 覆盖 追加的残余 2/3/4/5：
+ * 覆盖 Lead 追加的残余 2/3/4/5：
  * - 残余 2：群聊取消轮次的 `NonCancellable` 记账必须按清空代际收口（`GroupPortsImpl.kt`）；
  * - 残余 4：记忆面板在途「整理往事 / 补建索引」必须取消 + 写库前丢弃（`MemoryViewModel.kt`）；
  * - 残余 5：导入页在途「恢复备份 / 创建角色」必须取消 + 写库前丢弃（`ImportViewModel.kt`）；
  * - 残余 3：`AppRoot` 的复位时机提前到 clearAll 之前（由 `AppRootWipeWiringSourceScanTest` 锁）。
  *
- * 追加（第三方 /）：
- * - （1:1）：`ChatViewModel` 的 appScope 块必须在 `recordUsage` 挂起返回后、调
- * `indexTurn`/`maintenance` 之前用**同一份**捕获代际复核，并把该代际传进 `ChatEngine`；
- * 引擎内部不得再对调用方传入的代际重新取样（否则「调用方已检查 → 引擎执行」之间的清空逃逸）；
- * - （群聊同类）：`GroupChatViewModel.onTurnLanded` 必须把本轮代际贯穿给 `engine.indexTurn`；
- * - ：`recordVoiceUsage` 必须按「发起转写时」捕获的代际守卫，块内写库前比对。
+ * v0.5.5 追加（第三方 Q54-03 / Q54-06，`` §1）：
+ * - Q54-03（1:1）：`ChatViewModel` 的 appScope 块必须在 `recordUsage` 挂起返回后、调
+ *   `indexTurn`/`maintenance` 之前用**同一份**捕获代际复核，并把该代际传进 `ChatEngine`；
+ *   引擎内部不得再对调用方传入的代际重新取样（否则「调用方已检查 → 引擎执行」之间的清空逃逸）；
+ * - Q54-03（群聊同类）：`GroupChatViewModel.onTurnLanded` 必须把本轮代际贯穿给 `engine.indexTurn`；
+ * - Q54-06：`recordVoiceUsage` 必须按「发起转写时」捕获的代际守卫，块内写库前比对。
  * 行为部分见 `WipeLateIndexBehaviorTest`（Robolectric 真容器）；ViewModels 无集成测试
- * 基建，这里只做接线扫描（不能证明运行时行为，已如实标注）。
+ * 基建，这里只做接线扫描（不能证明运行时行为，交付说明已如实标注）。
  *
  * ## 哪些是行为测试、哪些只是接线扫描（不得混写）
  * - `GroupReplyCall` 的清空守卫有**行为测试**（`data/GroupReplyCallTest.kt`：
- * `wipeAlreadyHappenedSkipsUsageRecordButStillReturnsReply` /
- * `wipeAlreadyHappenedSkipsEstimatedUsageOnCancellation`）；
+ *   `wipeAlreadyHappenedSkipsUsageRecordButStillReturnsReply` /
+ *   `wipeAlreadyHappenedSkipsEstimatedUsageOnCancellation`）；
  * - MemoryViewModel / ImportViewModel 需要真实 `AppContainer`（Room + DataStore + Android
- * Context）才能构造，本仓库没有 ViewModel/Compose 集成测试基建（ 未覆盖），
- * 所以这里只做**源码接线扫描**：锁「订阅存在、取消存在、写库前守卫存在、且顺序在写之前」。
- * 它不能证明运行时行为，里已如实标注未覆盖。
+ *   Context）才能构造，本仓库没有 ViewModel/Compose 集成测试基建（ 未覆盖），
+ *   所以这里只做**源码接线扫描**：锁「订阅存在、取消存在、写库前守卫存在、且顺序在写之前」。
+ *   它不能证明运行时行为，交付说明里已如实标注未覆盖。
  */
 class WipeInFlightSourceScanTest {
 
@@ -123,7 +123,7 @@ class WipeInFlightSourceScanTest {
         assertTrue("找不到 markConsolidated 写入", markIndex >= 0)
         val lastGuardBefore = memoryVmText.lastIndexOf("if (wipeChangedSince(runWipeEpoch)) return@launch", markIndex)
         assertTrue("markConsolidated 之前必须有清空代际守卫", lastGuardBefore >= 0 && lastGuardBefore < markIndex)
-        // refresh 属于清空前那一代时不再写库（ensureThread 会给已删角色重建会话行）。
+        // refresh() 属于清空前那一代时不再写库（ensureThread 会给已删角色重建会话行）。
         assertTrue(
             "refresh 必须按创建代际拦住旧 VM 的写库",
             memoryVmText.contains("if (wipeChangedSince(wipeEpochAtCreation)) return@launch"),
@@ -193,19 +193,19 @@ class WipeInFlightSourceScanTest {
         }
     }
 
-    // ---------------------------------------------------------------- （1:1）
+    // ---------------------------------------------------------------- v0.5.5 Q54-03（1:1）
 
     /**
- * 1:1 迟到索引的窗口处理：
- * `container.appScope.launch { 旧代际检查 → recordUsage（挂起）→ indexTurn/maintenance }`
- * 修复前 `recordUsage` 返回后没有复核，且 `ChatEngine.indexTurn` 内部重新取样当前代际，
- * 清空期间恢复执行就用新代际通过校验，把旧正文写成 `chunk/chunk_term`。
- *
- * 锁三件事：①`recordUsage` 之前有第一道守卫；②`recordUsage` 之后、`indexTurn`/`maintenance`
- * 之前有**同一份**代际的第二道守卫；③两个入口都收到 `expectedWipeEpoch = wipeEpoch`。
- */
+     * 1:1 迟到索引的窗口收口（第三方报告 Q54-03 / 证据 E07）：
+     * `container.appScope.launch { 旧代际检查 → recordUsage（挂起）→ indexTurn/maintenance }`
+     * 修复前 `recordUsage` 返回后没有复核，且 `ChatEngine.indexTurn` 内部重新取样当前代际，
+     * 清空期间恢复执行就用新代际通过校验，把旧正文写成 `chunk/chunk_term`。
+     *
+     * 锁三件事：①`recordUsage` 之前有第一道守卫；②`recordUsage` 之后、`indexTurn`/`maintenance`
+     * 之前有**同一份**代际的第二道守卫；③两个入口都收到 `expectedWipeEpoch = wipeEpoch`。
+     */
     @Test
-    fun `单聊记账挂起后按同一代际复核并贯穿给索引与维护`() {
+    fun `Q54-03 单聊记账挂起后按同一代际复核并贯穿给索引与维护`() {
         val blockStart = chatVmText.indexOf("// 记账与后台维护：不阻塞 UI")
         assertTrue("ChatViewModel 找不到记账/维护的 appScope 块", blockStart >= 0)
         val blockEnd = chatVmText.indexOf("is LlmEvent.Failed ->", blockStart)
@@ -219,7 +219,7 @@ class WipeInFlightSourceScanTest {
         val recordUsageIndex = block.indexOf("container.engine.recordUsage(")
         assertTrue("块内必须有 recordUsage", recordUsageIndex > guardBefore)
         val guardAfter = block.indexOf(guardLiteral, recordUsageIndex)
-        assertTrue("recordUsage 挂起返回后必须再用同一代际复核一次", guardAfter > recordUsageIndex)
+        assertTrue("recordUsage 挂起返回后必须再用同一代际复核一次（Q54-03 窗口）", guardAfter > recordUsageIndex)
 
         val indexTurnIndex = block.indexOf("container.engine.indexTurn(")
         val maintenanceIndex = block.indexOf("container.engine.maintenance(")
@@ -234,10 +234,10 @@ class WipeInFlightSourceScanTest {
         )
     }
 
-    // ---------------------------------------------------------------- （群聊同类）
+    // ---------------------------------------------------------------- v0.5.5 Q54-03（群聊同类）
 
     @Test
-    fun `群聊索引把本轮捕获代际贯穿给引擎`() {
+    fun `Q54-03 群聊索引把本轮捕获代际贯穿给引擎`() {
         val start = groupVmText.indexOf("private fun onTurnLanded(")
         assertTrue("GroupChatViewModel 找不到 onTurnLanded", start >= 0)
         val end = groupVmText.indexOf("private suspend fun extractMemberMemory", start)
@@ -254,10 +254,10 @@ class WipeInFlightSourceScanTest {
         assertTrue("indexTurn 必须收到本轮捕获的代际（引擎不得重新取样）", passIndex > indexTurnIndex)
     }
 
-    // ---------------------------------------------------------------- （引擎）
+    // ---------------------------------------------------------------- v0.5.5 Q54-03（引擎）
 
     @Test
-    fun `ChatEngine 不再重新取样调用方传入的代际`() {
+    fun `Q54-03 ChatEngine 不再重新取样调用方传入的代际`() {
         // indexTurnInternal：代际只来自参数，函数体内不得出现 container.wipeEpoch.value。
         val internalStart = chatEngineText.indexOf("private suspend fun indexTurnInternal(")
         assertTrue("ChatEngine 找不到 indexTurnInternal", internalStart >= 0)
@@ -272,7 +272,7 @@ class WipeInFlightSourceScanTest {
             internalBody.contains("val wipeEpoch = expectedWipeEpoch"),
         )
         assertFalse(
-            "indexTurnInternal 不得重新取样当前代际，否则会重新打开竞态窗口",
+            "indexTurnInternal 不得重新取样当前代际（否则 Q54-03 窗口重新打开）",
             internalBody.contains("container.wipeEpoch.value"),
         )
         assertTrue(
@@ -312,10 +312,10 @@ class WipeInFlightSourceScanTest {
         )
     }
 
-    // ----------------------------------------------------------------
+    // ---------------------------------------------------------------- v0.5.5 Q54-06
 
     @Test
-    fun `语音记账按发起转写时的代际守卫`() {
+    fun `Q54-06 语音记账按发起转写时的代际守卫`() {
         // 代际必须在网络请求（client.transcribe）之前捕获，并传给记账函数。
         val capture = "val transcribeWipeEpoch = container.wipeEpoch.value"
         val captureIndex = chatVmText.indexOf(capture)
@@ -343,7 +343,7 @@ class WipeInFlightSourceScanTest {
         assertTrue("语音记账必须走 appScope", usageBody.contains("container.appScope.launch"))
         val guardIndex = usageBody.indexOf("if (wipeChangedSince(startWipeEpoch)) return@launch")
         val writeIndex = usageBody.indexOf("container.usage.record(")
-        assertTrue("recordVoiceUsage 必须有清空代际守卫", guardIndex >= 0)
+        assertTrue("recordVoiceUsage 必须有清空代际守卫（Q54-06）", guardIndex >= 0)
         assertTrue("守卫必须在写库之前", writeIndex > guardIndex)
     }
 }

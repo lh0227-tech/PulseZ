@@ -6,10 +6,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 /**
- * 44 字节 RIFF/WAVE 头（ 语音基建， /）。
+ * 44 字节 RIFF/WAVE 头（v0.5.1 语音基建，`` §3.3.4 / §4.2.3）。
  *
  * 逐字段锁死，防止「改了一处偏移量导致 ASR 收到坏文件」：
- * 字段布局与官方参考实现 `chat-demo/src/services/speech/recorder.ts` 的 `encodeWav`
+ * 字段布局与官方参考实现 `chat-demo/src/services/speech/recorder.ts` 的 `encodeWav()`
  * 完全一致（RIFF / WAVE / fmt / data；小端；PCM=1；单声道；16-bit；byteRate=samplerate×2）。
  */
 class WavWriterTest {

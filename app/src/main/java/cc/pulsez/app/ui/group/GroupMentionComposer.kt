@@ -57,7 +57,7 @@ internal const val GROUP_COMPOSER_INPUT_TEST_TAG = "group-composer-input"
  * 群聊输入条 +「@」点名。
  *
  * 视觉沿用 1:1 的输入条（圆角 24、`surfaceVariant` 底）；发送键与单聊一样
- * **黑白化**（= `onBackground` 实心 + `background` 反色图标），不用 `primary`，
+ * **黑白化**（可用 = `onBackground` 实心 + `background` 反色图标），不用 `primary`，
  * 只在左侧多一个 48dp 的「@」按钮；不复用 `ui/chat` 的输入条是因为它不支持
  * `VisualTransformation`（本文件是群聊专属的薄包装，不改 1:1 的行为）。
  *
@@ -230,7 +230,7 @@ private fun MentionMemberMenu(
 }
 
 /**
- * 在光标处插入 `@名字 `（不自动发送、光标放在后面）。
+ * 在光标处插入 `@名字 `（不自动发送，光标放在后面）。
  *
  * 光标前如果刚打了半截 `@小`，先把这段替换掉，避免出现 `@小@阿淮`；
  * 前一个字符不是空白时补一个空格，保证 `你好@阿淮` 这种手打文本也能被解析成点名边界。
@@ -285,8 +285,8 @@ private class MentionHighlightTransformation(
 }
 
 /**
- * 群聊发送按钮（v0.5.4）：与单聊输入条主按钮同一套黑白配色
- * （`输入条主按钮不走 `signal`），不再用强调色 `primary` 填整枚圆钮。
+ * 群聊发送按钮（v0.5.4，F09）：与单聊输入条主按钮同一套黑白配色
+ * （输入条主按钮不走 `signal`），不再用强调色 `primary` 填整枚圆钮。
  *
  * 颜色角色由纯函数 [GroupSendButtonColors.resolve] 决定（JVM 单测 `GroupSendButtonColorsTest`），
  * 本函数只把角色映射到 `ColorScheme`——可用 / 生成中 = `onBackground` 实心 + `background` 反色图标；
@@ -346,9 +346,9 @@ internal enum class GroupSendButtonRole {
 }
 
 /**
- * 群聊发送按钮三态的颜色角色（v0.5.4）。
+ * 群聊发送按钮三态的颜色角色（v0.5.4，F09）。
  *
- * 依据 `「输入条主按钮不走 signal（v0.5.0 发布后黑白化）」：
+ * 依据「输入条主按钮不走 signal（v0.5.0 发布后黑白化，`dfbf59f`）」：
  * 可用 = `onBackground` 深色实心 + `background` 反色上箭头；禁用 = 透明底 + `onSurfaceVariant`；
  * 生成中 = `onBackground` 底 + `background` ■「停下」。
  *
@@ -386,7 +386,7 @@ internal data class GroupSendButtonColors(
 /**
  * 颜色角色 → Compose 颜色（映射只写这一处，`GroupSendButton` 不直接引 ColorScheme 角色）。
  *
- * 两个组合都对应 ` 的黑白口径；**没有 `primary` 分支**——强调色不属于主按钮。
+ * 两个组合都采用黑白口径；**没有 `primary` 分支**——强调色不属于主按钮。
  */
 @Composable
 private fun GroupSendButtonRole.toComposeColor(): Color = when (this) {

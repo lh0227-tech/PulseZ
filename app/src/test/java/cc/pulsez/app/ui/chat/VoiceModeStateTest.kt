@@ -26,16 +26,16 @@ import org.junit.Test
  *
  * 覆盖：
  * 1. 主按钮形态映射（普通 / 语音 / 有字 / 生成中 / 图片准备中 / 有可发图）；
- * 2. 状态机状态 → UI 阶段（含 送检前修复：授权成功回 Idle，UI 是「按住说话」就绪态、不录音）；
+ * 2. 状态机状态 → UI 阶段（授权成功回 Idle，UI 是「按住说话」就绪态、不录音）；
  * 3. 权限状态映射（未请求 / 已授权 / 拒绝 / 永久拒绝 → UI 动作）与系统回调归档；
  * 4. 门禁与额度拦截的 UI 决策；
  * 5. 转写文本插入规则（空输入 / 光标处 / 替换选中 / 英文空格 / 不自动发送）；
  * 6. 按住手势的上滑取消阈值；
- * 7. ：armed 收尾丢弃（05）、第二行语音入口真值表（08）、缺时长回退本地时长（09）。
+ * 7. v0.5.2：armed 收尾丢弃（05）、第二行语音入口真值表（08）、缺时长回退本地时长（09）。
  *
- * / /； / /；
- * （授权/首用流程结束不得自动录音）；
- * ：空输入主按钮 = 语音模式入口、语音模式按住说话、转写进输入框不自动发送。
+ * 依据：`` §2.2 / §3.1 / §5.4；`` §2.4 / §6.3 / §7.2；
+ * `` §2.1 B8（授权/首用流程结束不得自动录音）；
+ * 用户决策（2026-11-21）：空输入主按钮 = 语音模式入口、语音模式按住说话、转写进输入框不自动发送。
  */
 class VoiceModeStateTest {
 
@@ -55,7 +55,7 @@ class VoiceModeStateTest {
 
     @Test
     fun textModeEmptyInputIsVoiceEntryNotDisabledArrow() {
-        // 起空输入主按钮 = 语音模式入口（官方同一位置；「点一下切模式」）。
+        // v0.5.1 起空输入主按钮 = 语音模式入口（官方同一位置；用户决策「点一下切模式」）。
         val state = ComposerMainButtonResolver.resolve(
             drafts = emptyList(),
             hasText = false,
@@ -71,7 +71,7 @@ class VoiceModeStateTest {
     @Test
     fun hiddenVoiceEntryFallsBackToDisabledArrow() {
         // 门禁隐藏（非 DeepSeek / 没密钥 / 没麦克风）时不能留麦克风死按钮：
-        // 空输入退回 的禁用发送箭头（不制造假入口）。
+        // 空输入退回 v0.5.0 的禁用发送箭头（；不制造假入口）。
         val state = ComposerMainButtonResolver.resolve(
             drafts = emptyList(),
             hasText = false,
@@ -144,7 +144,7 @@ class VoiceModeStateTest {
         )
         assertEquals(ComposerMainIcon.ARROW_UP, state.icon)
         assertEquals(ComposerMainAction.SEND, state.action)
-        assertTrue("只有图片也能发", state.enabled)
+        assertTrue("只有图片也能发（v0.5.0 既有行为）", state.enabled)
     }
 
     @Test
@@ -200,7 +200,7 @@ class VoiceModeStateTest {
 
     @Test
     fun permissionGrantLeavesUiInHoldToTalkReadyStateNotRecording() {
-        // 送检前修复：系统权限框点「允许」后，UI 必须是「按住说话」
+        // ：系统权限框点「允许」后，UI 必须是「按住说话」
         // 就绪态（IDLE），不能变成录音态、不能启动计时；只有用户再按住（Start(true)）才录音。
         val machine = VoiceInputMachine()
         machine.dispatch(VoiceInputEvent.Start(permissionGranted = false))
@@ -277,7 +277,7 @@ class VoiceModeStateTest {
 
     @Test
     fun entryFlowNeverStartsRecordingAndHoldsWhenAlreadyGranted() {
-        // 送检前修复：首用说明/授权流程收尾只有三种下一步，
+        // ：首用说明/授权流程收尾只有三种下一步，
         // 没有「开始录音」这一支；已授权时一律回「按住说话」就绪态。
         assertEquals(
             VoiceEntryFlowNext.READY_TO_HOLD,
@@ -553,8 +553,8 @@ class VoiceModeStateTest {
         assertFalse(VoiceHoldGesture.shouldCancel(dragUpPx = 999f, thresholdPx = 0f))
     }
 
-    // ------------------------------------------------------------ 05：armed 收尾
-    // 05「上滑取消后 60s 边界仍转写」：armed 后收尾必须丢弃，不能进 START_TRANSCRIBE。
+    // ------------------------------------------------------------ v0.5.2 05：armed 收尾
+    // 质检 05「上滑取消后 60s 边界仍转写」：armed 后收尾必须丢弃，不能进 START_TRANSCRIBE。
 
     @Test
     fun armedSlideCancelMeansDiscard() {
@@ -584,11 +584,11 @@ class VoiceModeStateTest {
         assertTrue("Idle 下的 RecordingFinished 不产生任何副作用", late.isEmpty())
     }
 
-    // ------------------------------------------------------------ 08：第二行语音入口
+    // ------------------------------------------------------------ v0.5.2 08：第二行语音入口
 
     @Test
     fun voiceMicOnlyInTextModeWithContentStreamingOffAndGateVisible() {
-        // 全真值表（四个输入）。
+        // 全真值表（`` §7.3.4 四个输入）。
         assertTrue(
             "文字模式 + 有内容 + 未生成 + 门禁可见 → 显示",
             shouldShowVoiceMic(
@@ -628,7 +628,7 @@ class VoiceModeStateTest {
         assertEquals("16 种组合里只有「可见 + 文字模式 + 未生成 + 有内容」为真", 1, truthCount)
     }
 
-    // ------------------------------------------------------------ 09：缺时长回退
+    // ------------------------------------------------------------ v0.5.2 09：缺时长回退
 
     @Test
     fun accountedDurationUsesServerFirstThenLocalFallback() {
@@ -656,7 +656,7 @@ class VoiceModeStateTest {
         assertEquals(0, state.permissionLaunchToken)
         assertNull(state.insertText)
         assertEquals(0, state.insertToken)
-        assertFalse("默认不在「松手取消」态", state.slideCancelArmed)
+        assertFalse("v0.5.2：默认不在「松手取消」态", state.slideCancelArmed)
         assertFalse(state.isVoiceMode)
     }
 

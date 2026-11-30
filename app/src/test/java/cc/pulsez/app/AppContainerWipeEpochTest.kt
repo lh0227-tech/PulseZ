@@ -18,11 +18,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 清空代际。
+ * 清空代际（v0.5.4 F01/F02，`` §2）。
  *
  * 为什么要单独测 [AppContainer.wipeEpoch]：它是「清空后迟到写入」的唯一信号源——
  * `ChatViewModel` / `GroupChatViewModel` 订阅它取消在途生成，`ChatEngine` 与生成流程用
- * 它比对起点/终点。若它不递增（或第一帧就是脏值）， 的所有守卫都会静默失效。
+ * 它比对起点/终点。若它不递增（或第一帧就是脏值），F02 的所有守卫都会静默失效。
  *
  * 用 Robolectric 只为拿一个可用的 `Context` 构造容器（`AppContainer` 的依赖全是 lazy，本测试
  * 除 @Before 复位 DataStore 外不读写任何数据；换掉 `PulsezApp` 避免启动迁移在后台干扰）。

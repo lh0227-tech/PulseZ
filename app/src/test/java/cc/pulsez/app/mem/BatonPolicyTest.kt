@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * [BatonPolicy] 的交接阈值、抽取阈值、分片与预算公式测试。
  *
- * 对应文档：03（预算公式与钳位）、（增量抽取）、（交接/分片）、。
+ * 对应文档：03 §2.2（预算公式与钳位）、§6.0（增量抽取）、§6.1–§6.2（交接/分片）、§9。
  */
 class BatonPolicyTest {
 
@@ -36,7 +36,7 @@ class BatonPolicyTest {
 
     @Test
     fun shardKeepsMessagesOrderAndOverlap() {
-        // "a".repeat(392) + "" ≈ 100 token + 4 结构开销 ≈ 104 token / 条
+        // "a".repeat(392) + "#index" ≈ 100 token + 4 结构开销 ≈ 104 token / 条
         val messages = (0 until 26).map { index -> MemMessage.user("a".repeat(392) + "#$index") }
         val shards = BatonPolicy.shard(messages, shardTokens = 1_100, overlap = 2)
 

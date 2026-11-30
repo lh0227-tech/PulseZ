@@ -18,7 +18,7 @@ data class DecodeResult(
 )
 
 /**
- * 编码判定。规则严格照
+ * 编码判定。规则严格照 ：
  *
  * 1. 有 BOM：按 BOM。
  * 2. 严格 UTF-8 解码成功 → 用。

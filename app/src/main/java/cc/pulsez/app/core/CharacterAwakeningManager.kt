@@ -643,7 +643,7 @@ class CharacterAwakeningManager(
                         }
                         is LlmEvent.Failed -> {
                             terminalError = FAILURE_COPY
-                            // DeepSeek safety docs: https://api-docs.deepseek.com/guides/safety/；审核在输出完成后，
+                            // 依据：https://api-docs.deepseek.com/guides/safety/；审核在输出完成后，
                             // 终态拒绝时撤掉本轮已增量解析的 whispers，普通断流/取消沿用旧语义。
                             clearRefusedWhispers = deepSeekEndpoint &&
                                 event.error.kind == ApiError.Kind.FILTERED

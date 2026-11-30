@@ -9,15 +9,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 验证聊天服务和找旧事服务使用独立设置页，找旧事示例的地址与模型匹配，界面文案符合用词规则。
+ * 「找旧事」示例 / 两页分离 / 文案回归（纯 JVM，不碰 Android / Compose / Room）。
  *
- * `ConfigViewModel` 依赖 `AppContainer` 和 `viewModelScope`，纯 JVM 测试环境无法直接构造；
- * 示例映射由纯函数覆盖，页面接线由源码扫描覆盖。
+ * 依据：
+ * - 用户指令 2026-11-21：聊天服务商与找旧事**彻底分成两个设置页**；找旧事内置示例以
+ *   **智谱 `embedding-3` 排第一**，其余低成本向量服务作为示例；
+ * 覆盖找旧事服务的示例、配置边界、界面说明和角色称呼。
+ *
+ * 为什么只测这些：`ConfigViewModel` 构造要 `AppContainer` + `viewModelScope`，纯 JVM 跑不了，
+ * 所以把示例 chip 的映射抽成纯函数 [applyChatExampleTo] / [applyEmbedExampleTo]；Compose 页面
+ * 字面量没法反射收集，所以两页文案分别收口到 [ChatConfigCopy] / [EmbedConfigCopy] 两个常量入口
+ * （同 `CreativeModeCopyTest` 的做法），设置行文案在 [FindOldThingsCopy]。
+ *
+ * 数据 vs 文案：示例表里的模型名（如 `text-embedding-3-small`）是服务商给的**专有名词**，
+ * 示例地址和模型名按接口字段原样保留；禁用词扫描只针对界面文案。
  */
 class ConfigEmbeddingTest {
 
     companion object {
-        /** 禁用词（"模型""密钥""地址"是配置页允许的例外，不在此列）。 */
+    /** 配置页允许出现“模型”“密钥”“地址”等术语。 */
         private val TECH_BANNED: List<String> = listOf(
             "token",
             "上下文",
@@ -31,10 +41,10 @@ class ConfigEmbeddingTest {
             "缓存",
         )
 
-        /** 角色代词只允许 TA，不用"她/他"。 */
+    /** 角色代词只使用 TA，不用“她/他”。 */
         private val PRONOUN_BANNED: List<String> = listOf("她", "他")
 
-        /** 聊天示例里的聊天模型名：一个都不许出现在找旧事示例里。 */
+    /** 聊天示例里的模型名不应出现在找旧事示例里。 */
         private val CHAT_MODEL_MARKERS: List<String> = listOf(
             "deepseek-flash",
             "deepseek-ai/",
@@ -45,19 +55,18 @@ class ConfigEmbeddingTest {
             "moonshot",
         )
 
-        /** 没有 embeddings 能力的服务商：示例里连名字都不该出现。 */
+    /** 不支持 embeddings 的服务商不应出现在示例里。 */
         private val NO_CAPABILITY_MARKERS: List<String> = listOf("deepseek", "kimi", "moonshot")
 
         /**
- * 推荐表中的地址和模型逐字匹配，**智谱 `embedding-3` 排第一**。
- * 单测锁死，防止有人凭记忆改模型名或把顺序改回去。
- *
- * 不入表的：`text-embedding-v4` / `text-embedding-v3`（官方单请求最多 10 行 < App 的 16 条批，
- *）、`embedding-2` / `nomic-embed-text`（单条上限太小）。
- *
- * 送检前：**本地 Ollama 整条移除**（Android 默认禁明文 http，手机连电脑的局域网地址
- * 做不通），只剩 4 个可用示例。
- */
+     * 示例列表按约定顺序展示，智谱 `embedding-3` 排第一。
+         * 单测锁死，防止有人凭记忆改模型名或把顺序改回去。
+         *
+         * 不入表的：`text-embedding-v4` / `text-embedding-v3`（官方单请求最多 10 行 < App 的 16 条批，
+     * 单条上限太小的 `embedding-2` 和 `nomic-embed-text` 不在示例列表中。
+         *
+     * 本地 Ollama 不作为预填示例，列表中保留 4 个服务示例。
+         */
         private val EXPECTED_EXAMPLES: List<Pair<String, String>> = listOf(
             // 官方接口 POST https://open.bigmodel.cn/api/paas/v4/embeddings，model 枚举 embedding-3。
             "https://open.bigmodel.cn/api/paas/v4" to "embedding-3",
@@ -67,9 +76,9 @@ class ConfigEmbeddingTest {
         )
 
         /**
- * chip 名逐字（服务商名，不带任何评价/未实测的连通性结论）。
- * （不标免费/推荐）、 （OpenAI 国内可用性未测）、。
- */
+         * chip 名逐字（服务商名，不带任何评价/未实测的连通性结论）。
+     * 示例不标免费或推荐。
+         */
         private val EXPECTED_NAMES: List<String> = listOf(
             "智谱",
             "硅基流动",
@@ -89,9 +98,9 @@ class ConfigEmbeddingTest {
             "连不上",
         )
 
-        /** 本产出的全部用户可见文案（名称 → 文案），供批量禁用词断言。 */
+        /** 本工作包产出的全部用户可见文案（名称 → 文案），供批量禁用词断言。 */
         private fun allCopy(): List<Pair<String, String>> = listOf(
-            // 设置页「连接」组两行（加三态：每个状态的文案都参与禁用词扫描）。
+            // 设置页「连接」组两行（v0.5.3 加三态：每个状态的文案都参与禁用词扫描）。
             "设置行标题" to FindOldThingsCopy.TITLE,
             "设置行未配置值" to FindOldThingsCopy.VALUE_NOT_CONFIGURED,
             "设置行只存地址值" to CredentialRowCopy.VALUE_ENDPOINT_ONLY,
@@ -108,11 +117,11 @@ class ConfigEmbeddingTest {
         }
     }
 
-    // ------------------------------------------------------- 示例表（智谱第一； 逐字）
+        // ------------------------------------------------------- 示例表（智谱第一）
 
     @Test
     fun zhipuEmbeddingThreeIsTheFirstExample() {
-        // 内置示例第一项必须是智谱，模型 embedding-3。
+        // 用户指令 2026-11-21：内置示例第一项必须是智谱，模型 embedding-3。
         val first = EmbedExamples.ALL.first()
         assertEquals("第一项必须是智谱", "智谱", first.name)
         assertEquals(
@@ -125,10 +134,10 @@ class ConfigEmbeddingTest {
 
     @Test
     fun embedExamplesAreTheFourVerifiedOnesVerbatim() {
-        // 送检前：本地 Ollama 整条移除，只剩 4 个。
-        assertEquals("找旧事示例数量", 4, EmbedExamples.ALL.size)
+        // 示例列表不包含本地 Ollama。
+        assertEquals("找旧事示例只放 4 个", 4, EmbedExamples.ALL.size)
         assertEquals(
-            "地址和模型必须完全匹配示例，包括模型名大小写和斜杠",
+            "地址/模型需与示例完全一致（模型名大小写、斜杠都不能改）",
             EXPECTED_EXAMPLES,
             EmbedExamples.ALL.map { it.baseUrl to it.model },
         )
@@ -181,10 +190,10 @@ class ConfigEmbeddingTest {
 
     @Test
     fun neitherPageOffersALocalOllamaExample() {
-        // 送检前修正：Android 默认禁明文 http，手机填电脑的局域网地址
+        // 两页示例各保留 4 个，不预填本地 Ollama 地址。
         // 连不上；所以两个设置页都不再提供 Ollama 示例，也不预填 127.0.0.1 / localhost / 11434。
-        assertEquals("聊天页示例为 4 个", 4, chatExamples.size)
-        assertEquals("找旧事页示例为 4 个", 4, EmbedExamples.ALL.size)
+        assertEquals("聊天页示例只剩 4 个（v0.5.1 起）", 4, chatExamples.size)
+        assertEquals("找旧事页示例只剩 4 个（v0.5.1 起）", 4, EmbedExamples.ALL.size)
 
         val allExamples = chatExamples.map { Triple(it.name, it.baseUrl, it.model) } +
             EmbedExamples.ALL.map { Triple(it.name, it.baseUrl, it.model) }
@@ -200,7 +209,7 @@ class ConfigEmbeddingTest {
 
     @Test
     fun localOllamaAbsenceIsExplainedInPlainWords() {
-        // 说明句逐字（送检前修正）：一句如实说明替代原来的两段 Ollama 操作指引。
+        // 用一句如实说明替代原有的 Ollama 操作指引。
         val note = OllamaCopy.NOT_BUILT_IN
         assertEquals(
             "手机暂不内置本地 Ollama 示例：系统默认不允许明文 http，填电脑的局域网地址会连不上。" +
@@ -213,7 +222,7 @@ class ConfigEmbeddingTest {
         assertTrue("要说明局域网地址连不上：$note", note.contains("局域网地址会连不上"))
         assertTrue("要给出 https 反向代理的出路：$note", note.contains("https 反向代理"))
         assertTrue("要说明可以手动填地址：$note", note.contains("手动填地址"))
-        // 不再教「电脑放开监听 + 手机填局域网 IP」那套（照做也连不上）。
+        // 不提供电脑开放监听、手机填写局域网 IP 的操作步骤。
         listOf("OLLAMA_HOST", "11434", "127.0.0.1", "同一个 Wi-Fi").forEach { phrase ->
             assertFalse("说明里不能再出现旧操作指引「$phrase」：$note", note.contains(phrase))
         }
@@ -230,10 +239,10 @@ class ConfigEmbeddingTest {
     fun applyEmbedExampleOnlyTouchesEmbedFields() {
         val before = ConfigUiState(
             baseUrl = "https://api.deepseek.com",
-            apiKey = "sk-chat-should-not-move",
+            apiKey = "FAKE_TEST_CHAT_CONFIG_KEY",
             model = "deepseek-flash",
             embedBaseUrl = "",
-            embedApiKey = "sk-embed-stale",
+            embedApiKey = "FAKE_TEST_EMBEDDING_CONFIG_KEY",
             embedModel = "",
             result = "连上了。可以开始了。",
             resultOk = true,
@@ -267,7 +276,7 @@ class ConfigEmbeddingTest {
         EmbedExamples.ALL.forEach { example ->
             val before = ConfigUiState(
                 baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
-                apiKey = "sk-chat",
+                apiKey = "FAKE_TEST_CHAT_BEFORE_API_KEY",
                 model = "qwen-plus",
             )
             val after = applyEmbedExampleTo(before, example.baseUrl, example.model)
@@ -286,7 +295,7 @@ class ConfigEmbeddingTest {
             baseUrl = "",
             model = "",
             embedBaseUrl = "https://open.bigmodel.cn/api/paas/v4",
-            embedApiKey = "sk-embed-should-not-move",
+            embedApiKey = "FAKE_TEST_CHAT_EXAMPLE_EMBED_KEY",
             embedModel = "embedding-3",
             embedResult = "找旧事连上了。",
             embedResultOk = true,
@@ -312,7 +321,7 @@ class ConfigEmbeddingTest {
     fun canTestEmbedRequiresAllThreeFieldsAndNotTesting() {
         val ready = ConfigUiState(
             embedBaseUrl = "https://api.siliconflow.cn/v1",
-            embedApiKey = "sk-embed",
+            embedApiKey = "FAKE_TEST_EMBED_READY_API_KEY",
             embedModel = "BAAI/bge-m3",
         )
         assertTrue("三格都填了就该能测", ready.canTestEmbed)
@@ -340,7 +349,7 @@ class ConfigEmbeddingTest {
         // 回归：找旧事状态不能改变聊天「测一下」的语义（ConfigUiState.canTest 原样）。
         val chatReady = ConfigUiState(
             baseUrl = "https://api.deepseek.com",
-            apiKey = "sk-chat",
+            apiKey = "FAKE_TEST_CHAT_READY_API_KEY",
             model = "deepseek-flash",
         )
         assertTrue(chatReady.canTest)
@@ -356,16 +365,16 @@ class ConfigEmbeddingTest {
 
     @Test
     fun settingsRowCopyIsVerbatimAndAnswersThreeQuestions() {
-        // 逐字定稿（增加「地址已存、还没填密钥」共用文案与聊天行未配置句子）。
-        // 任何改动必须先改 / docs 再改这里。
+        // 保持共用文案与聊天页的未配置提示一致。
+
         assertEquals("让 TA 更会找旧事", FindOldThingsCopy.TITLE)
         assertEquals("没配（也能用）", FindOldThingsCopy.VALUE_NOT_CONFIGURED)
         assertEquals(
             "可选：另配一个服务，TA 会按意思找到以前的聊天；不配也能用，只是找得没那么准。",
             FindOldThingsCopy.DESCRIPTION,
         )
-        // （方案丙 + 追加聊天行）：允许先存地址+模型、密钥后补；两行状态必须如实
-        // 说缺的是密钥，不能再说「没配 / 还没配置」（保存成功退出后仍显示没配置正是复现的自相矛盾）。
+        // 允许先保存地址和模型、之后再补密钥；两行状态都应如实说明缺少密钥。
+        // 地址已保存但密钥缺失时，两行都应明确指出缺少密钥。
         assertEquals("地址已存，还没填密钥", CredentialRowCopy.VALUE_ENDPOINT_ONLY)
         assertEquals("已配置", CredentialRowCopy.VALUE_CONFIGURED_FALLBACK)
         assertEquals("还没配置", CredentialRowCopy.CHAT_VALUE_NOT_CONFIGURED)
@@ -381,7 +390,7 @@ class ConfigEmbeddingTest {
             "地址已存时不能再说「还没配置」：${CredentialRowCopy.VALUE_ENDPOINT_ONLY}",
             CredentialRowCopy.VALUE_ENDPOINT_ONLY.contains("还没配置"),
         )
-        // 只存地址态的说明要回答「现在能做什么 / 不能做什么」。
+        // 只存地址态的说明要回答「现在能做什么 / 不能做什么」（AGENTS 第八条）。
         val addressOnlyDescription = FindOldThingsCopy.DESCRIPTION_ADDRESS_ONLY
         assertTrue("要说明缺的是密钥：$addressOnlyDescription", addressOnlyDescription.contains("还没填密钥"))
         assertTrue(
@@ -396,7 +405,7 @@ class ConfigEmbeddingTest {
         assertTrue("要说明是用户可选的：$description", description.contains("可选"))
         assertTrue("要说明不配也能用：$description", description.contains("不配也能用"))
         assertTrue("要说明不配的代价：$description", description.contains("找得没那么准"))
-        // 不是"产品没做"的口吻（V1：正式能力，配不配由用户选）。
+        // 不把它写成尚未实现的能力；是否配置由用户选择。
         listOf(description, addressOnlyDescription).forEach { text ->
             listOf("暂不支持", "没做", "仅支持", "实验").forEach { phrase ->
                 assertFalse("找旧事是正式能力，不能写成「$phrase」：$text", text.contains(phrase))
@@ -407,7 +416,7 @@ class ConfigEmbeddingTest {
 
     @Test
     fun credentialRowsAreThreeStateAndNeverContradictSavedEndpoint() {
-        // （含 追加的聊天行同型问题）：三态判定/取值两行共用同一纯函数，
+        // 三态判定和两行取值文案共用同一个纯函数。
         // 逐态锁死；两行「地址已存、还没填密钥」必须是同一句（口径一致）。
         val embedBase = "https://open.bigmodel.cn/api/paas/v4"
         val chatBase = "https://api.deepseek.com"
@@ -435,8 +444,8 @@ class ConfigEmbeddingTest {
         )
         assertEquals(FindOldThingsCopy.DESCRIPTION, FindOldThingsCopy.description(CredentialRowStatus.CONFIGURED))
 
-        // ② 核心回归：地址已存、密钥还没填（`NoKeyYet` 保存成功后的持久态）。
-        // 两行都必须显示同一句「地址已存，还没填密钥」，不能再写「没配 / 还没配置」。
+        // ② 回归：验证地址已保存、密钥尚未填写时的持久状态（NoKeyYet）。
+        //    两行都必须显示同一句「地址已存，还没填密钥」，不能再写「没配 / 还没配置」。
         val embedOnly = FindOldThingsCopy.value(CredentialRowStatus.ENDPOINT_ONLY, "embedding-3")
         val chatOnly = CredentialRowCopy.value(
             CredentialRowStatus.ENDPOINT_ONLY,
@@ -518,7 +527,7 @@ class ConfigEmbeddingTest {
         assertTrue("要说明是用户可选的：$description", description.contains("可选"))
         assertTrue("要说明可以和聊天同一家：$description", description.contains("同一家"))
 
-        // 不用会怎样 + 费用归属（V3）。
+        // 覆盖不配置时的影响与费用归属说明。
         val optional = EmbedConfigCopy.OPTIONAL_NOTE
         assertTrue("要说明不配也能用：$optional", optional.contains("不配也能用"))
         assertTrue("要说明不配时按原话找：$optional", optional.contains("按原话"))
@@ -557,7 +566,7 @@ class ConfigEmbeddingTest {
         assertTrue("要说清发的是什么：$privacy", privacy.contains("要比较的聊天片段"))
         assertTrue("要说清发给谁：$privacy", privacy.contains("你填的这家服务"))
 
-        // 密钥存储说明：与聊天页同口径。
+        // 密钥存储说明与聊天页保持一致。
         val keyNote = EmbedConfigCopy.KEY_NOTE
         assertTrue("要说明密钥只存在手机里：$keyNote", keyNote.contains("只存在你的手机里"))
         assertTrue("要说明不会发给别人：$keyNote", keyNote.contains("不会发给任何人"))
@@ -574,20 +583,20 @@ class ConfigEmbeddingTest {
                 EmbedTestCopy.FAILURE.contains("模型名"),
         )
         assertEquals("测一下找旧事", EmbedConfigCopy.TEST_BUTTON)
-        //：省略号用「……」，不用单个「…」。
+        // 使用「……」，不用单个「…」。
         assertEquals("正在测……", EmbedConfigCopy.TESTING)
     }
 
     @Test
     fun chatPageCopyNeverMentionsFindOldThings() {
-        // 分离要求：聊天设置页不得出现任何找旧事说明。
+        // 分离硬约束（用户指令 2026-11-21）：聊天设置页不得出现任何找旧事说明。
         ChatConfigCopy.ALL.forEach { text ->
             assertFalse("聊天页文案不能出现「找旧事」：$text", text.contains("找旧事"))
         }
-        assertEquals("聊天页标题", "连接你的 AI", ChatConfigCopy.TITLE)
-        //：省略号用「……」，不用单个「…」。
+        assertEquals("聊天页标题保持已定文案", "连接你的 AI", ChatConfigCopy.TITLE)
+        // 使用「……」，不用单个「…」。
         assertEquals("正在测……", ChatConfigCopy.TESTING)
-        // 送检前：聊天页不再教 Ollama 局域网操作（照做也连不上），只保留一句如实说明。
+        // 聊天页只保留简短说明，不引导配置 Ollama 局域网连接。
         ChatConfigCopy.ALL.forEach { text ->
             assertFalse("聊天页不能再出现旧 Ollama 操作指引：$text", text.contains("OLLAMA_HOST"))
             assertFalse("聊天页不能再出现 Ollama 默认端口：$text", text.contains("11434"))
@@ -597,7 +606,7 @@ class ConfigEmbeddingTest {
             "聊天页要有「为什么不内置本地 Ollama 示例」的如实说明：${ChatConfigCopy.ALL}",
             ChatConfigCopy.ALL.contains(OllamaCopy.NOT_BUILT_IN),
         )
-        // 「深度思考 / 智能搜索」说明仍属于聊天页（聊天页包含该内容）。
+        // 「深度思考 / 智能搜索」说明仍属于聊天页（用户指令明确列在聊天页内容里）。
         assertTrue(
             "聊天页要说明思考/搜索只对 DeepSeek 有效：${ChatConfigCopy.DEEPSEEK_ONLY_HINT}",
             ChatConfigCopy.DEEPSEEK_ONLY_HINT.contains("深度思考") &&
@@ -608,8 +617,8 @@ class ConfigEmbeddingTest {
 
     @Test
     fun findOldThingsPageCopyNeverMentionsChatModels() {
-        // 分离要求：找旧事页不得出现聊天模型名。
-        // 送检前：这一页也不再出现任何 Ollama 文案/端口/回环地址（示例已移除）。
+        // 分离硬约束（用户指令 2026-11-21）：找旧事页不得出现聊天模型名。
+        // 这一页不提供 Ollama 文案、端口或回环地址作为示例。
         EmbedConfigCopy.ALL.forEach { text ->
             listOf("deepseek-flash", "deepseek-ai/", "qwen-plus", "glm-4-plus", "qwen2.5").forEach { model ->
                 assertFalse("找旧事页文案不能出现聊天模型「$model」：$text", text.contains(model))

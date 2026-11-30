@@ -13,14 +13,14 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 两个「测一下」各只访问自己的端点。
+ * 两个「测一下」各只打自己的端点（依据：）。
  *
  * [ModelProbeTest] 锁底层开关；这里锁 [ProbeTester] 的接线：
  * - 聊天「测一下」只发 `/models` + `/chat/completions`，不再顺带探 embeddings；
  * - 「测一下找旧事」只发 `/embeddings`，不再发 chat 请求、也不为挑模型发 `/models`；
  * - 跳过不会把结论误判成成功或失败（失败仍按原逻辑归类）。
  *
- * 为什么测试文件放在 `net/` 而不是 `wire/`：本允许改的测试目录是
+ * 为什么测试文件放在 `net/` 而不是 `wire/`：本工作包允许改的测试目录是
  * `ui/config/` 与 `net/`；被测类在 `wire`，纯 JVM 测试按包名放哪都能跑。
  * 用 MockWebServer 全程离线，不碰真机、不调真实 API。
  */

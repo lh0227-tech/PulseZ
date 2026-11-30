@@ -42,17 +42,17 @@ class CrisisDetectorTest {
     fun `兜底话术必须包含找人`() {
         val line = CrisisDetector.fallbackLine(CrisisDetector.Level.CRITICAL)
         requireNotNull(line)
-        // 不再接受"联系人"这个旧说法（应用没有紧急联系人功能）。
+        // B4：不再接受"联系人"这个旧口径（全仓没有紧急联系人功能）。
         assertTrue("兜底话术要给现实里的人：$line", line.contains("找个人"))
         assertTrue("也要给身边信得过的人：$line", line.contains("身边信得过的人"))
     }
 
-    // ---------------------------------------------------------------- 危机兜底升级
+    // ---------------------------------------------------------------- v0.4 危机兜底升级
 
     @Test
     fun `普通兜底有现实资源且不写24小时`() {
         val line = requireNotNull(CrisisDetector.fallbackLine(CrisisDetector.Level.CRITICAL))
-        // 逐字断言： 修复后不再出现"你设的紧急联系人"。
+        // 逐字断言：B4 修复后不再出现"你设的紧急联系人"。
         assertEquals(
             "如果这几天一直这样，还是找个人聊聊比较好，真的。" +
                 "心理援助热线 12356；有马上危险就打 120。也可以联系你身边信得过的人。",
@@ -95,13 +95,13 @@ class CrisisDetectorTest {
 
     @Test
     fun `默认参数与旧调用完全一致`() {
-        // 旧调用点（ChatViewModel / CrisisReplyGuard）不传 creativeMode，行为必须与 的签名语义一致。
+        // 旧调用点（ChatViewModel / CrisisReplyGuard）不传 creativeMode，行为必须与 v0.3 的签名语义一致。
         assertEquals(
             CrisisDetector.fallbackLine(CrisisDetector.Level.CRITICAL),
             CrisisDetector.fallbackLine(CrisisDetector.Level.CRITICAL, creativeMode = false),
         )
         assertEquals(
-            "CONCERN 级不贴热线，每次回复都贴会脱敏，创作模式也不改它",
+            "CONCERN 级不贴热线（每次回复都贴会脱敏），创作模式也不改它",
             CrisisDetector.fallbackLine(CrisisDetector.Level.CONCERN),
             CrisisDetector.fallbackLine(CrisisDetector.Level.CONCERN, creativeMode = true),
         )

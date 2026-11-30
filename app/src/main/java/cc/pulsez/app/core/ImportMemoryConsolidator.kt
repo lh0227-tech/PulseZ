@@ -22,10 +22,10 @@ enum class ConsolidateRange {
 }
 
 /**
- * 整理前的「精确确认」数据（阶段 2、§7「精确确认」）。
+ * 整理前的「精确确认」数据（ 阶段 2、§7「精确确认」）。
  *
  * 确认屏在解析完成后、首次模型调用前展示，让用户知道要发多少、花多少；>¥1 或超日上限
- * 时由调用方决定是否二次确认。
+ * 是否需要二次确认由调用方决定。
  *
  * @property shards 分片数（`BatonPolicy.shard` 的结果）
  * @property inputTokens 本次会发送的输入 token 合计（**含片间重叠**，按 [TokenEstimator] 估算）
@@ -41,7 +41,7 @@ data class ConsolidatePlan(
 )
 
 /**
- * 一次整理的结果（验收：分片/失败/费用/可停止）。
+ * 一次整理的结果（ 验收：分片/失败/费用/可停止）。
  *
  * @property shardsTotal 本次数据算出的总分片数
  * @property shardsDone 本次运行结束后**已成功完成**的分片数（全量口径：续跑时此前已成功的片也计入，
@@ -50,8 +50,8 @@ data class ConsolidatePlan(
  * @property failed **本次运行中**失败的分片数（`completeJson` 返回 null / 抛异常）。
  *   续跑时上次遗留的失败片会重试：重试成功则不再计入；重试再失败才计入本次。失败片索引保留在
  *   [cc.pulsez.app.data.settings.Consolidation.failedShards]（下次续跑只重试它们）。
- * @property estimatedYuan 按**本次运行实际成功的分片**折算的预估花费（续跑跳过的片不重复记账，
- *   与 ` 「不重复收费」一致）。估价口径见 [ImportMemoryConsolidator.plan]，不是账单。
+ * @property estimatedYuan 按**本次运行实际成功的分片**折算的预估花费（续跑跳过的片不重复记账）。
+ *   估价口径见 [ImportMemoryConsolidator.plan]，不是账单。
  * @property cancelled 是否因为 `isCancelled` 提前停止（true 时进度保留，下次可续跑）
  */
 data class ConsolidateResult(
@@ -63,7 +63,7 @@ data class ConsolidateResult(
 )
 
 /**
- * 导入专用记忆整理（阶段 B：需要用户同意 + 已配置 AI 才跑）。
+ * 整理导入的旧消息；仅在用户同意且已配置 AI 时运行。
  *
  * 和聊天中的增量抽取（`ChatEngine.maintenance`）**不是一条路径**：
  * 导入的消息是旧时间戳且一次可能上万条，`after(lastExtractAt)` + `takeLast(40)` 的组合永远
@@ -81,8 +81,7 @@ data class ConsolidateResult(
  * - [loadProgress] / [saveProgress] / [clearProgress]：整理续跑（正式实现 = `ImportPrefs.consolidation`
  *   / `ImportPrefs.setConsolidation` / `ImportPrefs.clearConsolidation`）。
  *
- * ## 失败与续跑策略（ 重写；`「整理续跑：重跑只处理未完成分片，
- * 不重复记账」、§2 「不重复收费」）
+ * ## 失败与续跑策略
  * - 进度口径是「**已成功片索引集合**」+「失败片索引集合」+「总分片数」（[Consolidation]）；
  * - `completeJson` 返回 null 或抛异常：该片进 `failedShards`，**不写记忆、不记账**，继续下一片；
  * - 续跑时 `doneShards` 里的片**直接跳过，绝不重调 `completeJson`**（这是「不重复收费」的核心）；
@@ -94,9 +93,6 @@ data class ConsolidateResult(
  * - 旧进度的 `totalShards` 与本次算出的片数不一致时**不复用**（消息集合变了，旧索引不再对应新分片，
  *   硬续会漏片/跳片），本次从头整理——UI 的费用确认按全部片估价，不会少报。
  *
- * 依据 §3 阶段 2、§6「整理续跑」、§7（成本/记账）、§8
- * 阶段 B（40k 分片、每片一次 `completeJson`、失败不阻断）；
- * （分片 40k / 重叠 2）与 §6.6（失败降级矩阵）。
  */
 class ImportMemoryConsolidator(
     private val loadMessages: suspend (ids: List<String>) -> List<ImportMessage>,
@@ -112,8 +108,8 @@ class ImportMemoryConsolidator(
     /**
      * 估算「整理这次导入往事」的分片数、输入 token 与费用（**不调用模型**）。
      *
-     * 估价口径是**范围内全部分片**，不扣除续跑断点（`确认屏给的是这次整理的上限，
-     * 估少了会变成「事后加价」；实际续跑时只跑剩余片，`run` 的 `estimatedYuan` 才是真花的部分）。
+      * 估价口径是**范围内全部分片**，不扣除续跑断点；实际续跑时只跑剩余分片，
+      * `run` 的 `estimatedYuan` 才是实际完成部分的估算费用。
      *
      * @param segments 本次导入新建的段（`ImportSummary.segments`）
      * @param range 整理范围（默认 UI 选「最近 90 天」）
@@ -204,7 +200,7 @@ class ImportMemoryConsolidator(
         progress(done.size, total)
 
         for (index in 0 until total) {
-            // 已成功的片绝不重调 completeJson（「不重复收费」）。
+             // 已成功的分片不会再次调用 completeJson。
             if (index in done) continue
             if (isCancelled()) {
                 cancelled = true
@@ -287,10 +283,10 @@ class ImportMemoryConsolidator(
     }
 
     companion object {
-        /** 分片大小（40k token 一片）。*/
+        /** 分片大小（40k token 一片）。 */
         const val SHARD_TOKENS: Int = 40_000
 
-        /** 片间重叠消息数（2 条）。*/
+        /** 片间重叠消息数（2 条）。 */
         const val SHARD_OVERLAP: Int = 2
 
         /**
@@ -304,7 +300,7 @@ class ImportMemoryConsolidator(
         /** 90 天（毫秒）：`90 × 24h`。 */
         const val NINETY_DAYS_MILLIS: Long = 90L * 24 * 60 * 60 * 1000
 
-        /** `SELECT ... IN (...)` 每批参数上限（每批 ≤500）。*/
+        /** `SELECT ... IN (...)` 每批参数上限（每批 ≤500）。 */
         const val SQLITE_VARIABLE_BATCH: Int = 500
     }
 }

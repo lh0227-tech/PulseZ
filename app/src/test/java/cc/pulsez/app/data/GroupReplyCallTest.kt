@@ -22,11 +22,11 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * 群聊生成使用**可取消**的流式路径，且无论成功 / 取消 / 已经出字后失败，
+ * 缺陷 D2 的验收：群聊生成改为**可取消**的流式路径，且无论成功 / 取消 / 已经出字后失败，
  * 已经产生的用量都要记账。
  *
- * 用 `LlmClient.complete`：取消协程不会 cancel OkHttp Call（请求跑到底、照样计费），
- * 而且 `complete` 不返回 usage，请求跑完用量被丢弃（有费用、无记录）。
+ * v0.2.0 用 `LlmClient.complete()`：取消协程不会 cancel OkHttp Call（请求跑到底、照样计费），
+ * 而且 `complete()` 不返回 usage，请求跑完用量被丢弃（有费用、无记录）。
  */
 class GroupReplyCallTest {
 
@@ -60,7 +60,7 @@ class GroupReplyCallTest {
         assertEquals("有服务端 usage 就用真实值，不折算", usage, recorded.single())
         assertEquals(usage, output.usage)
 
-        // 请求口径：流式 + 要 usage + maxTokens 原样透传（主回 256）
+        // 请求口径：流式 + 要 usage + maxTokens 原样透传（主回 256，）
         val request = captured
         assertTrue("必须走流式（可取消路径）", request != null)
         val actual = request!!
@@ -218,15 +218,15 @@ class GroupReplyCallTest {
         assertFalse(output.text.isEmpty())
     }
 
-    // ---------------------------------------------------------------- 清空代际（收口残余 2）
+    // ---------------------------------------------------------------- v0.5.4 F02 清空代际（Lead 授权收口残余 2）
 
     /**
- * 清空所有数据已发生（[GroupReplyCall] 的 `recordAllowed` 为 false）→ **成功轮也不写用量**。
- *
- * 为什么这层守卫必要：取消轮次的记账走 `NonCancellable`（`recordSafely`），协程取消挡不住，
- * 只能由发起方在开始时取代际、写前比对；否则清空后用量页会重新出现清空前的花费。
- * 正常路径（默认 `recordAllowed = { true }`）由上面 5 个既有用例继续锁。
- */
+     * 清空所有数据已发生（[GroupReplyCall] 的 `recordAllowed` 为 false）→ **成功轮也不写用量**。
+     *
+     * 为什么这层守卫必要：取消轮次的记账走 `NonCancellable`（`recordSafely`），协程取消挡不住，
+     * 只能由发起方在开始时取代际、写前比对；否则清空后用量页会重新出现清空前的花费。
+     * 正常路径（默认 `recordAllowed = { true }`）由上面 5 个既有用例继续锁。
+     */
     @Test
     fun wipeAlreadyHappenedSkipsUsageRecordButStillReturnsReply() = runBlocking {
         var recordAllowed = true
@@ -287,7 +287,7 @@ class GroupReplyCallTest {
         assertEquals("清空后取消轮不得补记估算用量", 0, recorded.size)
     }
 
-    // ---------------------------------------------------------------- 开口前安全瞬时重连
+    // ---------------------------------------------------------------- v0.6.8 WP-C 开口前安全瞬时重连
 
     @Test
     fun transientErrorsBeforeFirstTokenReconnectOnceAndRecordUsageOnce() = runBlocking {

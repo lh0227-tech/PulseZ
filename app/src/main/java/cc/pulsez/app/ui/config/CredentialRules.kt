@@ -5,9 +5,9 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * 密钥与「服务商」绑定的纯规则（v0.5.2，`）。
+ * 密钥与「服务商」绑定的纯规则（v0.5.2）。
  *
- * 背景（第三方）：v0.5.1 的密钥槽是全局单值（`chat_api_key` / `embed_api_key`），
+ * 背景：v0.5.1 的密钥槽是全局单值（`chat_api_key` / `embed_api_key`），
  * 保存时「地址无条件写、密钥非空才写」→ 用户换服务商、密钥框留空保存，旧服务商的密钥会被
  * 拼到新地址上发出（`net/JsonHttp.kt` 的 `Authorization: Bearer`）。修法的核心假设是
  * **App 无法证明旧密钥属于谁**（「禁止猜」）：
@@ -22,7 +22,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 
 /**
- * 保存时的判定（` A–§3.3.2）。
+ * 保存时的判定。
  *
  * 只有 [SaveNewKey] 与 [NoKeyYet]/[KeepOldKey] 会写设置；[BadOrigin]/[RequireNewKey]
  * **一个字段都不写**（B/G/M：不写、不假成功）。
@@ -82,7 +82,7 @@ internal fun saveDecision(
     if (!keyInputBlank) return KeySaveDecision.SaveNewKey
     if (!hasKey) return KeySaveDecision.NoKeyYet
     // 旧密钥能继续用，必须同时满足「有归属 host」且「归属就是当前服务商」。
-    // 空 host 不能回填当前地址（′ / 禁止项 1）：那等于猜旧密钥属于新服务商。
+    // 空 host 不能回填当前地址（B1′ / 禁止项 1）：那等于猜旧密钥属于新服务商。
     return if (originOf(keyHost) == origin) {
         KeySaveDecision.KeepOldKey
     } else {
@@ -91,10 +91,10 @@ internal fun saveDecision(
 }
 
 /**
- * 绑定判定的第一段（只判关系，**不读密钥**；`）。
+ * 绑定判定的第一段（只判关系，**不读密钥**）。
  *
  * 拆两段的理由：读密钥要走 AndroidKeyStore（慢、可能失败），没有绑定关系时根本不该碰；
- * 同时把「先判绑定、再读密钥」落成可断言的函数边界（§3.8 点）。
+ * 同时把「先判绑定、再读密钥」落成可断言的函数边界（§3.8 质检点）。
  */
 internal sealed interface KeyBindingState {
     /** 没有可证明的绑定：没密钥 / host 空 / host 与当前地址不符 / 当前地址解析不出 origin。 */
@@ -164,7 +164,7 @@ internal fun resolveBinding(
 }
 
 /**
- * 升级迁移是否需要清掉这个旧密钥（` I / §3.3.2）。
+ * 升级迁移是否需要清掉这个旧密钥。
  *
  * 判据故意只有「有密钥 + 归属 host 为空」：v0.5.1 及更早没有 `keyHost` 字段，升级后必然是
  * 这个形状。不能把「有密钥 + host 恰好等于当前地址」也清掉——那不是升级留下的形状，
@@ -174,7 +174,7 @@ internal fun needsLegacyKeyReset(hasKey: Boolean, keyHost: String): Boolean =
     hasKey && keyHost.isBlank()
 
 /**
- * 给用户看的「哪一家」（` F）。
+ * 给用户看的「哪一家」。
  *
  * 只取主机名；**非默认端口带 `:port`**；userinfo（`user:pass@`）由 OkHttp 的
  * `HttpUrl.host` 天然剥掉，完整 URL / 路径 / 查询都不会出现在界面上。取不到时返回
@@ -192,7 +192,7 @@ internal fun hostForDisplay(origin: String): String {
     return if (url.port == defaultPort) host else "$host:${url.port}"
 }
 
-/** 配置页密钥状态行（` F）：由绑定状态派生，不用布尔凑。*/
+/** 配置页密钥状态行：由绑定状态派生，不用布尔凑。 */
 sealed interface KeyStatus {
     /** 密钥可用，且只发给 [origin] 这个服务商。 */
     data class Usable(val origin: String) : KeyStatus
@@ -205,7 +205,7 @@ sealed interface KeyStatus {
 }
 
 /**
- * 密钥状态行的三档派生（` F / §3.9.5）。
+ * 密钥状态行的三档派生。
  *
  * 注意 `hasKey=true + host 有值 + baseUrl 空` 归入 [KeyStatus.NeedsReentry]（不是「还没有密钥」）：
  * 用户填的地址被清空时，旧密钥仍然存在、只是配不上当前地址，说「还没有密钥」不真实。

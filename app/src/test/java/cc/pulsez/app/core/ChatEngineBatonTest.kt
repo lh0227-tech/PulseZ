@@ -6,9 +6,13 @@ import androidx.test.core.app.ApplicationProvider
 import cc.pulsez.app.AppContainer
 import cc.pulsez.app.data.attachments.AttachmentStore
 import cc.pulsez.app.data.db.AttachmentKind
+import cc.pulsez.app.data.db.ChunkEntity
+import cc.pulsez.app.data.db.ChunkTermEntity
 import cc.pulsez.app.data.db.MessageEntity
 import cc.pulsez.app.data.db.SegmentEntity
+import cc.pulsez.app.data.settings.Settings
 import cc.pulsez.app.data.settings.SettingsStore
+import cc.pulsez.app.mem.BigramIndex
 import cc.pulsez.app.mem.MemMessage
 import cc.pulsez.app.net.BaseUrl
 import cc.pulsez.app.net.ContentPart
@@ -34,6 +38,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * [ChatEngine] 原生分段交接（`BUDGET` 剧情梗概 + 尾部原文衔接）与 DeepSeek 对齐接线测试。
@@ -451,6 +457,90 @@ class ChatEngineBatonTest {
             excludeMessageId = curUser.id,
         )
         assertTrue("非 DeepSeek 普通发送仍保留完整历史", ordinary.messages.any { it.content == "第三方端点里的旧回复" })
+    }
+
+    @Test
+    fun prepareRespectsThreadWindowTierOverrideOverGlobalSettings() = runBlocking {
+        SettingsStore(context).setWindowTier(Settings.TIER_300K)
+        val (character, thread) = container.characters.createWithThread("阿淮", "温和")
+        container.chat.setThreadWindowTierOverride(thread.id, Settings.TIER_32K)
+        val updatedThread = container.database.threadDao().byId(thread.id)!!
+
+        val prepared = container.engine.prepare(
+            thread = updatedThread,
+            characterId = character.id,
+            userText = "你好",
+        )
+        assertEquals(Settings.TIER_32K, prepared.budget)
+    }
+
+    @Test
+    fun prepareRecallsChunkBeyondTwoThousandLimitWithChineseDatePrefix() = runBlocking {
+        val (character, thread) = container.characters.createWithThread("阿淮", "温和")
+        val segId = thread.activeSegmentId!!
+        val oldTs = LocalDate.of(2025, 3, 14)
+            .atStartOfDay(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+
+        val targetText = "你说：杭州西湖赏樱约定别忘了\nTA 说：记着呢，春天一起去西湖"
+        val chunks = ArrayList<ChunkEntity>(2050)
+        chunks.add(
+            ChunkEntity(
+                id = "chunk-old-target",
+                threadId = thread.id,
+                segmentId = segId,
+                text = targetText,
+                firstMessageAt = oldTs,
+                lastMessageAt = oldTs,
+                messageIds = "u0,a0",
+                dim = 0,
+                vec = ByteArray(0),
+                scale = 1f,
+                model = "none",
+                createdAt = oldTs,
+            ),
+        )
+        val baseNoiseTs = oldTs + 86_400_000L
+        for (i in 1 until 2050) {
+            val ts = baseNoiseTs + i * 1_000L
+            chunks.add(
+                ChunkEntity(
+                    id = "chunk-noise-$i",
+                    threadId = thread.id,
+                    segmentId = segId,
+                    text = "日常闲聊第${i}轮",
+                    firstMessageAt = ts,
+                    lastMessageAt = ts,
+                    messageIds = "u$i,a$i",
+                    dim = 0,
+                    vec = ByteArray(0),
+                    scale = 1f,
+                    model = "none",
+                    createdAt = ts,
+                ),
+            )
+        }
+        val terms = BigramIndex.terms(targetText).map { term ->
+            ChunkTermEntity(term = term, chunkId = "chunk-old-target", threadId = thread.id, weight = 1)
+        }
+        container.memory.saveChunks(chunks, terms)
+
+        val prepared = container.engine.prepare(
+            thread = thread,
+            characterId = character.id,
+            userText = "还记得杭州西湖赏樱约定吗",
+        )
+        val recallMsg = prepared.messages.firstOrNull { it.content.contains("以下是过去的摘录") }
+        assertNotNull("超过 2000 条旧历史也必须能召回", recallMsg)
+        val content = recallMsg!!.content
+        assertTrue(content.contains("[2025年3月14日]\n"))
+        assertTrue(content.contains("杭州西湖赏樱约定"))
+        assertTrue(content.contains("请注意每条前面的日期"))
+        val forbidden = listOf("token", "上下文", "窗口", "向量", "记忆系统", "缓存", "关键词", "她", "他")
+        forbidden.forEach { word ->
+            assertFalse("召回抬头不得包含禁用词: $word", content.substringBefore("\n").contains(word, ignoreCase = true))
+        }
     }
 
     // ------------------------------------------------------------------ 辅助

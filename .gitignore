@@ -37,8 +37,6 @@ tools/
 dist/
 
 
-# 用户放置的测试密钥（项目完成时删除）
-/测试用key项目完成时删除/
 
 # 签名密钥目录与构建测试日志
 keystore/
@@ -47,7 +45,7 @@ keystore/
 # 本地测试用 DeepSeek 样本包
 samples/
 
-# 仅留本地的文档、过程记录与内部协作规则
+# 本地辅助文件（不入库）
 docs/
 res/
 HANDOFF.md

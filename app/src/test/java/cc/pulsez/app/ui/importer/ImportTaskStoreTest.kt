@@ -39,7 +39,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * [ImportTaskStore] 状态机测试（ 建议； /）。
+ * [ImportTaskStore] 状态机测试。
  *
  * 覆盖：
  * 1. `Idle → Inspecting → Ready → Running → Done`（成功终态同时删 cache ZIP）；
@@ -47,13 +47,12 @@ import org.robolectric.annotation.Config
  * 3. 失败 → `Failed`（普通失败**保留** ZIP，供「再试一次」）；
  * 4. `AwaitingConsent → confirm(true)` 跑整理并回 Done；`confirm(false)` 回 Done（不花整理钱）；
  * 5. 取消 → `Failed(CANCELLED)`，已写指纹保留、ZIP 删除；
- * 6. `reset` 回 Idle 并删 ZIP（Ready 未开始时离开页面的路径）。
+ * 6. `reset()` 回 Idle 并删 ZIP（Ready 未开始时离开页面的路径）。
  *
  * 用 fake [ImportRunner] 驱动，不构造 Room / AppContainer / 网络；`ImportPrefs` 需要 Context，
  * 因此用 Robolectric（项目无 `coroutines-test` 之外的新依赖；这里也不用虚拟时间，用
  * `runBlocking` + `first { 终态 }`，避免 DataStore 真实 IO 与虚拟时间互相死等）。
  *
- * /、。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -130,7 +129,7 @@ class ImportTaskStoreTest {
         assertTrue(done.indexed)
         assertEquals(1, fake.importCalls.size)
         assertFalse("成功终态必须删掉 cache ZIP", zip.exists())
-        // 成功写续导指纹，retry/续导靠它。
+        // 成功时写入续导指纹，供 retry/续导使用。
         assertEquals("export.zip", prefs.lastImport.first()?.zipName)
     }
 
@@ -225,7 +224,7 @@ class ImportTaskStoreTest {
         val failed = awaitState { it is ImportTaskState.Failed } as ImportTaskState.Failed
         assertEquals(ImportErrorCodes.CANCELLED, failed.code)
         assertFalse("取消是终态（结果页无「再试一次」），cache ZIP 必须删", zip.exists())
-        // 已提交会话的指纹仍要写（续导/结果文案依赖）。
+        // 已提交会话的指纹仍要写，供续导和结果文案使用。
         assertEquals("export.zip", prefs.lastImport.first()?.zipName)
     }
 
@@ -297,15 +296,15 @@ class ImportTaskStoreTest {
     // ------------------------------------------------------------------ 7. 清空所有数据
 
     /**
- * ：清空成功后 `AppRoot` 调 `importTasks.reset`，
- * 在途导入必须**真的被取消**并回初始态，不能残留 Running/Done（旧实现只抑制结果，任务照跑）。
- *
- * 断言三件事：
- * 1. fake importer 的挂起点（`importGate.await`）收到 `CancellationException`（= 真取消，
- * 不是等它自己跑完）；
- * 2. 状态停在 [ImportTaskState.Idle]（不残留 Running/Done/Failed）；
- * 3. cache ZIP 删掉（清空后不该再留一份待恢复的导入包）。
- */
+     * 清空成功后，由 AppRoot 调用 `importTasks.reset()`，
+     * 在途导入必须**真的被取消**并回初始态，不能残留 Running/Done（旧实现只抑制结果，任务照跑）。
+     *
+     * 断言三件事：
+     * 1. fake importer 的挂起点（`importGate.await()`）收到 `CancellationException`（= 真取消，
+     *    不是等它自己跑完）；
+     * 2. 状态停在 [ImportTaskState.Idle]（不残留 Running/Done/Failed）；
+     * 3. cache ZIP 删掉（清空后不该再留一份待恢复的导入包）。
+     */
     @Test
     fun resetDuringRunningCancelsJobAndReturnsIdle() = runBlocking {
         awaitReady()
@@ -326,7 +325,7 @@ class ImportTaskStoreTest {
     @Test
     fun resetThenNewTaskStillWorks() = runBlocking {
         // reset 现在「无条件抑制结果」（防止迟到写入覆盖 Idle）；后续正常任务必须能开始
-        // ——beginTask 会复位 suppressResults。这条锁「不要为了让 reset 更安全而卡死导入」。
+        // ——beginTask() 会复位 suppressResults。这条锁「不要为了让 reset 更安全而卡死导入」。
         awaitReady()
         store.start(params())
         awaitState { it is ImportTaskState.Running }
@@ -399,9 +398,9 @@ class ImportTaskStoreTest {
         )
 
     /**
- * 假执行器：只返回 canned 结果并记录调用次数；`importGate` 让测试能停在 Running
- * 断言「双击只起一次」/「取消」等中间态。
- */
+     * 假执行器：只返回 canned 结果并记录调用次数；`importGate` 让测试能停在 Running
+     * 断言「双击只起一次」/「取消」等中间态。
+     */
     private class FakeRunner : ImportRunner {
 
         val importCalls = mutableListOf<String>()
@@ -415,10 +414,10 @@ class ImportTaskStoreTest {
         val importGate = CompletableDeferred<Unit>()
         val resumeGate = CompletableDeferred<Unit>()
         /**
- * 在途导入是否真的被取消：`reset` 现在会 `activeJob.cancel`，
- * fake 在挂起点 [importGate] 收到 `CancellationException` 时 complete 这里，
- * 测试据此确认「是取消」而不是「等 importer 自己跑完」。
- */
+         * 在途导入是否真的被取消：`reset()` 现在会 `activeJob.cancel()`，
+         * fake 在挂起点 [importGate] 收到 `CancellationException` 时 complete 这里，
+         * 测试据此确认「是取消」而不是「等 importer 自己跑完」。
+         */
         val importCancelled = CompletableDeferred<Unit>()
 
         override var pendingConsolidation: DeepSeekImporter.PendingConsolidation? = null
@@ -455,7 +454,7 @@ class ImportTaskStoreTest {
             try {
                 importGate.await()
             } catch (ce: CancellationException) {
-                // ：reset 的 job.cancel 在挂起点生效；记下来给测试断言。
+                // reset() 的 job.cancel() 在挂起点生效；记下来给测试断言。
                 importCancelled.complete(Unit)
                 throw ce
             }
